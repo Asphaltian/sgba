@@ -17,15 +17,6 @@
 
 	&:hover { background-color: $hover; }
 
-	&.primary
-	{
-		border-color: $action;
-		background-color: $action;
-		color: #ffffff;
-
-		&:hover { background-color: $action-hover; }
-	}
-
 	&.disabled,
 	&.disabled:hover
 	{

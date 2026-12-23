@@ -8,13 +8,13 @@ public sealed record GameLaunch( GameEntry Rom, SessionVisibility? Visibility )
 
 	public static void Start( GameEntry rom, SessionVisibility? visibility = null )
 	{
-		if ( rom is null )
+		if ( rom is null || SceneFade.IsLeaving )
 			return;
 
 		_pending = new GameLaunch( rom, visibility );
 		GamePlayHistory.MarkPlayed( rom.Path );
 		AchievementManager.OnGameLaunched( rom.Path );
-		Game.ChangeScene( GameScene );
+		SceneFade.Leave( () => Game.ChangeScene( GameScene ) );
 	}
 
 	public static GameLaunch Take()

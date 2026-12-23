@@ -3,9 +3,18 @@
 @inherits PanelComponent
 
 <root>
+	<HomeBackdrop Game=@HomeGame />
+
+	<div class="profile-avatar" style="background-image: url( avatar:@Connection.Local.SteamId )" />
+	<HomeClock />
+
+	<HomeCarousel Items=@_carouselItems Title=@HomeTitle SelectedIndex=@_selectedIndex NavFocused=@_navFocused Blocked=@ModalOpen OnActivate=@((int index) => ActivateCarouselItem( index )) />
+
+	<HomeNavPill Items=@NavItems SelectedIndex=@(_navFocused ? _navSelection : -1) Blocked=@ModalOpen OnActivate=@((int index) => ActivateNavItemWithMouse( index )) />
+
 	@if ( _allSoftwareOpen )
 	{
-		<div class="all-software-screen">
+		<div class="@(ModalOpen ? "all-software-screen selection-blocked" : "all-software-screen")">
 			<div class="page-title">#allsoftware.title</div>
 			<div class="page-rule top" />
 			<div class="page-rule bottom" />
@@ -17,7 +26,7 @@
 						int index = item.Index;
 						<AllSoftwareCard @key=@item.Game.Path
 							Game=@item.Game
-							Selected=@(ShowSelection && _allSoftwareSelection == index)
+							Selected=@(_allSoftwareSelection == index)
 							PositionStyle=@AllSoftwareGridItemStyle( item.Row, item.Column )
 							CardLeft=@(item.Column * (AllSoftwareCardWidth + AllSoftwareColumnGap))
 							CardWidth=@AllSoftwareCardWidth
@@ -39,17 +48,6 @@
 				</div>
 			}
 		</div>
-	}
-	else
-	{
-		<HomeBackdrop Game=@SelectedGame />
-
-		<div class="profile-avatar" style="background-image: url( avatar:@Connection.Local.SteamId )" />
-		<HomeClock />
-
-		<HomeCarousel Items=@_carouselItems Title=@SelectedTitle SelectedIndex=@_selectedIndex NavFocused=@_navFocused ShowSelection=@(ShowSelection && !_navFocused) OnActivate=@((int index) => ActivateCarouselItem( index )) />
-
-		<HomeNavPill Items=@NavItems SelectedIndex=@(_navFocused && !ModalOpen ? _navSelection : -1) OnHover=@((int index) => HoverNavItem( index )) OnActivate=@((int index) => ActivateNavItemWithMouse( index )) />
 	}
 </root>
 
@@ -97,17 +95,18 @@
 	public bool AllSoftwareOpen => _allSoftwareOpen;
 	public bool CanOpenDetails => !_navFocused && SelectedGame != null;
 
-	private static bool ShowSelection => !ModalOpen;
 	private int ViewMoreIndex => _homeGames.Count;
-	private string SelectedTitle => _navFocused ? null : SelectedGame?.DisplayTitle ?? "#home.viewmore";
+	private GameEntry HomeGame => _selectedIndex < _homeGames.Count ? _homeGames[_selectedIndex] : null;
+	private string HomeTitle => _navFocused ? null : HomeGame?.DisplayTitle ?? "#home.viewmore";
 
 	private GameEntry SelectedGame
 	{
 		get
 		{
-			var games = _allSoftwareOpen ? _allGames : _homeGames;
-			int index = _allSoftwareOpen ? _allSoftwareSelection : _selectedIndex;
-			return index >= 0 && index < games.Count ? games[index] : null;
+			if ( !_allSoftwareOpen )
+				return HomeGame;
+
+			return _allSoftwareSelection >= 0 && _allSoftwareSelection < _allGames.Count ? _allGames[_allSoftwareSelection] : null;
 		}
 	}
 
@@ -157,7 +156,7 @@
 				LoadLibrary();
 		}
 
-		bool blocked = ModalOpen || FocusInput.OverlayOpen;
+		bool blocked = ModalOpen || FocusInput.IsSuspended;
 		bool wasBlocked = _wasBlocked;
 		_wasBlocked = blocked;
 		if ( blocked || wasBlocked )
@@ -166,6 +165,9 @@
 		UpdateAllSoftwareScrollState();
 
 		var nav = _input.Tick();
+		if ( !FocusInput.UseGamepad )
+			_navFocused = false;
+
 		if ( nav.Up ) NavigateVertical( -1 );
 		if ( nav.Down ) NavigateVertical( 1 );
 		if ( nav.Left ) NavigateHorizontal( -1 );
@@ -265,16 +267,9 @@
 		GameLaunch.Start( game );
 	}
 
-	private void HoverNavItem( int index )
-	{
-		FocusInput.SetMouse();
-		_navSelection = index;
-		_navFocused = true;
-	}
-
 	private void ActivateNavItemWithMouse( int index )
 	{
-		HoverNavItem( index );
+		FocusInput.SetMouse();
 		ActivateNavItem( index );
 	}
 

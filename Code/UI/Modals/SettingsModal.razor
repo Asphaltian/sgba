@@ -10,8 +10,8 @@
 	<div class="page-body settings-body">
 		<div class="settings-section">
 			<div class="settings-heading">#settings.screen</div>
-			<ListRow IsToggle=@true Label="#settings.classicfeel" Detail="#settings.classicfeel.detail" Focused=@(_selected == ClassicFeelRow) On=@GamePreferences.ReproduceClassicFeel RingAlpha=@RingAlpha Hovered=@(() => Hover( ClassicFeelRow )) Clicked=@(() => Toggle( ClassicFeelRow )) />
-			<ListRow IsToggle=@true Label="#settings.smallscreen" Detail="#settings.smallscreen.detail" Focused=@(_selected == SmallScreenRow) On=@GamePreferences.DisplayWithSmallScreen RingAlpha=@RingAlpha Hovered=@(() => Hover( SmallScreenRow )) Clicked=@(() => Toggle( SmallScreenRow )) />
+			<ListRow IsToggle=@true Label="#settings.classicfeel" Detail="#settings.classicfeel.detail" Focused=@(_selected == ClassicFeelRow) On=@GamePreferences.ReproduceClassicFeel Hovered=@(() => Hover( ClassicFeelRow )) Clicked=@(() => Toggle( ClassicFeelRow )) />
+			<ListRow IsToggle=@true Label="#settings.smallscreen" Detail="#settings.smallscreen.detail" Focused=@(_selected == SmallScreenRow) On=@GamePreferences.DisplayWithSmallScreen Hovered=@(() => Hover( SmallScreenRow )) Clicked=@(() => Toggle( SmallScreenRow )) />
 		</div>
 	</div>
 </root>
@@ -72,5 +72,5 @@
 
 	protected override void OnAccept() => Toggle( _selected );
 
-	protected override int BuildHash() => HashCode.Combine( IsVisible, _selected, RingAlpha, GamePreferences.ReproduceClassicFeel, GamePreferences.DisplayWithSmallScreen );
+	protected override int BuildHash() => HashCode.Combine( IsVisible, _selected, GamePreferences.ReproduceClassicFeel, GamePreferences.DisplayWithSmallScreen );
 }

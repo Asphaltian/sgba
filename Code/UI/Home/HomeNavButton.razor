@@ -4,13 +4,10 @@
 
 @inherits Panel
 
-<root class="nav-button @ColorClass" onmouseenter=@(() => Hovered?.Invoke()) onclick=@(() => Clicked?.Invoke())>
-	<SelectionRing Active=@(Selected && ShowRing) />
+<root class="@RootClass" onmouseenter=@FocusInput.SetMouse onclick=@(() => Clicked?.Invoke())>
+	<SelectionRing Active=@Selected />
 	<IconPanel Text="@Icon" class="nav-icon" />
-	@if ( Selected )
-	{
-		<div class="nav-button-label">@Label</div>
-	}
+	<div class="nav-button-label">@Label</div>
 </root>
 
 @code
@@ -19,9 +16,9 @@
 	[Parameter] public string ColorClass { get; set; }
 	[Parameter] public string Label { get; set; }
 	[Parameter] public bool Selected { get; set; }
-	[Parameter] public bool ShowRing { get; set; }
-	[Parameter] public Action Hovered { get; set; }
 	[Parameter] public Action Clicked { get; set; }
 
-	protected override int BuildHash() => HashCode.Combine( Selected, ShowRing, Label );
+	private string RootClass => "nav-button " + ColorClass + (Selected ? " selected" : "");
+
+	protected override int BuildHash() => HashCode.Combine( Selected, Label );
 }

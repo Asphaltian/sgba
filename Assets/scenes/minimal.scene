@@ -251,6 +251,37 @@
             }
           ],
           "Children": []
+        },
+        {
+          "__guid": "b2eb9f56-3d3e-48b8-9f59-0e32f532daac",
+          "__version": 2,
+          "Flags": 0,
+          "Name": "Scene Fade",
+          "Position": "0,0,0",
+          "Rotation": "0,0,0,1",
+          "Scale": "1,1,1",
+          "Tags": "",
+          "Enabled": true,
+          "NetworkMode": 2,
+          "NetworkFlags": 0,
+          "NetworkOrphaned": 0,
+          "NetworkTransmit": true,
+          "OwnerTransfer": 1,
+          "Components": [
+            {
+              "__type": "Emulotl.SceneFade",
+              "__guid": "897c60f0-6524-4429-a495-e714757b5080",
+              "__enabled": true,
+              "Flags": 0,
+              "OnComponentDestroy": null,
+              "OnComponentDisabled": null,
+              "OnComponentEnabled": null,
+              "OnComponentFixedUpdate": null,
+              "OnComponentStart": null,
+              "OnComponentUpdate": null
+            }
+          ],
+          "Children": []
         }
       ]
     },

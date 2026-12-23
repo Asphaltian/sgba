@@ -2,14 +2,11 @@ namespace Emulotl;
 
 public abstract class ModalPanel : PanelComponent
 {
-	private const float RingFadeSeconds = 0.16f;
-
 	private readonly FocusInput _input = new();
 	private bool _openedThisFrame;
 
 	public bool IsVisible { get; private set; }
 
-	protected float RingAlpha { get; private set; }
 	protected virtual string RootName => "dialog-root";
 	protected string RootClass => IsVisible ? RootName + " visible" : RootName;
 
@@ -26,7 +23,6 @@ public abstract class ModalPanel : PanelComponent
 	protected void Reveal()
 	{
 		IsVisible = true;
-		RingAlpha = 0f;
 		_openedThisFrame = true;
 		_input.Begin();
 		Sound.Play( "ui.popup.message.open" );
@@ -48,10 +44,8 @@ public abstract class ModalPanel : PanelComponent
 
 	protected override void OnUpdate()
 	{
-		if ( !IsVisible || FocusInput.OverlayOpen )
+		if ( !IsVisible || FocusInput.IsSuspended )
 			return;
-
-		RingAlpha = MathF.Min( 1f, RingAlpha + RealTime.Delta / RingFadeSeconds );
 
 		if ( _openedThisFrame )
 		{

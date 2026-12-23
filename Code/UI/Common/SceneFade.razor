@@ -1,0 +1,68 @@
+@using Sandbox.UI
+@using Sandbox.Utility
+
+@namespace Emulotl
+
+@inherits PanelComponent
+
+<root class="@(_change is null ? "" : "leaving")" />
+
+@code
+{
+	private const float FadeSeconds = 0.25f;
+	private const float MaxStep = 1f / 30f;
+
+	private static SceneFade Current { get; set; }
+
+	public static bool IsLeaving => Current?._change is not null;
+
+	private Action _change;
+	private float _cover = 1f;
+	private bool _changed;
+
+	private static bool IsSceneReady => !LoadingScreen.IsVisible
+		&& (EmulatorComponent.Current is not { } emulator || emulator.IsReady || emulator.ErrorMessage != null);
+
+	public static void Leave( Action change )
+	{
+		if ( IsLeaving )
+			return;
+
+		Current._change = change;
+	}
+
+	protected override void OnEnabled()
+	{
+		base.OnEnabled();
+		Current = this;
+	}
+
+	protected override void OnDestroy()
+	{
+		if ( Current == this )
+			Current = null;
+	}
+
+	protected override void OnUpdate()
+	{
+		if ( _change is not null && _cover >= 1f )
+		{
+			if ( !_changed )
+			{
+				_changed = true;
+				_change();
+			}
+
+			return;
+		}
+
+		if ( _change is null && !IsSceneReady )
+			return;
+
+		float step = MathF.Min( RealTime.Delta, MaxStep ) / FadeSeconds;
+		_cover = (_cover + (_change is null ? -step : step)).Clamp( 0f, 1f );
+		Panel.Style.Opacity = Easing.QuadraticInOut( _cover );
+	}
+
+	protected override int BuildHash() => HashCode.Combine( _change );
+}

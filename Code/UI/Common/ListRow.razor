@@ -5,7 +5,7 @@
 @inherits Panel
 
 <root class="list-row" onmouseenter=@(() => Hovered?.Invoke()) onclick=@(() => Clicked?.Invoke())>
-	<SelectionRing Active=@(Focused && FocusInput.UseGamepad) Alpha=@RingAlpha />
+	<SelectionRing Active=@(Focused && FocusInput.UseGamepad) />
 	<div class="list-row-text">
 		<div class="list-row-label">@Label</div>
 		@if ( !string.IsNullOrEmpty( Detail ) )
@@ -37,11 +37,10 @@
 	[Parameter] public bool IsToggle { get; set; }
 	[Parameter] public bool On { get; set; }
 	[Parameter] public bool Focused { get; set; }
-	[Parameter] public float RingAlpha { get; set; } = 1f;
 	[Parameter] public Action Hovered { get; set; }
 	[Parameter] public Action Clicked { get; set; }
 
 	protected override int BuildHash() => HashCode.Combine(
 		HashCode.Combine( Label, Detail, Value, IsToggle, On ),
-		HashCode.Combine( Focused, RingAlpha, FocusInput.UseGamepad ) );
+		HashCode.Combine( Focused, FocusInput.UseGamepad ) );
 }

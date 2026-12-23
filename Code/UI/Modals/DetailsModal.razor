@@ -70,6 +70,7 @@
 		_game = game;
 		_info = null;
 		_hashes = null;
+		_titleArt = Thumbnails.Get( game, ThumbType.Title, out _titleArtLoading );
 		RebuildRows();
 		if ( InfoList.IsValid() )
 			InfoList.ScrollTo( Vector2.Zero );

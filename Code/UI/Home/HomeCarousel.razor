@@ -4,15 +4,15 @@
 
 @inherits Panel
 
-<root class="carousel-window">
-	<div class="carousel-title">@Title</div>
+<root class="@(Blocked ? "carousel-window selection-blocked" : "carousel-window")">
+	<div class="@(IsViewMoreSelected ? "carousel-title view-more" : "carousel-title")">@Title</div>
 
 	@foreach ( var item in Items )
 	{
 		int index = item.Index;
 
 		<div @key=@item.Key class="@ItemClass( item )" style="left: @(LeftFor( item.Offset ))px;" onclick=@(() => OnActivate?.Invoke( index ))>
-			<SelectionRing Active=@(ShowSelection && index == SelectedIndex) Gap=@(6f) />
+			<SelectionRing Active=@(!NavFocused && index == SelectedIndex) Gap=@(6f) />
 			@if ( item.IsViewMore )
 			{
 				<ViewMoreCard class="carousel-face" />
@@ -31,13 +31,15 @@
 	[Parameter] public string Title { get; set; }
 	[Parameter] public int SelectedIndex { get; set; }
 	[Parameter] public bool NavFocused { get; set; }
-	[Parameter] public bool ShowSelection { get; set; }
+	[Parameter] public bool Blocked { get; set; }
 	[Parameter] public Action<int> OnActivate { get; set; }
 
 	private const float SelectedLeft = 210f;
 	private const float NormalCardWidth = 300f;
 	private const float FeaturedCardWidth = 420f;
 	private const float CardGap = 34f;
+
+	private bool IsViewMoreSelected => SelectedIndex == Items.Count - 1;
 
 	private float LeftFor( int offset )
 	{
@@ -56,5 +58,5 @@
 		return name;
 	}
 
-	protected override int BuildHash() => HashCode.Combine( Items, Title, SelectedIndex, NavFocused, ShowSelection );
+	protected override int BuildHash() => HashCode.Combine( Items, Title, SelectedIndex, NavFocused, Blocked );
 }

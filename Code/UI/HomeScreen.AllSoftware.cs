@@ -32,7 +32,7 @@ public partial class HomeScreen
 
 	private readonly record struct AllSoftwareEntry( GameEntry Game, int Index, int Row, int Column );
 
-	private bool IsAllSoftwareAddSelected => ShowSelection && FocusInput.UseGamepad && _allSoftwareSelection == AllSoftwareAddIndex;
+	private bool IsAllSoftwareAddSelected => FocusInput.UseGamepad && _allSoftwareSelection == AllSoftwareAddIndex;
 	private int AllSoftwareAddIndex => _allGames.Count;
 	private int AllSoftwareGameRows => _allGames.Count == 0 ? 0 : (int)MathF.Ceiling( _allGames.Count / (float)AllSoftwareColumns );
 	private int AllSoftwareAddRow => AllSoftwareGameRows;

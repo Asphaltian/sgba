@@ -45,6 +45,7 @@ public sealed class FocusInput
 
 	public static bool UseGamepad { get; private set; }
 	public static bool OverlayOpen => Overlay.IsOpen;
+	public static bool IsSuspended => OverlayOpen || SceneFade.IsLeaving;
 
 	private HeldDirection _up;
 	private HeldDirection _down;

@@ -8,7 +8,7 @@
 	<div class="dialog">
 		<div class="dialog-message">@_message</div>
 		<div class="dialog-actions">
-			<DialogAction Label="#prompt.ok" Focused=@true RingAlpha=@RingAlpha Clicked=@HideWithMouse />
+			<DialogAction Label="#prompt.ok" Focused=@true Clicked=@HideWithMouse />
 		</div>
 	</div>
 </root>
@@ -31,7 +31,7 @@
 
 	protected override void OnAccept() => Hide();
 
-	protected override void OnHidden() => Game.ReturnToMenu();
+	protected override void OnHidden() => SceneFade.Leave( Game.ReturnToMenu );
 
-	protected override int BuildHash() => HashCode.Combine( IsVisible, RingAlpha, _message );
+	protected override int BuildHash() => HashCode.Combine( IsVisible, _message );
 }

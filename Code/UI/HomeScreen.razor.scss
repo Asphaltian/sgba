@@ -37,6 +37,34 @@ HomeScreen
 		height: 100%;
 		z-index: 8;
 		background-color: $surface;
+		filter-tint: #ffffff;
+		transition: filter-tint 0.2s ease-out;
+
+		.all-software-scroll { transition: transform 0.25s cubic-bezier( 0.16, 1, 0.3, 1 ); }
+		.all-card-title
+		{
+			transition: opacity 0.16s ease-out;
+
+			&:outro { transition: opacity 0s; }
+		}
+
+		&.selection-blocked .all-card-title { opacity: 0; }
+
+		&:intro
+		{
+			filter-tint: rgba( 255, 255, 255, 0 );
+
+			.all-software-scroll { transform: translateY( 24px ); }
+		}
+
+		&:outro
+		{
+			filter-tint: rgba( 255, 255, 255, 0 );
+			pointer-events: none;
+			transition: filter-tint 0.16s ease-out;
+
+			.all-software-scroll { transform: translateY( 24px ); }
+		}
 	}
 
 	.all-software-scroll

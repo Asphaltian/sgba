@@ -13,12 +13,17 @@
 	font-family: Poppins;
 	color: $text;
 	z-index: 20;
-	transition: opacity 0.16s ease-out;
+	filter-tint: rgba( 255, 255, 255, 0 );
+	transition: filter-tint 0.16s ease-out, opacity 0s linear 0.16s;
 
 	&.visible
 	{
 		opacity: 1;
 		pointer-events: all;
+		filter-tint: #ffffff;
+		transition: filter-tint 0.2s ease-out, opacity 0s linear 0s;
+
+		.page-body { transform: translateY( 0 ); }
 	}
 }
 
@@ -54,4 +59,6 @@
 	right: 54px;
 	top: 79px;
 	bottom: 97px;
+	transform: translateY( 24px );
+	transition: transform 0.25s cubic-bezier( 0.16, 1, 0.3, 1 );
 }

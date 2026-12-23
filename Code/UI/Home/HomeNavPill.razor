@@ -4,12 +4,12 @@
 
 @inherits Panel
 
-<root class="nav-pill">
+<root class="@RootClass">
 	@for ( int i = 0; i < Items.Length; i++ )
 	{
 		int index = i;
 		NavItem item = Items[index];
-		<HomeNavButton Icon=@item.Icon ColorClass=@item.ColorClass Label=@item.Label Selected=@(SelectedIndex == index) ShowRing=@FocusInput.UseGamepad Hovered=@(() => OnHover?.Invoke( index )) Clicked=@(() => OnActivate?.Invoke( index )) />
+		<HomeNavButton Icon=@item.Icon ColorClass=@item.ColorClass Label=@item.Label Selected=@(SelectedIndex == index) Clicked=@(() => OnActivate?.Invoke( index )) />
 	}
 </root>
 
@@ -17,8 +17,12 @@
 {
 	[Parameter] public NavItem[] Items { get; set; }
 	[Parameter] public int SelectedIndex { get; set; }
-	[Parameter] public Action<int> OnHover { get; set; }
+	[Parameter] public bool Blocked { get; set; }
 	[Parameter] public Action<int> OnActivate { get; set; }
 
-	protected override int BuildHash() => HashCode.Combine( SelectedIndex, FocusInput.UseGamepad );
+	private string RootClass => "nav-pill"
+		+ (FocusInput.UseGamepad ? "" : " mouse")
+		+ (Blocked ? " selection-blocked" : "");
+
+	protected override int BuildHash() => HashCode.Combine( SelectedIndex, Blocked, FocusInput.UseGamepad );
 }

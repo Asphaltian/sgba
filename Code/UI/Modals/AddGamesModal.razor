@@ -10,7 +10,7 @@
 		<div class="dialog-text">#addgames.sub</div>
 		<image src="/ui/add-roms.png" class="add-games-preview" />
 		<div class="dialog-actions">
-			<DialogAction Label="#prompt.ok" Focused=@true RingAlpha=@RingAlpha Clicked=@HideWithMouse />
+			<DialogAction Label="#prompt.ok" Focused=@true Clicked=@HideWithMouse />
 		</div>
 	</div>
 </root>
@@ -35,5 +35,5 @@
 
 	protected override void OnAccept() => Hide();
 
-	protected override int BuildHash() => HashCode.Combine( IsVisible, RingAlpha );
+	protected override int BuildHash() => HashCode.Combine( IsVisible );
 }

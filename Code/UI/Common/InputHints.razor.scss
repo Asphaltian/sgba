@@ -13,6 +13,9 @@ InputHints
 
 	&.visible { opacity: 1; }
 
+	.hint-label { transition: color 0.16s ease-out; }
+	.hint-glyph { transition: filter 0.16s ease-out; }
+
 	&.on-page
 	{
 		.hint-label { color: #000000; }

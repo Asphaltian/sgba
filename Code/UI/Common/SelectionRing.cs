@@ -13,7 +13,6 @@ public sealed class SelectionRing : Panel
 
 	[Parameter] public bool Active { get; set; } = true;
 	[Parameter] public float Gap { get; set; }
-	[Parameter] public float Alpha { get; set; } = 1f;
 
 	public SelectionRing()
 	{
@@ -28,7 +27,7 @@ public sealed class SelectionRing : Panel
 
 	public override void OnDraw( Painter painter )
 	{
-		if ( !Active || Alpha <= 0f || Parent?.ComputedStyle is not { } style )
+		if ( !Active || Parent?.ComputedStyle is not { } style )
 			return;
 
 		float stroke = MathF.Max( 1f, MathF.Round( StrokeWidth * ScaleToScreen ) );
@@ -40,7 +39,6 @@ public sealed class SelectionRing : Panel
 			return;
 
 		using var scope = painter.Scope();
-		painter.Opacity = Alpha;
 		painter.Fill = Fill.None;
 		painter.Stroke = Stroke.Solid( Fill.ConicGradient( -360f * (RealTime.Now / SecondsPerTurn % 1f) )
 			.WithStop( 0f, Base )
