@@ -38,7 +38,6 @@ public static class NdsSystem
 			new InputButton( "Y", "Nds_Y" ),
 		],
 		HasTouchscreen = true,
-		StateSlotCount = 4,
 		LibretroPlatform = "Nintendo - Nintendo DS",
 		ReadGameCode = ReadGameCode,
 		CreateCore = () => new NDS(),

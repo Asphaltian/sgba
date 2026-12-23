@@ -15,8 +15,6 @@ public sealed class NdsSaveData : ISaveData
 	private int _dirty;
 	private uint _dirtAge;
 
-	public int LoadedLength => _loaded.Length;
-
 	public void Load( byte[] data ) => _loaded = data ?? [];
 
 	public void Setup( int length, int type )

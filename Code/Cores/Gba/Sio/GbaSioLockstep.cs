@@ -393,7 +393,7 @@ public sealed class GbaSioLockstepDriver : IGbaSioDriver
 		User = user;
 	}
 
-	public int CurrentTime => unchecked((int)Sio.Gba.Cpu.Cycles);
+	public int CurrentTime => unchecked((int)Sio.Gba.Timing.Now);
 
 	public bool Init()
 	{
@@ -676,7 +676,7 @@ public sealed class GbaSioLockstepDriver : IGbaSioDriver
 			while ( player.Queue.Count > 0 )
 			{
 				var ev = player.Queue[0];
-				if ( ev.Timestamp > player.LockstepTime )
+				if ( ev.Timestamp - player.LockstepTime > 0 )
 					break;
 				player.Queue.RemoveAt( 0 );
 
@@ -703,7 +703,7 @@ public sealed class GbaSioLockstepDriver : IGbaSioDriver
 						coordinator.SetData( player.PlayerId, sio );
 						nextEvent = ev.FinishCycle - player.LockstepTime - cyclesLate;
 						sio.SioCnt |= 0x80;
-						sio.ScheduleSioCompletion( sio.Gba.Cpu.Cycles + nextEvent );
+						sio.ScheduleSioCompletion( sio.Gba.Timing.Now + nextEvent );
 						coordinator.AckPlayer( player );
 						break;
 					case GbaSioLockstepEventType.ModeSet:

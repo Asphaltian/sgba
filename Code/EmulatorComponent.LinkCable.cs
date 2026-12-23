@@ -23,22 +23,16 @@ public sealed partial class EmulatorComponent
 	private const float StateStreamIntervalSeconds = 0.5f;
 	private const int StateRewarmFrames = 2;
 
-	public bool IsLinkedHost => _linkedHost;
-	public bool IsLinkedClient => _linkedClient;
 	public bool IsLinked => _linkedHost || _linkedClient;
 
 	public void BeginLinkedHost( IReadOnlyList<int> activeSlots )
 	{
-		if ( _linkedHost || _linkedClient )
-			return;
-		if ( string.IsNullOrEmpty( RomPath ) )
+		if ( IsLinked || Profile is not { HasLinkPort: true } )
 			return;
 
 		byte[] romData = ReadRomBytes();
 		if ( romData == null )
 			return;
-
-		EnsureProfile();
 
 		EmulatorCoreThread soloThread = _coreThread;
 		_coreThread = null;
@@ -49,7 +43,7 @@ public sealed partial class EmulatorComponent
 
 		byte[] hostSave = ReadHostSave();
 
-		if ( soloCore?.Savedata != null && soloCore.Savedata.Data.Length > 0 && _savePath != null )
+		if ( soloCore?.Savedata is { Data.Length: > 0 } )
 			FileSystem.Data.WriteAllBytes( _savePath, soloCore.Savedata.Data );
 
 		if ( _soundHandle is { IsValid: true } )
@@ -75,24 +69,19 @@ public sealed partial class EmulatorComponent
 			}
 		}
 
-		ScreenTexture = inst0.Core.Video.OutputTexture;
-		_stateBasePath = "states/" + System.IO.Path.GetFileNameWithoutExtension( RomPath );
+		ScreenTextures = [inst0.Core.Video.OutputTexture];
 
-		try { InitAudioStream(); }
-		catch ( Exception audioEx ) { EmuLog.Write( LogCategory.Audio, LogLevel.Warn, $"Audio init failed: {audioEx.Message}" ); }
+		StartAudioStream();
 
 		ResetVideoClock();
 		_inputCooldown = 2;
-		_linkSession.Start( LogCoreThreadError );
+		_linkSession.Start();
 		_linkedHost = true;
 		IsReady = true;
 
 		var net = NetworkManager.Current;
 		if ( net != null )
-		{
 			net.Link.AttachSession( _linkSession );
-			net.Link.ExternalAvDriver = true;
-		}
 	}
 
 	private void ReconcileLinkedMode()
@@ -109,22 +98,21 @@ public sealed partial class EmulatorComponent
 		net.Link.BeginLinkedPlay();
 	}
 
+	public void PrepareLinkedClient( GameEntry rom ) => SetRom( rom );
+
 	public void BeginLinkedClient()
 	{
-		if ( _linkedHost || _linkedClient )
+		if ( IsLinked || Rom is null )
 			return;
 
 		TearDownCore();
-
-		EnsureProfile();
 
 		_clientVideo = GbaVideo.CreatePresenter( 1 );
 		_clientVideo.SetReproduceClassicFeel( GamePreferences.ReproduceClassicFeel );
 		_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
 		if ( _camera.IsValid() && _clientVideo.RenderCommandList != null )
 			_camera.AddCommandList( _clientVideo.RenderCommandList, Stage.AfterOpaque, 0 );
-		ScreenTexture = _clientVideo.OutputTexture;
-		HomeScreen.Current?.Hide();
+		ScreenTextures = [_clientVideo.OutputTexture];
 		_clientLastVideoFrame = -1;
 		_clientInputFrame = 0;
 		_clientSaveUploaded = false;
@@ -133,8 +121,7 @@ public sealed partial class EmulatorComponent
 		_clientLatestState = null;
 		_timeSinceClientPacket = 0;
 
-		try { InitAudioStream(); }
-		catch ( Exception audioEx ) { EmuLog.Write( LogCategory.Audio, LogLevel.Warn, $"Audio init failed: {audioEx.Message}" ); }
+		StartAudioStream();
 
 		_linkedClient = true;
 		IsReady = true;
@@ -155,24 +142,19 @@ public sealed partial class EmulatorComponent
 
 	public void ResumeSoloAfterHostLost()
 	{
-		string rom = RomPath;
 		byte[] state = _clientLatestState;
 		bool wasPaused = _paused;
 
-		var net = NetworkManager.Current;
-		if ( string.IsNullOrEmpty( rom ) )
-			rom = net?.ResolveSessionRomPath();
-		net?.ClearSessionAfterHostLost();
+		NetworkManager.Current?.Leave();
+		RestartSoloWithState( state, wasPaused );
+	}
 
-		if ( !string.IsNullOrEmpty( rom ) )
-		{
-			RestartSoloWithState( rom, state, wasPaused );
-		}
-		else
-		{
-			EndLinkedMode();
-			HomeScreen.Current?.Show();
-		}
+	public void ContinueSoloFromLinkedClient()
+	{
+		if ( _linkedClient )
+			RestartSoloWithState( _clientLatestState, _paused );
+		else if ( Rom is not null )
+			Restart( Rom );
 	}
 
 	public void ContinueSoloFromLinkedHost()
@@ -180,19 +162,12 @@ public sealed partial class EmulatorComponent
 		if ( !_linkedHost )
 			return;
 
-		byte[] live = CaptureHostSlot0State();
-		string rom = RomPath;
-		bool wasPaused = _paused;
-
-		EndLinkedMode();
-
-		if ( !string.IsNullOrEmpty( rom ) )
-			RestartSoloWithState( rom, live, wasPaused );
+		RestartSoloWithState( CaptureHostSlot0State(), _paused );
 	}
 
-	private void RestartSoloWithState( string rom, byte[] state, bool wasPaused )
+	private void RestartSoloWithState( byte[] state, bool wasPaused )
 	{
-		Restart( rom );
+		Restart( Rom );
 		if ( state != null )
 			LoadStateBytes( state, wasPaused );
 		if ( wasPaused )
@@ -250,7 +225,6 @@ public sealed partial class EmulatorComponent
 		if ( net != null )
 		{
 			net.Link.DetachSession();
-			net.Link.ExternalAvDriver = false;
 			net.Link.OnRemoteAv = null;
 			net.Link.OnRemoteState = null;
 		}
@@ -271,7 +245,7 @@ public sealed partial class EmulatorComponent
 				core?.Video?.DisposeGpu();
 			}
 			_linkInstances.Clear();
-			ScreenTexture = null;
+			ScreenTextures = [];
 		}
 
 		if ( _linkedClient )
@@ -284,7 +258,7 @@ public sealed partial class EmulatorComponent
 				_camera.RemoveCommandList( _clientVideo.RenderCommandList );
 			_clientVideo?.DisposeGpu();
 			_clientVideo = null;
-			ScreenTexture = null;
+			ScreenTextures = [];
 		}
 
 		if ( _soundHandle is { IsValid: true } )
@@ -413,7 +387,7 @@ public sealed partial class EmulatorComponent
 
 	private void PersistSave( byte[] saveData )
 	{
-		if ( saveData == null || _savePath == null )
+		if ( saveData == null )
 			return;
 
 		try { FileSystem.Data.WriteAllBytes( _savePath, saveData ); }
@@ -559,21 +533,17 @@ public sealed partial class EmulatorComponent
 	{
 		try
 		{
-			if ( FileSystem.Mounted.FileExists( RomPath ) )
-				return FileSystem.Mounted.ReadAllBytes( RomPath ).ToArray();
-			if ( FileSystem.Data.FileExists( RomPath ) )
-				return FileSystem.Data.ReadAllBytes( RomPath ).ToArray();
+			return Rom.FileSystem.ReadAllBytes( Rom.Path ).ToArray();
 		}
 		catch ( Exception e )
 		{
-			EmuLog.Write( LogCategory.Core, LogLevel.Error, $"ReadRomBytes failed: {e.Message}" );
+			EmuLog.Write( LogCategory.Core, LogLevel.Error, $"Failed to read {Rom.Path}: {e.Message}" );
+			return null;
 		}
-		return null;
 	}
 
 	private byte[] ReadHostSave()
 	{
-		_savePath = "saves/" + System.IO.Path.GetFileNameWithoutExtension( RomPath ) + ".sav";
 		try
 		{
 			if ( FileSystem.Data.FileExists( _savePath ) )

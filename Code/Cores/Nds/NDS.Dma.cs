@@ -4,6 +4,8 @@ public sealed partial class NDS
 {
 	private const uint CPUStop_DMA9 = 0xFFF;
 	private const uint CPUStop_DMA7 = 0xFFF << 16;
+	private const uint CPUStop_Wakeup = 1u << 29;
+	private const uint CPUStop_Sleep = 1u << 30;
 	private const uint CPUStop_GXStall = 1u << 31;
 
 	public DMA[] DMAs;
@@ -26,8 +28,6 @@ public sealed partial class NDS
 
 	private void ResetDmas()
 	{
-		CPUStop = 0;
-
 		for ( int i = 0; i < 8; i++ )
 			DMAs[i].Reset();
 
@@ -65,17 +65,6 @@ public sealed partial class NDS
 		return false;
 	}
 
-	public bool DMAsRunning( uint cpu )
-	{
-		cpu <<= 2;
-		if ( DMAs[cpu + 0].IsRunning() ) return true;
-		if ( DMAs[cpu + 1].IsRunning() ) return true;
-		if ( DMAs[cpu + 2].IsRunning() ) return true;
-		if ( DMAs[cpu + 3].IsRunning() ) return true;
-
-		return false;
-	}
-
 	public void GXFIFOStall()
 	{
 		if ( (CPUStop & CPUStop_GXStall) != 0 ) return;
@@ -100,6 +89,14 @@ public sealed partial class NDS
 		CPUStop &= ~CPUStop_GXStall;
 	}
 
+	private void EnterSleepMode()
+	{
+		if ( (CPUStop & CPUStop_Sleep) != 0 ) return;
+
+		CPUStop |= CPUStop_Sleep;
+		ARM7.Halt( 2 );
+	}
+
 	public void CheckDMAs( uint cpu, uint mode )
 	{
 		cpu <<= 2;
@@ -116,14 +113,5 @@ public sealed partial class NDS
 		DMAs[cpu + 1].StopIfNeeded( mode );
 		DMAs[cpu + 2].StopIfNeeded( mode );
 		DMAs[cpu + 3].StopIfNeeded( mode );
-	}
-
-	private void RunDMAs( uint cpu )
-	{
-		uint b = cpu << 2;
-		DMAs[b + 0].Run();
-		DMAs[b + 1].Run();
-		DMAs[b + 2].Run();
-		DMAs[b + 3].Run();
 	}
 }

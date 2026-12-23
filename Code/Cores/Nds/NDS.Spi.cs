@@ -272,11 +272,11 @@ public sealed partial class NDS
 		if ( (SpiCnt & (1 << 11)) == 0 )
 			SpiRelease( dev );
 
-		uint delay = (uint)(8 * (8 << (SpiCnt & 0x3)));
-		ScheduleEvent( SysEvent.SpiTransfer, false, delay, OnSpiTransferDone );
+		int delay = 8 * (8 << (SpiCnt & 0x3));
+		ScheduleEvent( SysEvent.SpiTransfer, false, delay );
 	}
 
-	private void OnSpiTransferDone( uint param )
+	private void SpiTransferDone()
 	{
 		SpiCnt = (ushort)(SpiCnt & ~(1 << 7));
 		if ( (SpiCnt & (1 << 14)) != 0 )
@@ -378,10 +378,15 @@ public sealed partial class NDS
 			else
 			{
 				_pmRegisters[regid] = (byte)((_pmRegisters[regid] & ~PmRegMasks[regid]) | (val & PmRegMasks[regid]));
+
+				if ( regid == 0 && (val & 0x40) != 0 )
+					Stop( "PowerOff" );
 			}
 		}
-
-		_pmDataPos++;
+		else
+		{
+			_pmData = 0;
+		}
 	}
 
 	private void TscWrite( byte val )
@@ -402,6 +407,7 @@ public sealed partial class NDS
 			{
 				case 0x10: _tscConvResult = TouchY; break;
 				case 0x50: _tscConvResult = TouchX; break;
+				case 0x60: _tscConvResult = 0x800; break;
 				default: _tscConvResult = 0xFFF; break;
 			}
 
@@ -421,13 +427,13 @@ public sealed partial class NDS
 
 		if ( y == 0xFFF )
 		{
-			ExtKeyIn = (ushort)(ExtKeyIn | 0x40);
+			KeyInput |= 1 << (16 + 6);
 			return;
 		}
 
 		TouchX <<= 4;
 		TouchY <<= 4;
-		ExtKeyIn = (ushort)(ExtKeyIn & ~0x40);
+		KeyInput &= ~(1u << (16 + 6));
 	}
 
 	public void TouchScreen( int x, int y ) => SetTouchCoords( (ushort)x, (ushort)y );

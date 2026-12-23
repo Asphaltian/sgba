@@ -1,29 +1,15 @@
-@using Sandbox
 @using Sandbox.UI
 
 @namespace Emulotl
 
 @inherits PanelComponent
 
-@{
-	bool homeVisible = HomeScreen.Current?.IsVisible == true;
-	EmulatorComponent emulator = EmulatorComponent.Current;
-	IReadOnlyList<Texture> screens = homeVisible ? null : emulator?.ScreenTextures;
-	bool showBackdrop = !homeVisible && (emulator?.IsReady == true || !string.IsNullOrEmpty( emulator?.RomPath ));
-	bool touch = emulator?.HasTouchscreen == true && screens != null && screens.Count >= 2;
-	string rootClass = GamePreferences.DisplayWithSmallScreen ? "small-screen" : string.Empty;
-}
-
-<root class="@rootClass">
-	@if ( showBackdrop )
+<root class="@(GamePreferences.DisplayWithSmallScreen ? "small-screen" : "")">
+	@if ( Screens.Count > 0 )
 	{
-		<div class="screen-backdrop" />
-	}
-	@if ( screens != null && screens.Count > 0 )
-	{
-		<div class="screen-stack @(touch ? "touchable" : "")" @ref=_stackPanel
+		<div class="@(IsTouchable ? "screen-stack touchable" : "screen-stack")" @ref=ScreenStack
 			onmousedown=@OnTouchDown onmousemove=@OnTouchMove onmouseup=@OnTouchUp onmouseout=@OnTouchUp>
-			@foreach ( Texture screen in screens )
+			@foreach ( Texture screen in Screens )
 			{
 				<TextureImage Texture=@screen class="screen" />
 			}
@@ -33,82 +19,54 @@
 
 @code
 {
-	private Panel _stackPanel;
-	private bool _touchDown;
+	private static EmulatorComponent Emulator => EmulatorComponent.Current;
+	private static IReadOnlyList<Texture> Screens => Emulator?.ScreenTextures ?? [];
+	private static bool IsTouchable => Emulator?.HasTouchscreen == true && Screens.Count > 1;
+
+	private Panel ScreenStack { get; set; }
+	private bool _touching;
 
 	private void OnTouchDown()
 	{
-		_touchDown = true;
+		_touching = true;
 		UpdateTouch();
 	}
 
 	private void OnTouchMove()
 	{
-		if ( _touchDown )
+		if ( _touching )
 			UpdateTouch();
 	}
 
 	private void OnTouchUp()
 	{
-		_touchDown = false;
-		EmulatorComponent.Current?.SetUiTouch( false, 0, 0 );
+		_touching = false;
+		Emulator?.SetUiTouch( false, 0f, 0f );
 	}
 
 	private void UpdateTouch()
 	{
-		EmulatorComponent emulator = EmulatorComponent.Current;
-		if ( emulator == null || _stackPanel == null || emulator.HasTouchscreen != true )
+		if ( !IsTouchable || !ScreenStack.IsValid() )
 			return;
 
-		Rect s = _stackPanel.Box.Rect;
-		if ( s.Width <= 0 || s.Height <= 0 )
-			return;
+		Texture screen = Screens[^1];
+		Rect stack = ScreenStack.Box.Rect;
+		var slot = new Rect( stack.Left, stack.Top + stack.Height * 0.5f, stack.Width, stack.Height * 0.5f );
+		float scale = MathF.Min( slot.Width / screen.Width, slot.Height / screen.Height );
+		Vector2 size = new Vector2( screen.Width, screen.Height ) * scale;
+		Vector2 position = (Mouse.Position - (slot.Center - size * 0.5f)) / size;
 
-		float ex = s.Left;
-		float ey = s.Top + s.Height * 0.5f;
-		float ew = s.Width;
-		float eh = s.Height * 0.5f;
-
-		const float texAspect = 256f / 192f;
-		float elemAspect = ew / eh;
-		float tw, th, tx, ty;
-		if ( elemAspect > texAspect )
-		{
-			th = eh;
-			tw = th * texAspect;
-			tx = ex + (ew - tw) * 0.5f;
-			ty = ey;
-		}
-		else
-		{
-			tw = ew;
-			th = tw / texAspect;
-			tx = ex;
-			ty = ey + (eh - th) * 0.5f;
-		}
-
-		float fx = (Mouse.Position.x - tx) / tw;
-		float fy = (Mouse.Position.y - ty) / th;
-
-		if ( fx < 0f || fx > 1f || fy < 0f || fy > 1f )
-		{
-			emulator.SetUiTouch( false, 0, 0 );
-			return;
-		}
-
-		emulator.SetUiTouch( true, fx, fy );
+		bool inside = position.x is >= 0f and <= 1f && position.y is >= 0f and <= 1f;
+		Emulator.SetUiTouch( inside, position.x, position.y );
 	}
 
 	protected override int BuildHash()
 	{
-		EmulatorComponent emulator = EmulatorComponent.Current;
-		bool homeVisible = HomeScreen.Current?.IsVisible == true;
-		IReadOnlyList<Texture> screens = homeVisible ? null : emulator?.ScreenTextures;
-		bool showBackdrop = !homeVisible && (emulator?.IsReady == true || !string.IsNullOrEmpty( emulator?.RomPath ));
-		int screenHash = 0;
-		if ( screens != null )
-			foreach ( Texture screen in screens )
-				screenHash = HashCode.Combine( screenHash, screen );
-		return HashCode.Combine( screenHash, showBackdrop, homeVisible, GamePreferences.DisplayWithSmallScreen, emulator?.HasTouchscreen );
+		var hash = new HashCode();
+		hash.Add( IsTouchable );
+		hash.Add( GamePreferences.DisplayWithSmallScreen );
+		for ( int i = 0; i < Screens.Count; i++ )
+			hash.Add( Screens[i] );
+		return hash.ToHashCode();
 	}
 }

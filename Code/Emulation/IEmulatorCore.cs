@@ -16,11 +16,17 @@ public interface IEmulatorCore
 
 	void SetTouch( bool down, int x, int y ) { }
 
+	void SetMotion( MotionState motion ) { }
+
+	float Rumble => 0f;
+
 	IReadOnlyList<IVideoOutput> Screens { get; }
 
 	IAudioOutput Audio { get; }
 
 	ISaveData SaveData { get; }
+
+	MainThreadQueue MainThread => null;
 
 	byte[] SaveState( byte[] screenshot );
 

@@ -1,95 +1,72 @@
 @using System.Threading.Tasks
+@using Sandbox.UI
 @using Sandbox.Network
 
 @namespace Emulotl
 
-@inherits PanelComponent
+@inherits ModalPanel
 
-<root class="@(IsVisible ? "visible" : "")">
-	<div class="modal-backdrop" onclick=@CloseWithMouse />
+<root class="@RootClass">
+	<div class="page-title">#netplay.title</div>
+	<div class="page-rule top" />
+	<div class="page-rule bottom" />
 
-	<div class="netplay-modal">
-		<div class="netplay-title">#netplay.title</div>
-		<div class="netplay-subtitle">#netplay.sub</div>
-
+	<div class="page-body">
 		<div class="netplay-tabs">
-			@foreach (var tab in Tabs)
+			@for ( int i = 0; i < TabLabels.Length; i++ )
 			{
-				var t = tab.Index;
-				<div class="netplay-tab @(_tab == t ? "selected" : "")" onclick=@(() => ClickTab(t))>
-					@if (RingActive(IsTabFocused(t)))
-					{
-						<TabRing class="netplay-tab-ring" />
-					}
-					@if (_tab == t)
-					{
-						<div class="netplay-tab-line" />
-					}
-					<div class="netplay-tab-label">@tab.Label</div>
+				int tab = i;
+				<div class="@(_tab == tab ? "netplay-tab selected" : "netplay-tab")" onclick=@(() => ClickTab( tab ))>
+					<SelectionRing Active=@(_onTabs && _tab == tab && FocusInput.UseGamepad) Alpha=@RingAlpha />
+					@TabLabels[tab]
 				</div>
 			}
 		</div>
 
-		<div class="dialog-body">
-			@if (_tab == TabBrowse)
+		<div class="netplay-content">
+			@if ( _tab == TabHost )
 			{
-				<div class="netplay-list fill">
-					@if (_loading)
-					{
-						<div class="netplay-empty">#netplay.loading</div>
-					}
-					else if (_lobbies.Count == 0)
-					{
-						<div class="netplay-empty">#netplay.empty</div>
-					}
-					else
-					{
-						<div class="netplay-scroll">
-							@for (int i = 0; i < _lobbies.Count; i++)
-							{
-								var idx = i;
-								var lobby = _lobbies[idx];
-								@if (idx > 0)
-								{
-									<div class="netplay-row-divider" />
-								}
-								<div class="netplay-lobby @(FocusClass(IsLobbyFocused(idx)))" onmouseenter=@(() => HoverLobby(idx)) onclick=@(() => ClickLobby(idx))>
-									<SelectionRing Active=@(RingActive(IsLobbyFocused(idx))) StrokeWidth=@(8f) CornerRadius=@(8f) Gap=@(0f) Alpha=@_ringAlpha class="netplay-row-ring" />
-									<div class="netplay-lobby-text">
-										<div class="netplay-lobby-name">@lobby.GetGameTitle()</div>
-										<div class="netplay-lobby-sub">
-											<span>@lobby.GetHostName()</span>
-											<span class="sep">·</span>
-											<span>@ModeLabel(lobby)</span>
-										</div>
-									</div>
-									<div class="netplay-lobby-count">@lobby.Members / @lobby.MaxMembers</div>
-								</div>
-							}
-						</div>
-					}
+				<div class="netplay-list">
+					<ListRow Label="#netplay.game" Value=@HostGameLabel Focused=@IsFocused( HostGameRow ) RingAlpha=@RingAlpha Hovered=@(() => Hover( HostGameRow )) Clicked=@(() => OpenOptions( HostGameRow )) />
+					<ListRow Label="#netplay.visibility" Value=@VisibilityLabels[_visibility] Focused=@IsFocused( HostVisibilityRow ) RingAlpha=@RingAlpha Hovered=@(() => Hover( HostVisibilityRow )) Clicked=@(() => OpenOptions( HostVisibilityRow )) />
 				</div>
+			}
+			else if ( _loading || _lobbies.Count == 0 )
+			{
+				<div class="netplay-status">@(_loading ? "#netplay.loading" : _searchFailed ? "#netplay.failed" : "#netplay.empty")</div>
 			}
 			else
 			{
-				<div class="netplay-list">
-					<NetplayCycleRow Label="#netplay.game" Value=@HostGameLabel Active=@(RingActive(IsGameRowFocused)) RingAlpha=@_ringAlpha Hovered=@HoverGameRow Cycled=@CycleGameWithMouse />
-
-					<div class="netplay-row-divider" />
-
-					<NetplayCycleRow Label="#netplay.visibility" Value=@VisibilityLabel Active=@(RingActive(IsVisFocused)) RingAlpha=@_ringAlpha Hovered=@HoverVis Cycled=@CycleVisWithMouse />
+				<div class="netplay-list" @ref=LobbyList>
+					@for ( int i = 0; i < _lobbies.Count; i++ )
+					{
+						int index = i;
+						LobbyInformation lobby = _lobbies[index];
+						<ListRow Label=@lobby.GetGameTitle() Detail=@lobby.GetHostName() Value=@($"{lobby.Members} / {lobby.MaxMembers}") Focused=@IsFocused( index ) RingAlpha=@RingAlpha Hovered=@(() => Hover( index )) Clicked=@(() => JoinLobby( index )) />
+					}
 				</div>
+				<ScrollFade />
 			}
-		</div>
 
-		<div class="netplay-rule" />
-
-		<div class="dialog-actions">
-			<div class="action-btn @(IsActionDisabled ? "disabled" : "") @(FocusClass(IsActionFocused))" onmouseenter=@HoverAction onclick=@ClickAction>
-				<SelectionRing Active=@(RingActive(IsActionFocused)) StrokeWidth=@(8f) CornerRadius=@(43f) Gap=@(0f) FlatTop=@true Alpha=@_ringAlpha class="action-btn-ring" />
-				<div class="action-btn-fill" />
-				<div class="action-btn-label">@ActionLabel</div>
+			<div class="netplay-action">
+				<PageButton Label=@(_tab == TabBrowse ? "#netplay.refresh" : "#netplay.hostbtn") Primary=@(_tab == TabHost) Focused=@IsFocused( ActionRow ) Disabled=@IsActionDisabled RingAlpha=@RingAlpha Hovered=@(() => Hover( ActionRow )) Clicked=@ActivateAction />
 			</div>
+		</div>
+	</div>
+
+	<div class="@(ChoosingOption ? "dialog-root visible" : "dialog-root")">
+		<div class="dialog-shade" onclick=@CloseOptionsWithMouse />
+
+		<div class="dialog">
+			<div class="dialog-title">@(_optionRow == HostGameRow ? "#netplay.game" : "#netplay.visibility")</div>
+			<div class="dialog-list" @ref=OptionList>
+				@for ( int i = 0; i < _options.Length; i++ )
+				{
+					int index = i;
+					<ListRow Label=@_options[index] On=@(index == ChosenOption) Focused=@(ChoosingOption && _optionIndex == index) Hovered=@(() => HoverOption( index )) Clicked=@(() => ChooseOption( index )) />
+				}
+			</div>
+			<ScrollFade />
 		</div>
 	</div>
 </root>
@@ -98,374 +75,291 @@
 {
 	private const int TabBrowse = 0;
 	private const int TabHost = 1;
-
 	private const int HostGameRow = 0;
-	private const int HostVisRow = 1;
-	private const int HostActionRow = 2;
+	private const int HostVisibilityRow = 1;
+	private const int HostRowCount = 2;
+
+	private static readonly string[] TabLabels = ["#netplay.tab.browse", "#netplay.tab.host"];
+	private static readonly string[] VisibilityLabels = ["#netplay.vis.public", "#netplay.vis.friends", "#netplay.vis.invite"];
 
 	public static NetplayModal Current { get; private set; }
-	public bool IsVisible { get; private set; }
 
-	private readonly record struct TabInfo(int Index, string Label);
-	private static readonly TabInfo[] Tabs =
-	[
-		new(TabBrowse, "#netplay.tab.browse"),
-		new(TabHost, "#netplay.tab.host"),
-	];
+	public bool ChoosingOption { get; private set; }
 
-	private readonly record struct VisInfo(SessionVisibility Value, string Label);
-	private static readonly VisInfo[] VisOptions =
-	[
-		new(SessionVisibility.Public, "#netplay.vis.public"),
-		new(SessionVisibility.FriendsOnly, "#netplay.vis.friends"),
-		new(SessionVisibility.InviteOnly, "#netplay.vis.invite"),
-	];
+	protected override string RootName => "page-root";
 
-	private int _tab = TabBrowse;
-	private bool _onTabs = true;
-	private int _focus;
-	private float _ringAlpha;
-	private bool _openedThisFrame;
-	private readonly FocusInput _input = new();
+	private Panel LobbyList { get; set; }
+	private Panel OptionList { get; set; }
 
-	private readonly List<LobbyInformation> _lobbies = new();
+	private int _tab;
+	private int _row;
+	private bool _onTabs;
 	private bool _loading;
-	private int _queryVersion;
+	private bool _searchFailed;
+	private List<LobbyInformation> _lobbies = [];
+	private List<GameEntry> _games = [];
+	private int _hostGame;
+	private int _visibility;
+	private int _optionRow;
+	private int _optionIndex;
+	private string[] _options = [];
+	private bool _optionScrollPending;
 
-	private List<GameEntry> _games = new();
-	private int _hostGame = -1;
-	private SessionVisibility _visibility = SessionVisibility.Public;
+	private int ChosenOption => _optionRow == HostGameRow ? _hostGame : _visibility;
+	private int ActionRow => _tab == TabBrowse ? _lobbies.Count : HostRowCount;
+	private bool IsActionDisabled => _tab == TabBrowse ? _loading : _games.Count == 0;
+	private string HostGameLabel => _games.Count == 0 ? "#netplay.nogames" : _games[_hostGame].DisplayTitle;
 
-	private int ActionFocusIndex => _tab == TabBrowse ? _lobbies.Count : HostActionRow;
-	private int ContentMax => ActionFocusIndex;
-	private bool CanHost => _hostGame >= 0 && _hostGame < _games.Count;
-	private bool IsActionDisabled => _tab == TabHost && !CanHost;
-	private string ActionLabel => _tab == TabBrowse ? "#netplay.refresh" : "#netplay.hostbtn";
+	private bool IsFocused( int row ) => !ChoosingOption && !_onTabs && _row == row;
 
-	private bool IsTabFocused(int t) => _onTabs && _tab == t;
-	private bool IsLobbyFocused(int i) => !_onTabs && _tab == TabBrowse && _focus == i;
-	private bool IsGameRowFocused => !_onTabs && _tab == TabHost && _focus == HostGameRow;
-	private bool IsVisFocused => !_onTabs && _tab == TabHost && _focus == HostVisRow;
-	private bool IsActionFocused => !_onTabs && _focus == ActionFocusIndex;
-
-	private bool RingActive(bool focused) => focused && _input.UseGamepad;
-	private string FocusClass(bool focused) => focused && _input.UseGamepad ? "focus" : string.Empty;
-
-	private string HostGameLabel => CanHost ? _games[_hostGame].DisplayTitle : "#netplay.nogames";
-
-	private string VisibilityLabel
+	protected override void OnEnabled()
 	{
-		get
+		base.OnEnabled();
+		Current = this;
+	}
+
+	protected override void OnDestroy()
+	{
+		if ( Current == this )
+			Current = null;
+	}
+
+	public void Show()
+	{
+		_games = [.. GameEntry.Discover()
+			.Where( game => SystemRegistry.ById( game.SystemId ).HasLinkPort )
+			.OrderByDescending( game => GamePlayHistory.LastPlayedAt( game.Path ) )];
+		_hostGame = 0;
+		_tab = TabBrowse;
+		_onTabs = true;
+		_row = 0;
+		ChoosingOption = false;
+		Reveal();
+		_ = RefreshLobbiesAsync();
+	}
+
+	private async Task RefreshLobbiesAsync()
+	{
+		if ( _loading )
+			return;
+
+		_loading = true;
+		_searchFailed = false;
+		_lobbies = [];
+		_row = 0;
+		try
 		{
-			int index = Array.FindIndex(VisOptions, o => o.Value == _visibility);
-			return VisOptions[Math.Max(0, index)].Label;
+			_lobbies = await Networking.QueryLobbies() ?? [];
+		}
+		catch ( Exception ex )
+		{
+			_searchFailed = true;
+			Log.Warning( $"[Emulotl] Lobby search failed: {ex.Message}" );
+		}
+		finally
+		{
+			_loading = false;
 		}
 	}
 
-	protected override void OnTreeFirstBuilt() => Current = this;
-	protected override void OnDestroy() { if (Current == this) Current = null; }
-
-	public void Show(bool useGamepad = false)
+	private void ClickTab( int tab )
 	{
-		Current = this;
-		IsVisible = true;
-		_tab = TabBrowse;
-		_onTabs = true;
-		_focus = 0;
-		_ringAlpha = 0f;
-		_openedThisFrame = true;
-		_input.Begin(useGamepad);
-		Sound.Play("ui.popup.message.open");
-		LoadGames();
-		_ = RefreshLobbies();
-		HomeScreen.Current?.RefreshControllerHints();
-		StateHasChanged();
+		FocusInput.SetMouse();
+		SelectTab( tab );
 	}
 
-	public void Hide()
+	private void SelectTab( int tab )
 	{
-		if (!IsVisible)
-			return;
-
-		IsVisible = false;
-		var wasGamepad = _input.UseGamepad;
-		_input.End();
-		HomeScreen.Current?.RestoreInputMode(wasGamepad);
-		Sound.Play("ui.popup.message.close");
-		HomeScreen.Current?.RefreshControllerHints();
-		StateHasChanged();
-	}
-
-	private void LoadGames()
-	{
-		try { _games = GameEntry.Discover(); }
-		catch { _games = new(); }
-
-		if (_hostGame < 0 && _games.Count > 0)
-			_hostGame = 0;
-		if (_hostGame >= _games.Count)
-			_hostGame = _games.Count - 1;
-	}
-
-	private async Task RefreshLobbies()
-	{
-		_loading = true;
-		int version = ++_queryVersion;
-		StateHasChanged();
-
-		List<LobbyInformation> result;
-		try { result = await Networking.QueryLobbies(); }
-		catch { result = new(); }
-
-		if (version != _queryVersion)
-			return;
-
-		_lobbies.Clear();
-		if (result != null)
-			_lobbies.AddRange(result);
-		_loading = false;
-		_focus = Math.Min(_focus, ContentMax);
-		StateHasChanged();
-	}
-
-	private void SetTab(int tab)
-	{
-		if (_tab == tab)
+		if ( _tab == tab )
 			return;
 
 		_tab = tab;
-		_focus = 0;
-		Sound.Play("ui.button.over");
+		_row = 0;
+		Sound.Play( "ui.button.over" );
+	}
 
-		if (tab == TabBrowse)
-			_ = RefreshLobbies();
+	private void Hover( int row )
+	{
+		FocusInput.SetMouse();
+		_onTabs = false;
+		_row = row;
+	}
+
+	private void OpenOptions( int row )
+	{
+		if ( row == HostGameRow && _games.Count == 0 )
+			return;
+
+		_optionRow = row;
+		_options = row == HostGameRow ? [.. _games.Select( game => game.DisplayTitle )] : VisibilityLabels;
+		_optionIndex = ChosenOption;
+		_optionScrollPending = true;
+		ChoosingOption = true;
+		Sound.Play( "ui.popup.message.open" );
+	}
+
+	private void HoverOption( int index )
+	{
+		FocusInput.SetMouse();
+		_optionIndex = index;
+	}
+
+	private void ChooseOption( int index )
+	{
+		if ( _optionRow == HostGameRow )
+			_hostGame = index;
 		else
-			LoadGames();
+			_visibility = index;
 
-		StateHasChanged();
+		Sound.Play( "ui.button.press" );
+		ChoosingOption = false;
 	}
 
-	private void CycleGame(int dir)
+	private void CloseOptions()
 	{
-		if (_games.Count == 0)
-			return;
-
-		_hostGame = (_hostGame + dir + _games.Count) % _games.Count;
-		Sound.Play("ui.button.over");
-		StateHasChanged();
+		ChoosingOption = false;
+		Sound.Play( "ui.popup.message.close" );
 	}
 
-	private void CycleVis(int dir)
+	private void CloseOptionsWithMouse()
 	{
-		int current = Array.FindIndex(VisOptions, o => o.Value == _visibility);
-		if (current < 0)
-			current = 0;
-		current = (current + dir + VisOptions.Length) % VisOptions.Length;
-		_visibility = VisOptions[current].Value;
-		Sound.Play("ui.button.over");
-		StateHasChanged();
+		FocusInput.SetMouse();
+		CloseOptions();
 	}
 
-	private void JoinLobby(int index)
+	private void JoinLobby( int index )
 	{
-		if (index < 0 || index >= _lobbies.Count)
+		if ( index >= _lobbies.Count )
 			return;
 
-		var net = NetworkManager.Current;
-		if (net == null)
-			return;
-
-		Sound.Play("ui.button.press");
-		net.Join(_lobbies[index].LobbyId);
-		Hide();
-	}
-
-	private void DoHost()
-	{
-		if (!CanHost)
-			return;
-
-		var net = NetworkManager.Current;
-		var emu = EmulatorComponent.Current;
-		if (net == null || !emu.IsValid())
-			return;
-
-		var game = _games[_hostGame];
-		Sound.Play("ui.button.press");
-		net.Host(game, _visibility);
-		emu.Restart(game.Path);
-		Hide();
-	}
-
-	protected override void OnUpdate()
-	{
-		if (!IsVisible)
-			return;
-		if (new Game.Overlay().IsOpen)
-			return;
-
-		if (Input.EscapePressed)
-		{
-			Input.EscapePressed = false;
-			Hide();
-			return;
-		}
-
-		if (!_openedThisFrame)
-		{
-			bool wasGamepad = _input.UseGamepad;
-			var nav = _input.TickRepeating();
-			if (wasGamepad != _input.UseGamepad)
-			{
-				HomeScreen.Current?.RefreshControllerHints();
-				StateHasChanged();
-			}
-
-			if (nav.Up) NavUp();
-			if (nav.Down) NavDown();
-			if (nav.Left) NavLeft();
-			if (nav.Right) NavRight();
-
-			if (Input.Pressed("UI_Accept")) Activate();
-			if (Input.Pressed("UI_Back")) { _input.ForceGamepadMode(); Hide(); }
-		}
-		else
-		{
-			_openedThisFrame = false;
-		}
-
-		float target = _input.UseGamepad ? 1f : 0f;
-		float next = MathX.Lerp(_ringAlpha, target, MathF.Min(1f, Time.Delta / 0.12f));
-		if (MathF.Abs(next - target) < 0.01f) next = target;
-		if (MathF.Abs(next - _ringAlpha) > 0.001f)
-		{
-			_ringAlpha = next;
-			StateHasChanged();
-		}
-	}
-
-	private void NavUp()
-	{
-		_input.ForceGamepadMode();
-		if (_onTabs)
-			return;
-
-		if (_focus <= 0)
-			_onTabs = true;
-		else
-			_focus--;
-
-		Sound.Play("ui.button.over");
-		StateHasChanged();
-	}
-
-	private void NavDown()
-	{
-		_input.ForceGamepadMode();
-		if (_onTabs)
-		{
-			_onTabs = false;
-			_focus = 0;
-		}
-		else
-		{
-			_focus = Math.Min(_focus + 1, ContentMax);
-		}
-
-		Sound.Play("ui.button.over");
-		StateHasChanged();
-	}
-
-	private void NavLeft()
-	{
-		_input.ForceGamepadMode();
-		if (_onTabs)
-			SetTab(TabBrowse);
-		else if (IsGameRowFocused)
-			CycleGame(-1);
-		else if (IsVisFocused)
-			CycleVis(-1);
-	}
-
-	private void NavRight()
-	{
-		_input.ForceGamepadMode();
-		if (_onTabs)
-			SetTab(TabHost);
-		else if (IsGameRowFocused)
-			CycleGame(1);
-		else if (IsVisFocused)
-			CycleVis(1);
-	}
-
-	private void Activate()
-	{
-		_input.ForceGamepadMode();
-
-		if (_onTabs)
-		{
-			_onTabs = false;
-			_focus = 0;
-			Sound.Play("ui.button.press");
-			StateHasChanged();
-			return;
-		}
-
-		if (_focus == ActionFocusIndex)
-		{
-			ActivateAction();
-			return;
-		}
-
-		if (_tab == TabBrowse)
-			JoinLobby(_focus);
-		else if (_focus == HostGameRow)
-			CycleGame(1);
-		else if (_focus == HostVisRow)
-			CycleVis(1);
+		Sound.Play( "ui.button.press" );
+		Networking.Connect( _lobbies[index].LobbyId );
 	}
 
 	private void ActivateAction()
 	{
-		if (IsActionDisabled)
+		if ( IsActionDisabled )
 			return;
 
-		if (_tab == TabBrowse)
-		{
-			Sound.Play("ui.button.press");
-			_ = RefreshLobbies();
-		}
+		Sound.Play( "ui.button.press" );
+		if ( _tab == TabBrowse )
+			_ = RefreshLobbiesAsync();
 		else
+			GameLaunch.Start( _games[_hostGame], (SessionVisibility)_visibility );
+	}
+
+	protected override void OnUpdate()
+	{
+		base.OnUpdate();
+
+		if ( _optionScrollPending && OptionList.IsValid() && OptionList.ChildrenCount == _options.Length && OptionList.GetChild( _options.Length - 1 ).Box.Rect.Height > 0f )
 		{
-			DoHost();
+			_optionScrollPending = false;
+			ScrollToRow( OptionList, _optionIndex, _options.Length );
 		}
 	}
 
-	private void CloseWithMouse() { _input.ForceMouseMode(); Hide(); }
-	private void ClickTab(int t) { _input.ForceMouseMode(); SetTab(t); }
-	private void HoverLobby(int i) { _input.ForceMouseMode(); _onTabs = false; _focus = i; StateHasChanged(); }
-	private void ClickLobby(int i) { _input.ForceMouseMode(); JoinLobby(i); }
-	private void HoverGameRow() { _input.ForceMouseMode(); _onTabs = false; _focus = HostGameRow; StateHasChanged(); }
-	private void HoverVis() { _input.ForceMouseMode(); _onTabs = false; _focus = HostVisRow; StateHasChanged(); }
-	private void CycleGameWithMouse(int dir) { _input.ForceMouseMode(); CycleGame(dir); }
-	private void CycleVisWithMouse(int dir) { _input.ForceMouseMode(); CycleVis(dir); }
-	private void HoverAction() { _input.ForceMouseMode(); _onTabs = false; _focus = ActionFocusIndex; StateHasChanged(); }
-
-	private void ClickAction()
+	protected override void OnNavigate( FocusInput.NavTriggers nav )
 	{
-		_input.ForceMouseMode();
-		ActivateAction();
+		if ( ChoosingOption )
+		{
+			if ( nav.Up || nav.Down )
+				MoveOption( nav.Down ? 1 : -1 );
+		}
+		else if ( _onTabs )
+		{
+			if ( nav.Up || nav.Down )
+				SelectTab( nav.Down ? TabHost : TabBrowse );
+			else if ( nav.Right )
+				EnterContent();
+		}
+		else if ( nav.Up || nav.Down )
+		{
+			MoveRow( nav.Down ? 1 : -1 );
+		}
+		else if ( nav.Left )
+		{
+			LeaveContent();
+		}
 	}
 
-	private static string ModeLabel(LobbyInformation lobby) =>
-		lobby.GetMode() == SessionMode.LinkCable ? "#netplay.mode.link" : "#netplay.mode.wireless";
-
-	protected override int BuildHash()
+	private void EnterContent()
 	{
-		int hash = HashCode.Combine(IsVisible, _tab, _onTabs, _focus, _loading, _hostGame);
-		hash = HashCode.Combine(hash, (int)_visibility, _games.Count, _lobbies.Count, _input.UseGamepad, _ringAlpha);
-		foreach (var lobby in _lobbies)
-			hash = HashCode.Combine(hash, lobby.LobbyId, lobby.Members);
-		return hash;
+		_onTabs = false;
+		_row = 0;
+		Sound.Play( "ui.button.over" );
 	}
+
+	private void LeaveContent()
+	{
+		_onTabs = true;
+		Sound.Play( "ui.button.over" );
+	}
+
+	private void MoveOption( int direction )
+	{
+		int next = (_optionIndex + direction).Clamp( 0, _options.Length - 1 );
+		if ( next == _optionIndex )
+			return;
+
+		_optionIndex = next;
+		Sound.Play( "ui.button.over" );
+		ScrollToRow( OptionList, _optionIndex, _options.Length );
+	}
+
+	private void MoveRow( int direction )
+	{
+		int next = (_row + direction).Clamp( 0, ActionRow );
+		if ( next == _row )
+			return;
+
+		_row = next;
+		Sound.Play( "ui.button.over" );
+
+		if ( _tab == TabBrowse && _row < _lobbies.Count )
+			ScrollToRow( LobbyList, _row, _lobbies.Count );
+	}
+
+	private static void ScrollToRow( Panel list, int row, int count )
+	{
+		if ( !list.IsValid() )
+			return;
+
+		float view = list.Box.Rect.Height;
+		float rowHeight = (list.ScrollSize.y + view) / count;
+		float top = row * rowHeight;
+		float scroll = list.ScrollOffset.y;
+		float margin = ScrollFade.FadeLength * list.ScaleToScreen;
+		if ( rowHeight + margin * 2f < view )
+			list.ScrollTo( new Vector2( 0f, scroll.Clamp( top + rowHeight + margin - view, top - margin ) ) );
+	}
+
+	protected override void OnAccept()
+	{
+		if ( ChoosingOption )
+			ChooseOption( _optionIndex );
+		else if ( _onTabs )
+			EnterContent();
+		else if ( _row == ActionRow )
+			ActivateAction();
+		else if ( _tab == TabBrowse )
+			JoinLobby( _row );
+		else
+			OpenOptions( _row );
+	}
+
+	protected override void OnBack()
+	{
+		if ( ChoosingOption )
+			CloseOptions();
+		else if ( _onTabs )
+			Hide();
+		else
+			LeaveContent();
+	}
+
+	protected override int BuildHash() => HashCode.Combine(
+		HashCode.Combine( IsVisible, RingAlpha, FocusInput.UseGamepad ),
+		HashCode.Combine( _tab, _row, _onTabs, _loading, _searchFailed, _lobbies ),
+		HashCode.Combine( _games, _hostGame, _visibility, ChoosingOption, _optionRow, _optionIndex, _options ) );
 }

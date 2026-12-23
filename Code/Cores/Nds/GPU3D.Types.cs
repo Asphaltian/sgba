@@ -14,8 +14,6 @@ public struct Vertex
 
 	public readonly int GetPos( int i ) => i switch { 0 => Px, 1 => Py, 2 => Pz, _ => Pw };
 	public void SetPos( int i, int v ) { switch ( i ) { case 0: Px = v; break; case 1: Py = v; break; case 2: Pz = v; break; default: Pw = v; break; } }
-	public readonly int GetColor( int i ) => i switch { 0 => Cr, 1 => Cg, _ => Cb };
-	public readonly int GetTex( int i ) => i == 0 ? Tu : Tv;
 }
 
 public sealed class Polygon

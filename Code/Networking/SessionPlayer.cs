@@ -4,7 +4,6 @@ public sealed class SessionPlayer
 {
 	public Connection Connection { get; }
 	public int Slot { get; internal set; }
-	public bool Ready { get; internal set; }
 
 	private readonly Guid _id;
 	private readonly ulong _steamId;
@@ -21,11 +20,10 @@ public sealed class SessionPlayer
 		_isHost = connection?.IsHost ?? false;
 	}
 
-	internal SessionPlayer( int slot, Guid id, ulong steamId, string name, bool isHost, bool ready )
+	internal SessionPlayer( int slot, Guid id, ulong steamId, string name, bool isHost )
 	{
 		Connection = ResolveConnection( id );
 		Slot = slot;
-		Ready = ready;
 		_id = id;
 		_steamId = steamId;
 		_name = name;

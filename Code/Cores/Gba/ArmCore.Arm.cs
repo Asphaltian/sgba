@@ -7,8 +7,7 @@ public partial class ArmCore
 		uint opcode = _prefetch0;
 		_prefetch0 = _prefetch1;
 		_prefetch1 = Memory.Load32( Gprs[15] );
-		OpenBusPrefetch = _prefetch1;
-		Cycles += 1 + Memory.WaitstatesSeq32[(Gprs[15] >> 24) & 0xF];
+		Cycles += 1 + Memory.WaitstatesSeq32[ActiveRegion];
 
 		uint cond = opcode >> 28;
 		if ( cond != 0xE && !CheckCondition( cond ) )
@@ -17,66 +16,88 @@ public partial class ArmCore
 			return;
 		}
 
-		uint group = (opcode >> 25) & 7;
-		switch ( group )
+		switch ( (opcode >> 25) & 7 )
 		{
 			case 0:
-				if ( (opcode & 0x0FC000F0) == 0x00000090 )
-					ArmMultiply( opcode );
-				else if ( (opcode & 0x0F8000F0) == 0x00800090 )
-					ArmMultiplyLong( opcode );
-				else if ( (opcode & 0x0FB00FF0) == 0x01000090 )
-					ArmSwap( opcode );
-				else if ( (opcode & 0x0E000090) == 0x00000090 && (opcode & 0x00000060) != 0 )
-					ArmHalfwordTransfer( opcode );
-				else if ( (opcode & 0x0FBF0FFF) == 0x010F0000 )
-					ArmMrs( opcode );
-				else if ( (opcode & 0x0FFFFFF0) == 0x012FFF10 )
-					ArmBx( opcode );
-				else if ( (opcode & 0x0DB0F000) == 0x0120F000 )
-					ArmMsr( opcode );
-				else
-					ArmDataProcessing( opcode );
+				ExecuteArmRegister( opcode );
 				break;
-
 			case 1:
-				if ( (opcode & 0x0FB0F000) == 0x0320F000 )
+				if ( (opcode & 0x01900000) != 0x01000000 )
+					ArmDataProcessing( opcode );
+				else if ( (opcode & 0x00200000) != 0 )
 					ArmMsr( opcode );
 				else
-					ArmDataProcessing( opcode );
+					RaiseUndefined( opcode );
 				break;
-
 			case 2:
 				ArmSingleTransfer( opcode );
 				break;
-
 			case 3:
 				if ( (opcode & 0x10) != 0 )
-				{
-					break;
-				}
-				ArmSingleTransfer( opcode );
+					RaiseUndefined( opcode );
+				else
+					ArmSingleTransfer( opcode );
 				break;
-
 			case 4:
 				ArmBlockTransfer( opcode );
 				break;
-
 			case 5:
 				ArmBranch( opcode );
 				break;
-
 			case 6:
+				EmuLog.Write( LogCategory.Core, LogLevel.Error, "Stub opcode: {0:x8}", opcode );
 				break;
-
 			case 7:
-				if ( (opcode & 0x0F000000) == 0x0F000000 )
+				if ( (opcode & 0x01000000) != 0 )
 					ArmSwi( opcode );
+				else
+					RaiseUndefined( opcode );
 				break;
 		}
 
 		if ( !_prefetchFlushed )
-			Gprs[15] += 4;
+			Gprs[15] += ThumbMode ? 2u : 4u;
+	}
+
+	private void ExecuteArmRegister( uint opcode )
+	{
+		uint type = (opcode >> 4) & 0xF;
+		uint op = (opcode >> 20) & 0x1F;
+
+		if ( type == 9 )
+		{
+			if ( op < 4 )
+				ArmMultiply( opcode );
+			else if ( op is >= 8 and < 16 )
+				ArmMultiplyLong( opcode );
+			else if ( op is 0x10 or 0x14 )
+				ArmSwap( opcode );
+			else
+				RaiseUndefined( opcode );
+			return;
+		}
+
+		if ( (type & 9) == 9 )
+		{
+			if ( type == 0xB || (op & 1) != 0 )
+				ArmHalfwordTransfer( opcode );
+			else
+				RaiseUndefined( opcode );
+			return;
+		}
+
+		if ( (op & 0x19) != 0x10 )
+			ArmDataProcessing( opcode );
+		else if ( type == 0 && (op & 2) == 0 )
+			ArmMrs( opcode );
+		else if ( type == 0 )
+			ArmMsr( opcode );
+		else if ( op == 0x12 && type == 1 )
+			ArmBx( opcode );
+		else if ( op == 0x12 && type == 7 )
+			Cycles = InstructionStartCycles;
+		else
+			RaiseUndefined( opcode );
 	}
 
 	private void ArmDataProcessing( uint opcode )
@@ -219,7 +240,7 @@ public partial class ArmCore
 		if ( regShift )
 		{
 			uint rs = (opcode >> 8) & 0xF;
-			shiftAmount = Gprs[rs] & 0xFF;
+			shiftAmount = (rs == 15 ? Gprs[15] + 4 : Gprs[rs]) & 0xFF;
 			Cycles += 1;
 
 			if ( shiftAmount == 0 )
@@ -293,22 +314,25 @@ public partial class ArmCore
 		bool accumulate = ((opcode >> 21) & 1) != 0;
 		bool setFlags = ((opcode >> 20) & 1) != 0;
 
-		uint rsVal = Gprs[rs];
-		uint result = Gprs[rm] * rsVal;
-		if ( accumulate ) result += Gprs[rn];
-
-		Gprs[rd] = result;
-
-		if ( setFlags )
+		if ( rd != 15 && (!accumulate || rn != 15) )
 		{
-			FlagN = (result & 0x80000000) != 0;
-			FlagZ = result == 0;
+			uint rsVal = Gprs[rs];
+			uint result = Gprs[rm] * rsVal;
+			if ( accumulate ) result += Gprs[rn];
+
+			int mulWait = MultiplyExtraCycles( rsVal ) + (accumulate ? 1 : 0);
+			Cycles += Memory.MemoryStall( mulWait );
+
+			Gprs[rd] = result;
+
+			if ( setFlags )
+			{
+				FlagN = (result & 0x80000000) != 0;
+				FlagZ = result == 0;
+			}
 		}
 
-		int mulWait = MultiplyExtraCycles( rsVal ) + (accumulate ? 1 : 0);
-		Cycles += Memory.MemoryStall( Gprs[15], mulWait );
-		int mulCr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq32[mulCr] - Memory.WaitstatesSeq32[mulCr];
+		AddNonseqCycles32();
 	}
 
 	private void ArmMultiplyLong( uint opcode )
@@ -321,32 +345,35 @@ public partial class ArmCore
 		bool accumulate = ((opcode >> 21) & 1) != 0;
 		bool setFlags = ((opcode >> 20) & 1) != 0;
 
-		long result;
-		if ( isSigned )
-			result = (long)(int)Gprs[rm] * (int)Gprs[rs];
-		else
-			result = (long)((ulong)Gprs[rm] * Gprs[rs]);
-
-		if ( accumulate )
-			result += (long)(((ulong)Gprs[rdHi] << 32) | Gprs[rdLo]);
-
-		Gprs[rdLo] = (uint)result;
-		Gprs[rdHi] = (uint)(result >> 32);
-
-		if ( setFlags )
+		if ( rdHi != 15 && rdLo != 15 )
 		{
-			FlagN = (Gprs[rdHi] & 0x80000000) != 0;
-			FlagZ = result == 0;
+			int longWait = accumulate ? 2 : 1;
+			if ( isSigned )
+				longWait += MultiplyExtraCycles( Gprs[rs] );
+			else
+				longWait += MultiplyExtraCyclesUnsigned( Gprs[rs] );
+			Cycles += Memory.MemoryStall( longWait );
+
+			long result;
+			if ( isSigned )
+				result = (long)(int)Gprs[rm] * (int)Gprs[rs];
+			else
+				result = (long)((ulong)Gprs[rm] * Gprs[rs]);
+
+			if ( accumulate )
+				result += (long)(((ulong)Gprs[rdHi] << 32) | Gprs[rdLo]);
+
+			Gprs[rdLo] = (uint)result;
+			Gprs[rdHi] = (uint)(result >> 32);
+
+			if ( setFlags )
+			{
+				FlagN = (Gprs[rdHi] & 0x80000000) != 0;
+				FlagZ = result == 0;
+			}
 		}
 
-		int longWait = accumulate ? 2 : 1;
-		if ( isSigned )
-			longWait += MultiplyExtraCycles( Gprs[rs] );
-		else
-			longWait += MultiplyExtraCyclesUnsigned( Gprs[rs] );
-		Cycles += Memory.MemoryStall( Gprs[15], longWait );
-		int longMulCr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq32[longMulCr] - Memory.WaitstatesSeq32[longMulCr];
+		AddNonseqCycles32();
 	}
 
 	private void ArmSwap( uint opcode )
@@ -354,283 +381,133 @@ public partial class ArmCore
 		uint rn = (opcode >> 16) & 0xF;
 		uint rd = (opcode >> 12) & 0xF;
 		uint rm = opcode & 0xF;
-		bool byteSwap = ((opcode >> 22) & 1) != 0;
+		uint value;
 
-		uint addr = Gprs[rn];
-		if ( byteSwap )
+		if ( (opcode & 0x00400000) != 0 )
 		{
-			byte tmp = Memory.Load8( addr );
-			Memory.Store8( addr, (byte)Gprs[rm] );
-			Gprs[rd] = tmp;
+			value = Load8( Gprs[rn] );
+			Store8( Gprs[rn], (byte)Gprs[rm] );
 		}
 		else
 		{
-			uint tmp = ReadWordRotated( addr );
-			Memory.Store32( addr, Gprs[rm] );
-			Gprs[rd] = tmp;
+			value = Load32( Gprs[rn] );
+			Store32( Gprs[rn], Gprs[rm] );
 		}
-
-		int dr = (int)((addr >> 24) & 0xF);
-		int swpWait = byteSwap ? Memory.WaitstatesNonseq16[dr] : Memory.WaitstatesNonseq32[dr];
-		swpWait = swpWait * 2 + 3;
-		if ( dr < 8 )
-			swpWait = Memory.MemoryStall( Gprs[15], swpWait );
-		Cycles += swpWait;
-		int cr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq32[cr] - Memory.WaitstatesSeq32[cr];
+		Gprs[rd] = value;
 	}
 
 	private void ArmHalfwordTransfer( uint opcode )
 	{
-		uint rn = (opcode >> 16) & 0xF;
-		uint rd = (opcode >> 12) & 0xF;
-		bool preIndex = ((opcode >> 24) & 1) != 0;
-		bool addOffset = ((opcode >> 23) & 1) != 0;
-		bool immediate = ((opcode >> 22) & 1) != 0;
-		bool writeBack = ((opcode >> 21) & 1) != 0;
-		bool isLoad = ((opcode >> 20) & 1) != 0;
-		uint sh = (opcode >> 5) & 3;
+		uint offset = (opcode & 0x00400000) != 0
+			? ((opcode >> 4) & 0xF0) | (opcode & 0xF)
+			: Gprs[opcode & 0xF];
 
-		uint offset;
-		if ( immediate )
-			offset = ((opcode >> 4) & 0xF0) | (opcode & 0xF);
-		else
-			offset = Gprs[opcode & 0xF];
-
-		uint addr = Gprs[rn];
-
-		if ( preIndex )
-			addr = addOffset ? addr + offset : addr - offset;
-
-		switch ( sh )
+		ArmTransfer( opcode, offset, (opcode & 0x00100000) == 0 ? ArmTransferType.Store16 : ((opcode >> 5) & 3) switch
 		{
-			case 1:
-				if ( isLoad )
-				{
-					Gprs[rd] = Memory.Load16( addr );
-					if ( (addr & 1) != 0 ) Gprs[rd] = Ror( Gprs[rd], 8 );
-				}
-				else
-				{
-					uint val = Gprs[rd];
-					if ( rd == 15 ) val += 4;
-					Memory.Store16( addr, (ushort)val );
-				}
-				break;
-			case 2:
-				if ( isLoad )
-					Gprs[rd] = (uint)(sbyte)Memory.Load8( addr );
-				break;
-			case 3:
-				if ( isLoad )
-				{
-					if ( (addr & 1) != 0 )
-						Gprs[rd] = (uint)(sbyte)Memory.Load8( addr );
-					else
-						Gprs[rd] = (uint)(short)Memory.Load16( addr );
-				}
-				break;
-		}
-
-		if ( !preIndex )
-		{
-			uint newAddr = addOffset ? Gprs[rn] + offset : Gprs[rn] - offset;
-			Gprs[rn] = newAddr;
-		}
-		else if ( writeBack )
-		{
-			Gprs[rn] = addr;
-		}
-
-		if ( isLoad && rd == 15 ) _prefetchFlushed = true;
-
-		int dataRegion = (int)((addr >> 24) & 0xF);
-		{
-			int wait = Memory.WaitstatesNonseq16[dataRegion] + (isLoad ? 2 : 1);
-			if ( dataRegion < 8 )
-				wait = Memory.MemoryStall( Gprs[15], wait );
-			Cycles += wait;
-		}
-		int cr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq32[cr] - Memory.WaitstatesSeq32[cr];
+			1 => ArmTransferType.Load16,
+			2 => ArmTransferType.Load8Signed,
+			_ => ArmTransferType.Load16Signed
+		} );
 	}
 
 	private void ArmSingleTransfer( uint opcode )
 	{
+		uint offset = (opcode & 0x02000000) == 0
+			? opcode & 0xFFF
+			: ApplyShift( Gprs[opcode & 0xF], (opcode >> 5) & 3, (opcode >> 7) & 0x1F );
+
+		ArmTransferType type = (opcode & 0x00100000) != 0
+			? (opcode & 0x00400000) != 0 ? ArmTransferType.Load8 : ArmTransferType.Load32
+			: (opcode & 0x00400000) != 0 ? ArmTransferType.Store8 : ArmTransferType.Store32;
+
+		ArmTransfer( opcode, offset, type );
+	}
+
+	private void ArmTransfer( uint opcode, uint offset, ArmTransferType type )
+	{
 		uint rn = (opcode >> 16) & 0xF;
 		uint rd = (opcode >> 12) & 0xF;
-		bool immediate = ((opcode >> 25) & 1) == 0;
-		bool preIndex = ((opcode >> 24) & 1) != 0;
-		bool addOffset = ((opcode >> 23) & 1) != 0;
-		bool byteTransfer = ((opcode >> 22) & 1) != 0;
-		bool writeBack = ((opcode >> 21) & 1) != 0;
-		bool isLoad = ((opcode >> 20) & 1) != 0;
+		bool preIndex = (opcode & 0x01000000) != 0;
+		bool writeBack = !preIndex || (opcode & 0x00200000) != 0;
 
-		uint offset;
-		if ( immediate )
-		{
-			offset = opcode & 0xFFF;
-		}
-		else
-		{
-			uint rm = opcode & 0xF;
-			uint shiftType = (opcode >> 5) & 3;
-			uint shiftAmount = (opcode >> 7) & 0x1F;
-			offset = ApplyShift( Gprs[rm], shiftType, shiftAmount );
-		}
+		uint value = Gprs[rd];
+		if ( rd == 15 )
+			value += 4;
 
-		uint addr = Gprs[rn];
-		if ( rn == 15 ) addr = Gprs[15];
-
+		uint address = Gprs[rn];
+		uint indexed = (opcode & 0x00800000) != 0 ? address + offset : address - offset;
 		if ( preIndex )
-			addr = addOffset ? addr + offset : addr - offset;
+			address = indexed;
 
-		if ( isLoad )
+		bool isLoad = type <= ArmTransferType.Load16Signed;
+		if ( isLoad && writeBack )
+			WriteBack( rn, indexed );
+
+		switch ( type )
 		{
-			if ( byteTransfer )
-				Gprs[rd] = Memory.Load8( addr );
-			else
-				Gprs[rd] = ReadWordRotated( addr );
-
-			if ( rd == 15 ) _prefetchFlushed = true;
-		}
-		else
-		{
-			uint val = Gprs[rd];
-			if ( rd == 15 ) val += 4;
-
-			if ( byteTransfer )
-				Memory.Store8( addr, (byte)val );
-			else
-				Memory.Store32( addr, val );
+			case ArmTransferType.Load32: Gprs[rd] = Load32( address ); break;
+			case ArmTransferType.Load16: Gprs[rd] = Load16( address ); break;
+			case ArmTransferType.Load8: Gprs[rd] = Load8( address ); break;
+			case ArmTransferType.Load8Signed: Gprs[rd] = (uint)(sbyte)Load8( address ); break;
+			case ArmTransferType.Load16Signed: Gprs[rd] = Load16Signed( address ); break;
+			case ArmTransferType.Store32: Store32( address, value ); break;
+			case ArmTransferType.Store16: Store16( address, (ushort)value ); break;
+			case ArmTransferType.Store8: Store8( address, (byte)value ); break;
 		}
 
-		if ( !preIndex )
-		{
-			Gprs[rn] = addOffset ? Gprs[rn] + offset : Gprs[rn] - offset;
-		}
-		else if ( writeBack )
-		{
-			Gprs[rn] = addr;
-		}
+		AddNonseqCycles32();
 
-		int dataRegion = (int)((addr >> 24) & 0xF);
-		{
-			int wait = byteTransfer ? Memory.WaitstatesNonseq16[dataRegion] : Memory.WaitstatesNonseq32[dataRegion];
-			wait += isLoad ? 2 : 1;
-			if ( dataRegion < 8 )
-				wait = Memory.MemoryStall( Gprs[15], wait );
-			Cycles += wait;
-		}
-		int cr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq32[cr] - Memory.WaitstatesSeq32[cr];
+		if ( isLoad && rd == 15 )
+			_prefetchFlushed = true;
+		else if ( !isLoad && writeBack )
+			WriteBack( rn, indexed );
+	}
+
+	private void WriteBack( uint rn, uint address )
+	{
+		Gprs[rn] = address;
+		if ( rn == 15 )
+			_prefetchFlushed = true;
 	}
 
 	private void ArmBlockTransfer( uint opcode )
 	{
 		uint rn = (opcode >> 16) & 0xF;
-		bool preIndex = ((opcode >> 24) & 1) != 0;
-		bool addOffset = ((opcode >> 23) & 1) != 0;
-		bool psr = ((opcode >> 22) & 1) != 0;
-		bool writeBack = ((opcode >> 21) & 1) != 0;
-		bool isLoad = ((opcode >> 20) & 1) != 0;
-		ushort regList = (ushort)(opcode & 0xFFFF);
-		int instructionRegion = (int)((Gprs[15] >> 24) & 0xF);
+		uint regList = opcode & 0xFFFF;
+		bool before = (opcode & 0x01000000) != 0;
+		bool decrement = (opcode & 0x00800000) == 0;
+		bool psr = (opcode & 0x00400000) != 0;
+		bool writeBack = (opcode & 0x00200000) != 0;
+		bool isLoad = (opcode & 0x00100000) != 0;
+		bool loadsPc = isLoad && (regList == 0 || (regList & 0x8000) != 0);
 
-		if ( regList == 0 )
+		uint address = Gprs[rn];
+		PrivilegeMode mode = PrivilegeMode;
+		bool userBank = psr && !loadsPc;
+		if ( userBank )
+			SetPrivilegeMode( PrivilegeMode.System );
+
+		if ( isLoad )
 		{
-			uint origAddr = Gprs[rn];
-			if ( isLoad )
-			{
-				Gprs[15] = Memory.Load32( Gprs[rn] );
-				_prefetchFlushed = true;
-			}
-			else
-			{
-				Memory.Store32( Gprs[rn], Gprs[15] + 4 );
-			}
-			if ( addOffset )
-				Gprs[rn] += 0x40;
-			else
-				Gprs[rn] -= 0x40;
-
-			int dr0 = (int)((origAddr >> 24) & 0xF);
-			int seqWait = Memory.WaitstatesSeq32[dr0];
-			int emptyWait = 2 * seqWait - Memory.WaitstatesNonseq32[dr0] + 16 + (isLoad ? 1 : 0);
-			if ( dr0 < 8 )
-				emptyWait = Memory.MemoryStall( Gprs[15], emptyWait );
-			Cycles += emptyWait;
-			Cycles += Memory.WaitstatesNonseq32[instructionRegion] - Memory.WaitstatesSeq32[instructionRegion];
-			return;
+			address = LoadMultiple( address, regList, decrement, before );
+			if ( writeBack && (regList & (1u << (int)rn)) == 0 )
+				Gprs[rn] = address;
 		}
-
-		int count = BitCount( regList );
-		uint baseAddr = Gprs[rn];
-
-		uint startAddr;
-		if ( addOffset )
-			startAddr = preIndex ? baseAddr + 4 : baseAddr;
 		else
-			startAddr = preIndex ? baseAddr - (uint)(count * 4) : baseAddr - (uint)(count * 4) + 4;
-
-		uint addr = startAddr;
-
-		bool useUserBank = psr && !(isLoad && (regList & (1 << 15)) != 0);
-
-		for ( int i = 0; i < 16; i++ )
 		{
-			if ( (regList & (1 << i)) == 0 ) continue;
-
-			if ( isLoad )
-			{
-				uint value = Memory.Load32( addr );
-				if ( useUserBank && i >= 8 && i <= 14 )
-					SetUserReg( i, value );
-				else
-					Gprs[i] = value;
-				if ( i == 15 )
-				{
-					_prefetchFlushed = true;
-					if ( psr && PrivilegeMode != PrivilegeMode.User && PrivilegeMode != PrivilegeMode.System )
-					{
-						uint spsr = GetSpsr();
-						SetCpsr( spsr );
-					}
-				}
-			}
-			else
-			{
-				uint val;
-				if ( useUserBank && i >= 8 && i <= 14 )
-					val = GetUserReg( i );
-				else
-					val = Gprs[i];
-				if ( i == 15 ) val += 4;
-				Memory.Store32( addr, val );
-			}
-			addr += 4;
+			address = StoreMultiple( address, regList, decrement, before );
+			if ( writeBack )
+				Gprs[rn] = address;
 		}
 
-		if ( writeBack && !(isLoad && (regList & (1 << (int)rn)) != 0) )
-		{
-			if ( addOffset )
-				Gprs[rn] = baseAddr + (uint)(count * 4);
-			else
-				Gprs[rn] = baseAddr - (uint)(count * 4);
-		}
+		if ( userBank )
+			SetPrivilegeMode( mode );
+		else if ( psr && mode != PrivilegeMode.User && mode != PrivilegeMode.System )
+			SetCpsr( GetSpsr() );
 
-		{
-			int blockRegion = (int)((startAddr >> 24) & 0xF);
-			int firstWait = Memory.WaitstatesNonseq32[blockRegion];
-			int seqWait = Memory.WaitstatesSeq32[blockRegion];
-			int blockWait = seqWait - firstWait + count * (seqWait + 1) + (isLoad ? 1 : 0);
-			uint endAddr = startAddr + (uint)(count * 4);
-			int endRegion = (int)((endAddr >> 24) & 0xF);
-			if ( endRegion < 8 )
-				blockWait = Memory.MemoryStall( Gprs[15], blockWait );
-			Cycles += blockWait;
-		}
-		Cycles += Memory.WaitstatesNonseq32[instructionRegion] - Memory.WaitstatesSeq32[instructionRegion];
+		AddNonseqCycles32();
+		if ( loadsPc )
+			_prefetchFlushed = true;
 	}
 
 	private void ArmBranch( uint opcode )
@@ -663,14 +540,7 @@ public partial class ArmCore
 		if ( Gba.Bios.HandleSwi( comment ) )
 			return;
 
-		uint savedCpsr = GetCpsrRaw();
-		SetPrivilegeMode( PrivilegeMode.Supervisor );
-		SetSpsr( savedCpsr );
-		Gprs[14] = Gprs[15] - 4;
-		IrqDisable = true;
-		ThumbMode = false;
-		Gprs[15] = GbaConstants.BaseSwi;
-		_prefetchFlushed = true;
+		RaiseSwi();
 	}
 
 	private void ArmMrs( uint opcode )
@@ -728,13 +598,28 @@ public partial class ArmCore
 			Gba.Io.TestIrq();
 
 			if ( ThumbMode )
-				_prefetchFlushed = true;
+			{
+				_prefetch0 = 0x46C0;
+				_prefetch1 &= 0xFFFF;
+				Gprs[15] += 2;
+			}
 			else
 			{
 				_prefetch0 = Memory.Load32( Gprs[15] - 4 );
 				_prefetch1 = Memory.Load32( Gprs[15] );
-				OpenBusPrefetch = _prefetch1;
 			}
 		}
 	}
+}
+
+internal enum ArmTransferType
+{
+	Load32,
+	Load16,
+	Load8,
+	Load8Signed,
+	Load16Signed,
+	Store32,
+	Store16,
+	Store8
 }

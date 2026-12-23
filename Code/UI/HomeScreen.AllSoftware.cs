@@ -21,7 +21,7 @@ public partial class HomeScreen
 	private const float AllSoftwareColumnGap = 20f;
 	private const float AllSoftwareRowGap = 20f;
 	private const float AllSoftwareGridVerticalPadding = 54f;
-	private const float AllSoftwareAddButtonHeight = 86f;
+	private const float AllSoftwareAddButtonHeight = 88f;
 	private const float AllSoftwareAddButtonTopGap = 96f;
 	private const float AllSoftwareAddButtonBottomGap = 72f;
 	private const float AllSoftwareScrollViewportHeight = 906f;
@@ -30,12 +30,10 @@ public partial class HomeScreen
 	private const float AllSoftwareSmoothScrollRate = 18f;
 	private const float AllSoftwareScrollbarHeight = 906f;
 
-	private readonly record struct AllSoftwareEntry( GameEntry Game, int Index, int Row, int Column, string Key );
+	private readonly record struct AllSoftwareEntry( GameEntry Game, int Index, int Row, int Column );
 
-	private bool ShowAllSoftwareSelection => ShowHomeSelection;
-	private bool IsAllSoftwareAddSelected => ShowAllSoftwareSelection && _allSoftwareOpen && _input.UseGamepad && _allSoftwareSelection == AllSoftwareAddIndex;
+	private bool IsAllSoftwareAddSelected => ShowSelection && FocusInput.UseGamepad && _allSoftwareSelection == AllSoftwareAddIndex;
 	private int AllSoftwareAddIndex => _allGames.Count;
-	private int AllSoftwareEntryCount => _allGames.Count;
 	private int AllSoftwareGameRows => _allGames.Count == 0 ? 0 : (int)MathF.Ceiling( _allGames.Count / (float)AllSoftwareColumns );
 	private int AllSoftwareAddRow => AllSoftwareGameRows;
 	private float AllSoftwareRowStride => AllSoftwareCardHeight + AllSoftwareRowGap;
@@ -75,19 +73,6 @@ public partial class HomeScreen
 
 	private string AllSoftwareAddRowStyle => $"left: 0px; top: {AllSoftwareAddButtonTop}px; width: {AllSoftwareGridWidth}px;";
 
-	private IEnumerable<AllSoftwareEntry> AllSoftwareGridItems
-	{
-		get
-		{
-			for ( int index = 0; index < AllSoftwareEntryCount; index++ )
-			{
-				int row = index / AllSoftwareColumns;
-				int column = index % AllSoftwareColumns;
-				yield return new AllSoftwareEntry( _allGames[index], index, row, column, _allGames[index].Path );
-			}
-		}
-	}
-
 	private IEnumerable<AllSoftwareEntry> AllSoftwareVisibleItems
 	{
 		get
@@ -95,71 +80,47 @@ public partial class HomeScreen
 			int firstRow = Math.Max( 0, (int)MathF.Floor( (AllSoftwareScrollY - AllSoftwareGridVerticalPadding) / AllSoftwareRowStride ) - 1 );
 			int visibleRows = Math.Max( 1, (int)MathF.Ceiling( AllSoftwareScrollViewportHeight / AllSoftwareRowStride ) + 2 );
 			int first = firstRow * AllSoftwareColumns;
-			int last = Math.Min( AllSoftwareEntryCount, first + AllSoftwareColumns * visibleRows );
+			int last = Math.Min( _allGames.Count, first + AllSoftwareColumns * visibleRows );
 			for ( int index = first; index < last; index++ )
 			{
 				int row = index / AllSoftwareColumns;
 				int column = index % AllSoftwareColumns;
-				yield return new AllSoftwareEntry( _allGames[index], index, row, column, _allGames[index].Path );
+				yield return new AllSoftwareEntry( _allGames[index], index, row, column );
 			}
 		}
 	}
 
 	private void OpenAllSoftware()
 	{
-		var selectedGame = SelectedGame;
-		_allSoftwareOpen = true;
-		_navFocused = false;
-		int allSoftwareIndex = selectedGame == null ? -1 : _allGames.IndexOf( selectedGame );
-		_allSoftwareSelection = allSoftwareIndex >= 0 ? allSoftwareIndex : _allGames.Count == 0 ? AllSoftwareAddIndex : 0;
-		EnsureAllSoftwareSelectionVisible();
 		Sound.Play( "ui.button.press" );
-		QueueArtworkRefresh();
-		StateHasChanged();
+		_allSoftwareOpen = true;
+		_allSoftwareSelection = _allGames.Count == 0 ? AllSoftwareAddIndex : 0;
+		SetAllSoftwareScrollY( 0f );
 	}
 
 	private void CloseAllSoftware()
 	{
-		_allSoftwareOpen = false;
-		_selectedIndex = HomeGameCount > 0 ? 0 : HomeViewMoreIndex;
-		_navFocused = false;
-		_homeCarouselSettleRemaining = 0f;
-		_queuedHomeLaunchGame = null;
-
-		SyncBackdropTexture();
-		QueueArtworkRefresh();
 		Sound.Play( "ui.popup.message.close" );
-		StateHasChanged();
+		_allSoftwareOpen = false;
 	}
 
 	private void ActivateAllSoftwareItem( int index )
 	{
-		SelectAllSoftwareItem( index, _input.UseGamepad );
 		if ( index == AllSoftwareAddIndex )
-		{
-			ActivateAllSoftwareAdd();
-			return;
-		}
-
-		var game = index >= 0 && index < _allGames.Count ? _allGames[index] : null;
-		if ( game != null )
-			LaunchGame( game );
+			OpenAddGames();
+		else if ( index >= 0 && index < _allGames.Count )
+			Launch( _allGames[index] );
 	}
 
 	private void ActivateAllSoftwareItemWithMouse( int index )
 	{
+		FocusInput.SetMouse();
 		SetAllSoftwareTitleDirectionForMouse( index );
 
 		if ( _allSoftwareSelection != index )
-		{
-			SelectAllSoftwareItem( index, useGamepad: false );
-			return;
-		}
-
-		_input.ForceMouseMode();
-		var game = index >= 0 && index < _allGames.Count ? _allGames[index] : null;
-		if ( game != null )
-			LaunchGame( game );
+			SelectAllSoftwareItem( index );
+		else
+			ActivateAllSoftwareItem( index );
 	}
 
 	private void SetAllSoftwareTitleDirectionForMouse( int index )
@@ -172,43 +133,22 @@ public partial class HomeScreen
 		_allSoftwareTitleDirection = itemCenterY >= AllSoftwareScrollViewportHeight * 0.5f ? 1 : -1;
 	}
 
-	private void ActivateAllSoftwareAdd()
+	private void SelectAllSoftwareItem( int index )
 	{
-		if ( _input.UseGamepad )
-			SelectAllSoftwareItem( AllSoftwareAddIndex, useGamepad: true );
-		else
-			UseMouseInAllSoftware();
-
-		OpenAddGamesModal( _input.UseGamepad );
-	}
-
-	private void SelectAllSoftwareItem( int index, bool useGamepad )
-	{
-		var next = index.Clamp( 0, AllSoftwareAddIndex );
+		int next = index.Clamp( 0, AllSoftwareAddIndex );
 		if ( _allSoftwareSelection == next )
-		{
-			if ( !useGamepad )
-				UseMouseInAllSoftware();
 			return;
-		}
 
 		_allSoftwareSelection = next;
-		if ( useGamepad )
-			SetGamepadMode();
-		else
-			_input.ForceMouseMode();
-
-		EnsureAllSoftwareSelectionVisible( smooth: true );
+		EnsureAllSoftwareSelectionVisible();
 		Sound.Play( "ui.button.over" );
-		QueueArtworkRefresh();
-		StateHasChanged();
 	}
 
 	private void NavigateAllSoftwareHorizontal( int direction )
 	{
 		if ( _allSoftwareSelection < 0 )
 		{
-			SelectFirstVisibleAllSoftwareItem( useGamepad: true );
+			SelectFirstVisibleAllSoftwareItem();
 			return;
 		}
 
@@ -219,13 +159,13 @@ public partial class HomeScreen
 		if ( _allSoftwareSelection == AllSoftwareAddIndex )
 		{
 			if ( direction < 0 && _allGames.Count > 0 )
-				SelectAllSoftwareItem( _allGames.Count - 1, useGamepad: true );
+				SelectAllSoftwareItem( _allGames.Count - 1 );
 			return;
 		}
 
 		if ( next == AllSoftwareAddIndex )
 		{
-			SelectAllSoftwareItem( AllSoftwareAddIndex, useGamepad: true );
+			SelectAllSoftwareItem( AllSoftwareAddIndex );
 			return;
 		}
 
@@ -234,7 +174,7 @@ public partial class HomeScreen
 		if ( currentRow != nextRow )
 			return;
 
-		SelectAllSoftwareItem( next, useGamepad: true );
+		SelectAllSoftwareItem( next );
 	}
 
 	private void NavigateAllSoftwareVertical( int direction )
@@ -243,13 +183,13 @@ public partial class HomeScreen
 
 		if ( _allSoftwareSelection < 0 )
 		{
-			SelectFirstVisibleAllSoftwareItem( useGamepad: true );
+			SelectFirstVisibleAllSoftwareItem();
 			return;
 		}
 
 		if ( direction > 0 && _allSoftwareSelection >= Math.Max( 0, _allGames.Count - AllSoftwareColumns ) )
 		{
-			SelectAllSoftwareItem( AllSoftwareAddIndex, useGamepad: true );
+			SelectAllSoftwareItem( AllSoftwareAddIndex );
 			return;
 		}
 
@@ -257,7 +197,7 @@ public partial class HomeScreen
 		{
 			int rowStart = Math.Max( 0, (AllSoftwareGameRows - 1) * AllSoftwareColumns );
 			int column = AllSoftwareColumns / 2;
-			SelectAllSoftwareItem( Math.Min( Math.Max( 0, _allGames.Count - 1 ), rowStart + column ), useGamepad: true );
+			SelectAllSoftwareItem( Math.Min( Math.Max( 0, _allGames.Count - 1 ), rowStart + column ) );
 			return;
 		}
 
@@ -265,17 +205,15 @@ public partial class HomeScreen
 		if ( next < 0 || next >= _allGames.Count )
 			return;
 
-		SelectAllSoftwareItem( next, useGamepad: true );
+		SelectAllSoftwareItem( next );
 	}
 
-	private void EnsureAllSoftwareSelectionVisible( bool smooth = false )
+	private void EnsureAllSoftwareSelectionVisible()
 	{
 		if ( _allSoftwareSelection < 0 )
-		{
 			return;
-		}
 
-		bool isAddSelected = IsAllSoftwareAddSelected;
+		bool isAddSelected = _allSoftwareSelection == AllSoftwareAddIndex;
 		int row = isAddSelected ? AllSoftwareAddRow : _allSoftwareSelection / AllSoftwareColumns;
 		float itemBaseTop = isAddSelected ? AllSoftwareAddButtonTop : AllSoftwareGridVerticalPadding + row * AllSoftwareRowStride;
 		float itemHeight = isAddSelected ? AllSoftwareAddButtonHeight : AllSoftwareCardHeight;
@@ -292,7 +230,7 @@ public partial class HomeScreen
 		else if ( itemBottom > viewBottom )
 			nextScroll = itemBottom - AllSoftwareScrollViewportHeight;
 
-		SetAllSoftwareScrollY( nextScroll, smooth );
+		SetAllSoftwareScrollY( nextScroll, smooth: true );
 	}
 
 	private void SetAllSoftwareScrollY( float scrollY, bool smooth = false )
@@ -307,8 +245,7 @@ public partial class HomeScreen
 		if ( smooth )
 			return;
 
-		AllSoftwareScroll.ScrollOffset = new Vector2( 0f, _allSoftwareDesiredScrollY * AllSoftwareScrollScale );
-		AllSoftwareScroll.ScrollVelocity = Vector2.Zero;
+		AllSoftwareScroll.ScrollTo( new Vector2( 0f, _allSoftwareDesiredScrollY * AllSoftwareScrollScale ) );
 		_lastAllSoftwareScrollY = _allSoftwareDesiredScrollY;
 		_pendingAllSoftwareScrollApply = false;
 	}
@@ -330,19 +267,14 @@ public partial class HomeScreen
 				_allSoftwareSmoothScrollActive = false;
 			}
 
-			AllSoftwareScroll.ScrollOffset = new Vector2( 0f, next * AllSoftwareScrollScale );
-			AllSoftwareScroll.ScrollVelocity = Vector2.Zero;
+			AllSoftwareScroll.ScrollTo( new Vector2( 0f, next * AllSoftwareScrollScale ) );
 			_lastAllSoftwareScrollY = next;
-			QueueArtworkRefresh();
-			StateHasChanged();
 			return;
 		}
 
 		if ( _pendingAllSoftwareScrollApply )
 		{
 			SetAllSoftwareScrollY( _allSoftwareDesiredScrollY );
-			QueueArtworkRefresh();
-			StateHasChanged();
 			return;
 		}
 
@@ -353,9 +285,7 @@ public partial class HomeScreen
 		_allSoftwareTitleDirection = Math.Sign( scrollY - _lastAllSoftwareScrollY );
 		_allSoftwareDesiredScrollY = scrollY;
 		_lastAllSoftwareScrollY = scrollY;
-		ClearAllSoftwareSelectionForMouseScroll();
-		QueueArtworkRefresh();
-		StateHasChanged();
+		UseMouseInAllSoftware();
 	}
 
 	private void OnAllSoftwareScrollbarMouseDown()
@@ -410,13 +340,6 @@ public partial class HomeScreen
 		float scrollY = thumbTop / travel * AllSoftwareMaxScrollY;
 
 		SetAllSoftwareScrollY( scrollY );
-		QueueArtworkRefresh();
-		StateHasChanged();
-	}
-
-	private bool IsAllSoftwareSelected( int index )
-	{
-		return ShowAllSoftwareSelection && _allSoftwareOpen && _allSoftwareSelection == index;
 	}
 
 	private bool ShouldShowAllSoftwareTitleOnTop( int index )
@@ -434,31 +357,22 @@ public partial class HomeScreen
 		return _allSoftwareTitleDirection > 0;
 	}
 
-	private string AllSoftwareAddButtonClass => "all-add-button" + (IsAllSoftwareAddSelected ? " selected" : "");
-
 	private void UseMouseInAllSoftware()
 	{
-		_input.ForceMouseMode();
-		_allSoftwareSelection = -1;
-		StateHasChanged();
-	}
-
-	private void ClearAllSoftwareSelectionForMouseScroll()
-	{
-		_input.ForceMouseMode();
+		FocusInput.SetMouse();
 		_allSoftwareSelection = -1;
 	}
 
-	private void SelectFirstVisibleAllSoftwareItem( bool useGamepad )
+	private void SelectFirstVisibleAllSoftwareItem()
 	{
 		if ( _allGames.Count == 0 )
 		{
-			SelectAllSoftwareItem( AllSoftwareAddIndex, useGamepad );
+			SelectAllSoftwareItem( AllSoftwareAddIndex );
 			return;
 		}
 
 		int firstVisibleRow = Math.Max( 0, (int)MathF.Floor( (AllSoftwareScrollY - AllSoftwareGridVerticalPadding) / AllSoftwareRowStride ) );
 		int firstVisible = (firstVisibleRow * AllSoftwareColumns).Clamp( 0, _allGames.Count - 1 );
-		SelectAllSoftwareItem( firstVisible, useGamepad );
+		SelectAllSoftwareItem( firstVisible );
 	}
 }

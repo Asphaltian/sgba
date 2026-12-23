@@ -10,9 +10,11 @@ public sealed partial class NDS
 	private MemRegion SWRAM_ARM9;
 	private MemRegion SWRAM_ARM7;
 
-	public uint[] ExMemCnt = new uint[2];
-	public uint PowerControl9;
-	public uint PowerControl7;
+	public ushort[] ExMemCnt = new ushort[2];
+	public ushort WifiWaitCnt;
+	private ushort _gbaSlotOpenBus;
+	public ushort PowerControl9;
+	public ushort PowerControl7;
 	public uint ARM7BIOSProt;
 	public byte PostFlag9;
 	public byte PostFlag7;
@@ -24,23 +26,9 @@ public sealed partial class NDS
 		Array.Clear( ARM9BIOS );
 		Array.Clear( ARM7BIOS );
 
-		if ( _nativeArm9Bios != null )
-			Array.Copy( _nativeArm9Bios, ARM9BIOS, Math.Min( _nativeArm9Bios.Length, ARM9BIOS.Length ) );
-		else
-			Array.Copy( FreeBIOS.NtrArm9, ARM9BIOS, FreeBIOS.NtrArm9.Length );
+		Array.Copy( FreeBIOS.NtrArm9, ARM9BIOS, FreeBIOS.NtrArm9.Length );
+		Array.Copy( FreeBIOS.NtrArm7, ARM7BIOS, FreeBIOS.NtrArm7.Length );
 
-		if ( _nativeArm7Bios != null )
-		{
-			Array.Copy( _nativeArm7Bios, ARM7BIOS, Math.Min( _nativeArm7Bios.Length, ARM7BIOS.Length ) );
-			IsNativeArm7Bios = true;
-		}
-		else
-		{
-			Array.Copy( FreeBIOS.NtrArm7, ARM7BIOS, FreeBIOS.NtrArm7.Length );
-			IsNativeArm7Bios = false;
-		}
-
-		ExMemCnt[0] = ExMemCnt[1] = 0;
 		PowerControl9 = 0;
 		PowerControl7 = 0;
 		ARM7BIOSProt = 0;
@@ -49,6 +37,13 @@ public sealed partial class NDS
 
 		WRAMCnt = 0xFF;
 		MapSharedWRAM( 0 );
+
+		ExMemCnt[0] = 0x6000;
+		ExMemCnt[1] = 0x6000;
+		SetGBASlotTimings();
+
+		WifiWaitCnt = 0xFFFF;
+		SetWifiWaitCnt( 0 );
 	}
 
 	public void MapSharedWRAM( byte val )
@@ -138,23 +133,66 @@ public sealed partial class NDS
 		}
 	}
 
-	private uint GbaSlotRead( uint addr, int bytes, int cpu )
+	private void SetExMemCnt( uint cpu, ushort val, ushort mask )
 	{
-		bool owner = cpu == 0 ? (ExMemCnt[0] & 0x80) == 0 : (ExMemCnt[0] & 0x80) != 0;
-		if ( !owner )
-			return 0;
-		if ( (addr & 0xFF000000) >= 0x0A000000 )
-			return bytes == 1 ? 0xFFu : bytes == 2 ? 0xFFFFu : 0xFFFFFFFFu;
-		uint lo = (addr >> 1) & 0xFFFF;
-		if ( bytes == 1 ) return (lo >> (int)((addr & 1) * 8)) & 0xFF;
-		if ( bytes == 2 ) return lo;
-		return lo | ((((addr + 2) >> 1) & 0xFFFF) << 16);
+		val &= mask;
+
+		if ( cpu == 0 )
+		{
+			ushort oldval = ExMemCnt[0];
+
+			ExMemCnt[0] = (ushort)((ExMemCnt[0] & (~mask | 0x6000)) | (val & 0x88FF));
+			ExMemCnt[1] = (ushort)((ExMemCnt[0] & 0xFF80) | (ExMemCnt[1] & 0x007F));
+			int diff = oldval ^ ExMemCnt[0];
+
+			if ( (diff & 0xFF) != 0 )
+				SetGBASlotTimings();
+
+			if ( (diff & (1 << 11)) != 0 )
+				CartSlot.SetCPUSelect( (uint)((ExMemCnt[0] >> 11) & 0x1) );
+		}
+		else
+		{
+			if ( (mask & 0xFF) == 0 )
+				return;
+
+			ushort oldval = ExMemCnt[1];
+			ExMemCnt[1] = (ushort)((ExMemCnt[1] & 0xFF80) | (val & 0x007F));
+
+			if ( ((oldval ^ ExMemCnt[1]) & 0xFF) != 0 )
+				SetGBASlotTimings();
+		}
 	}
 
-	private static ushort Read16( byte[] mem, uint offset ) => (ushort)(mem[offset] | (mem[offset + 1] << 8));
-	private static uint Read32( byte[] mem, uint offset ) => (uint)(mem[offset] | (mem[offset + 1] << 8) | (mem[offset + 2] << 16) | (mem[offset + 3] << 24));
-	private static void Write16( byte[] mem, uint offset, ushort val ) { mem[offset] = (byte)val; mem[offset + 1] = (byte)(val >> 8); }
-	private static void Write32( byte[] mem, uint offset, uint val ) { mem[offset] = (byte)val; mem[offset + 1] = (byte)(val >> 8); mem[offset + 2] = (byte)(val >> 16); mem[offset + 3] = (byte)(val >> 24); }
+	private uint GBASlotROMRead( uint addr ) => ((addr >> 1) & 0xFFFF) | _gbaSlotOpenBus;
+
+	private uint GBASlotRead8( uint cpu, uint addr )
+	{
+		if ( ((ExMemCnt[0] >> 7) & 0x1) != cpu ) return 0;
+		if ( (addr & 0x0E000000) == 0x0A000000 ) return 0xFF;
+		return (GBASlotROMRead( addr & ~1u ) >> (int)((addr & 1) * 8)) & 0xFF;
+	}
+
+	private uint GBASlotRead16( uint cpu, uint addr )
+	{
+		if ( ((ExMemCnt[0] >> 7) & 0x1) != cpu ) return 0;
+		if ( (addr & 0x0E000000) == 0x0A000000 ) return 0xFFFF;
+		return GBASlotROMRead( addr );
+	}
+
+	private uint GBASlotRead32( uint cpu, uint addr )
+	{
+		if ( ((ExMemCnt[0] >> 7) & 0x1) != cpu ) return 0;
+		if ( (addr & 0x0E000000) == 0x0A000000 ) return 0xFFFFFFFF;
+		return GBASlotROMRead( addr ) | (GBASlotROMRead( addr + 2 ) << 16);
+	}
+
+	private bool WifiPowered => (PowerControl7 & (1 << 1)) != 0;
+
+	internal static ushort Read16( byte[] mem, uint offset ) => (ushort)(mem[offset] | (mem[offset + 1] << 8));
+	internal static uint Read32( byte[] mem, uint offset ) => (uint)(mem[offset] | (mem[offset + 1] << 8) | (mem[offset + 2] << 16) | (mem[offset + 3] << 24));
+	internal static void Write16( byte[] mem, uint offset, ushort val ) { mem[offset] = (byte)val; mem[offset + 1] = (byte)(val >> 8); }
+	internal static void Write32( byte[] mem, uint offset, uint val ) { mem[offset] = (byte)val; mem[offset + 1] = (byte)(val >> 8); mem[offset + 2] = (byte)(val >> 16); mem[offset + 3] = (byte)(val >> 24); }
 
 	public byte ARM9Read8( uint addr )
 	{
@@ -171,32 +209,32 @@ public sealed partial class NDS
 			case 0x07000000: return PaletteEnabled9( addr ) ? (byte)GPU.ReadOAM( addr, 1 ) : (byte)0;
 			case 0x08000000:
 			case 0x09000000:
-			case 0x0A000000: return (byte)GbaSlotRead( addr, 1, 0 );
+			case 0x0A000000: return (byte)GBASlotRead8( 0, addr );
 		}
 		return 0;
 	}
 
 	private uint ReadVRAM9( uint addr, int bytes )
 	{
-		return (addr & 0x00E00000) switch
+		switch ( addr & 0x00E00000 )
 		{
-			0x00000000 => GPU.ReadVRAM_ABG( addr, bytes ),
-			0x00200000 => GPU.ReadVRAM_BBG( addr, bytes ),
-			0x00400000 => GPU.ReadVRAM_AOBJ( addr, bytes ),
-			0x00600000 => GPU.ReadVRAM_BOBJ( addr, bytes ),
-			_ => GPU.ReadVRAM_LCDC( addr, bytes ),
-		};
+			case 0x00000000: GPU.SyncVRAM_ABG( addr, false ); return GPU.ReadVRAM_ABG( addr, bytes );
+			case 0x00200000: GPU.SyncVRAM_BBG( addr, false ); return GPU.ReadVRAM_BBG( addr, bytes );
+			case 0x00400000: GPU.SyncVRAM_AOBJ( addr, false ); return GPU.ReadVRAM_AOBJ( addr, bytes );
+			case 0x00600000: GPU.SyncVRAM_BOBJ( addr, false ); return GPU.ReadVRAM_BOBJ( addr, bytes );
+			default: GPU.SyncVRAM_LCDC( addr, false ); return GPU.ReadVRAM_LCDC( addr, bytes );
+		}
 	}
 
 	private void WriteVRAM9( uint addr, uint val, int bytes )
 	{
 		switch ( addr & 0x00E00000 )
 		{
-			case 0x00000000: GPU.WriteVRAM_ABG( addr, val, bytes ); return;
-			case 0x00200000: GPU.WriteVRAM_BBG( addr, val, bytes ); return;
-			case 0x00400000: GPU.WriteVRAM_AOBJ( addr, val, bytes ); return;
-			case 0x00600000: GPU.WriteVRAM_BOBJ( addr, val, bytes ); return;
-			default: GPU.WriteVRAM_LCDC( addr, val, bytes ); return;
+			case 0x00000000: GPU.SyncVRAM_ABG( addr, true ); GPU.WriteVRAM_ABG( addr, val, bytes ); return;
+			case 0x00200000: GPU.SyncVRAM_BBG( addr, true ); GPU.WriteVRAM_BBG( addr, val, bytes ); return;
+			case 0x00400000: GPU.SyncVRAM_AOBJ( addr, true ); GPU.WriteVRAM_AOBJ( addr, val, bytes ); return;
+			case 0x00600000: GPU.SyncVRAM_BOBJ( addr, true ); GPU.WriteVRAM_BOBJ( addr, val, bytes ); return;
+			default: GPU.SyncVRAM_LCDC( addr, true ); GPU.WriteVRAM_LCDC( addr, val, bytes ); return;
 		}
 	}
 
@@ -216,7 +254,7 @@ public sealed partial class NDS
 			case 0x07000000: return PaletteEnabled9( addr ) ? (ushort)GPU.ReadOAM( addr, 2 ) : (ushort)0;
 			case 0x08000000:
 			case 0x09000000:
-			case 0x0A000000: return (ushort)GbaSlotRead( addr, 2, 0 );
+			case 0x0A000000: return (ushort)GBASlotRead16( 0, addr );
 		}
 		return 0;
 	}
@@ -237,7 +275,7 @@ public sealed partial class NDS
 			case 0x07000000: return PaletteEnabled9( addr ) ? GPU.ReadOAM( addr, 4 ) : 0;
 			case 0x08000000:
 			case 0x09000000:
-			case 0x0A000000: return GbaSlotRead( addr, 4, 0 );
+			case 0x0A000000: return GBASlotRead32( 0, addr );
 		}
 		return 0;
 	}
@@ -299,7 +337,7 @@ public sealed partial class NDS
 			case 0x03000000: return SWRAM_ARM7.Mem != null ? SWRAM_ARM7.Mem[SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask)] : ARM7WRAM[addr & (NdsConstants.Arm7WramSize - 1)];
 			case 0x03800000: return ARM7WRAM[addr & (NdsConstants.Arm7WramSize - 1)];
 			case 0x04000000: return ARM7IORead8( addr );
-			case 0x04800000: return addr < 0x04810000 ? (byte)(Wifi.Read( addr & ~1u ) >> (int)((addr & 1) * 8)) : (byte)0;
+			case 0x04800000: return addr < 0x04810000 && WifiPowered ? (byte)(Wifi.Read( addr & ~1u ) >> (int)((addr & 1) * 8)) : (byte)0;
 			case 0x06000000:
 			case 0x06800000: return (byte)GPU.ReadVRAM_ARM7( addr, 1 );
 			case 0x08000000:
@@ -307,7 +345,7 @@ public sealed partial class NDS
 			case 0x09000000:
 			case 0x09800000:
 			case 0x0A000000:
-			case 0x0A800000: return (byte)GbaSlotRead( addr, 1, 1 );
+			case 0x0A800000: return (byte)GBASlotRead8( 1, addr );
 		}
 		return 0;
 	}
@@ -329,7 +367,7 @@ public sealed partial class NDS
 			case 0x03000000: return SWRAM_ARM7.Mem != null ? Read16( SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask) ) : Read16( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1) );
 			case 0x03800000: return Read16( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1) );
 			case 0x04000000: return ARM7IORead16( addr );
-			case 0x04800000: return addr < 0x04810000 ? Wifi.Read( addr ) : (ushort)0;
+			case 0x04800000: return addr < 0x04810000 && WifiPowered ? Wifi.Read( addr ) : (ushort)0;
 			case 0x06000000:
 			case 0x06800000: return (ushort)GPU.ReadVRAM_ARM7( addr, 2 );
 			case 0x08000000:
@@ -337,7 +375,7 @@ public sealed partial class NDS
 			case 0x09000000:
 			case 0x09800000:
 			case 0x0A000000:
-			case 0x0A800000: return (ushort)GbaSlotRead( addr, 2, 1 );
+			case 0x0A800000: return (ushort)GBASlotRead16( 1, addr );
 		}
 		return 0;
 	}
@@ -359,7 +397,7 @@ public sealed partial class NDS
 			case 0x03000000: return SWRAM_ARM7.Mem != null ? Read32( SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask) ) : Read32( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1) );
 			case 0x03800000: return Read32( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1) );
 			case 0x04000000: return ARM7IORead32( addr );
-			case 0x04800000: return addr < 0x04810000 ? (uint)(Wifi.Read( addr ) | (Wifi.Read( addr + 2 ) << 16)) : 0u;
+			case 0x04800000: return addr < 0x04810000 && WifiPowered ? (uint)(Wifi.Read( addr ) | (Wifi.Read( addr + 2 ) << 16)) : 0u;
 			case 0x06000000:
 			case 0x06800000: return GPU.ReadVRAM_ARM7( addr, 4 );
 			case 0x08000000:
@@ -367,7 +405,7 @@ public sealed partial class NDS
 			case 0x09000000:
 			case 0x09800000:
 			case 0x0A000000:
-			case 0x0A800000: return GbaSlotRead( addr, 4, 1 );
+			case 0x0A800000: return GBASlotRead32( 1, addr );
 		}
 		return 0;
 	}
@@ -402,7 +440,7 @@ public sealed partial class NDS
 				return;
 			case 0x03800000: Write16( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val ); return;
 			case 0x04000000: ARM7IOWrite16( addr, val ); return;
-			case 0x04800000: if ( addr < 0x04810000 ) Wifi.Write( addr, val ); return;
+			case 0x04800000: if ( addr < 0x04810000 && WifiPowered ) Wifi.Write( addr, val ); return;
 			case 0x06000000:
 			case 0x06800000: GPU.WriteVRAM_ARM7( addr, val, 2 ); return;
 		}
@@ -423,7 +461,7 @@ public sealed partial class NDS
 			case 0x03800000:
 				Write32( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val ); return;
 			case 0x04000000: ARM7IOWrite32( addr, val ); return;
-			case 0x04800000: if ( addr < 0x04810000 ) { Wifi.Write( addr, (ushort)val ); Wifi.Write( addr + 2, (ushort)(val >> 16) ); } return;
+			case 0x04800000: if ( addr < 0x04810000 && WifiPowered ) { Wifi.Write( addr, (ushort)val ); Wifi.Write( addr + 2, (ushort)(val >> 16) ); } return;
 			case 0x06000000:
 			case 0x06800000: GPU.WriteVRAM_ARM7( addr, val, 4 ); return;
 		}

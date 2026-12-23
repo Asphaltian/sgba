@@ -1,11 +1,10 @@
 using GbaCore = Emulotl.Gba.Gba;
 using Emulotl.Gba;
+
 namespace Emulotl;
 
 public sealed class WirelessAdapterMode : INetMode
 {
-	private const int HostSlot = 0;
-
 	private readonly NetworkManager _net;
 	private GbaWirelessAdapter _wired;
 
@@ -16,11 +15,7 @@ public sealed class WirelessAdapterMode : INetMode
 
 	private GbaWirelessAdapter Adapter => (_net.Emulator?.Core as GbaCore)?.Io?.WirelessAdapter;
 
-	public void OnPeerJoined( Connection conn )
-	{
-		if ( conn is not null && conn != Connection.Local && _net.State == SessionState.Solo )
-			_net.SetState( SessionState.InGame );
-	}
+	public void OnPeerJoined( Connection conn ) { }
 
 	public void OnPeerLeft( int slot, Connection conn )
 	{
@@ -28,11 +23,9 @@ public sealed class WirelessAdapterMode : INetMode
 			Adapter?.EnqueueDisconnect( slot );
 	}
 
-	public void OnHostLeft()
-	{
-		Adapter?.EnqueueDisconnect( HostSlot );
-		_net.ClearSessionAfterHostLost();
-	}
+	public void OnBecameHost() => DisconnectAll();
+
+	public void OnHostChanged() => DisconnectAll();
 
 	public void OnGameStarted() { }
 
@@ -43,7 +36,7 @@ public sealed class WirelessAdapterMode : INetMode
 
 	public void Tick()
 	{
-		var adapter = Adapter;
+		GbaWirelessAdapter adapter = Adapter;
 		if ( adapter is null || ReferenceEquals( adapter, _wired ) )
 			return;
 
@@ -51,5 +44,13 @@ public sealed class WirelessAdapterMode : INetMode
 		_wired = adapter;
 	}
 
-	public void Exit() { }
+	private void DisconnectAll()
+	{
+		GbaWirelessAdapter adapter = Adapter;
+		if ( adapter is null )
+			return;
+
+		for ( int slot = 0; slot < _net.Roster.SlotCount; slot++ )
+			adapter.EnqueueDisconnect( slot );
+	}
 }

@@ -23,49 +23,52 @@ public partial class GbaBios
 			case 0xFA:
 				Gba.Memory.FlushAgbPrint();
 				return true;
+			case (uint)GbaSwi.BugJumpToEwram:
+				Gba.Cpu.JumpToEwramSwi();
+				return true;
 		}
 
 		HleActive = true;
 		BiosStall = 0;
 		bool useStall = false;
 
-		switch ( comment )
+		switch ( (GbaSwi)comment )
 		{
-			case 0x00: // SoftReset
+			case GbaSwi.SoftReset:
+				Gba.Cpu.RaiseSwi();
+				break;
+			case GbaSwi.RegisterRamReset: RegisterRamReset(); break;
+			case GbaSwi.Halt:
 				HleActive = false;
 				return false;
-			case 0x01: RegisterRamReset(); break;
-			case 0x02: // Halt
+			case GbaSwi.Stop: break;
+			case GbaSwi.IntrWait:
+			case GbaSwi.VBlankIntrWait:
 				HleActive = false;
 				return false;
-			case 0x03: Stop(); break;
-			case 0x04: // IntrWait
-			case 0x05: // VBlankIntrWait
-				HleActive = false;
-				return false;
-			case 0x06:
+			case GbaSwi.Div:
 				useStall = true;
 				Div();
 				break;
-			case 0x07:
+			case GbaSwi.DivArm:
 				useStall = true;
 				DivArm();
 				break;
-			case 0x08:
+			case GbaSwi.Sqrt:
 				useStall = true;
 				Sqrt();
 				break;
-			case 0x09:
+			case GbaSwi.ArcTan:
 				useStall = true;
 				ArcTan();
 				break;
-			case 0x0A:
+			case GbaSwi.ArcTan2:
 				useStall = true;
 				ArcTan2();
 				break;
-			case 0x0B: // CpuSet
-			case 0x0C: // CpuFastSet
-				if ( (Gba.Cpu.Registers[0] >> 24) < 2 )
+			case GbaSwi.CpuSet:
+			case GbaSwi.CpuFastSet:
+				if ( (int)Gba.Cpu.Registers[0] >> 24 < 2 )
 				{
 					EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Cannot CpuSet from BIOS" );
 					break;
@@ -79,11 +82,11 @@ public partial class GbaBios
 
 				HleActive = false;
 				return false;
-			case 0x0D: GetBiosChecksum(); break;
-			case 0x0E: BgAffineSet(); break;
-			case 0x0F: ObjAffineSet(); break;
-			case 0x10:
-				if ( Gba.Cpu.Registers[0] < 0x02000000 )
+			case GbaSwi.GetBiosChecksum: GetBiosChecksum(); break;
+			case GbaSwi.BgAffineSet: BgAffineSet(); break;
+			case GbaSwi.ObjAffineSet: ObjAffineSet(); break;
+			case GbaSwi.BitUnPack:
+				if ( (int)Gba.Cpu.Registers[0] < 0x02000000 )
 				{
 					EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Bad BitUnPack source" );
 					break;
@@ -101,7 +104,7 @@ public partial class GbaBios
 						break;
 				}
 				break;
-			case 0x11:
+			case GbaSwi.LZ77UncompWram:
 				if ( (Gba.Cpu.Registers[0] & 0x0E000000) == 0 )
 				{
 					EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Bad LZ77 source" );
@@ -121,7 +124,7 @@ public partial class GbaBios
 						break;
 				}
 				break;
-			case 0x12:
+			case GbaSwi.LZ77UncompVram:
 				if ( (Gba.Cpu.Registers[0] & 0x0E000000) == 0 )
 				{
 					EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Bad LZ77 source" );
@@ -141,7 +144,7 @@ public partial class GbaBios
 						break;
 				}
 				break;
-			case 0x13:
+			case GbaSwi.HuffmanUncomp:
 				if ( (Gba.Cpu.Registers[0] & 0x0E000000) == 0 )
 				{
 					EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Bad Huffman source" );
@@ -160,7 +163,7 @@ public partial class GbaBios
 						break;
 				}
 				break;
-			case 0x14:
+			case GbaSwi.RLUncompWram:
 				if ( (Gba.Cpu.Registers[0] & 0x0E000000) == 0 )
 				{
 					EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Bad RL source" );
@@ -179,7 +182,7 @@ public partial class GbaBios
 						break;
 				}
 				break;
-			case 0x15:
+			case GbaSwi.RLUncompVram:
 				if ( (Gba.Cpu.Registers[0] & 0x0E000000) == 0 )
 				{
 					EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Bad RL source" );
@@ -198,7 +201,7 @@ public partial class GbaBios
 						break;
 				}
 				break;
-			case 0x16:
+			case GbaSwi.Diff8BitUnfilterWram:
 				if ( (Gba.Cpu.Registers[0] & 0x0E000000) == 0 )
 				{
 					EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Bad UnFilter source" );
@@ -217,7 +220,7 @@ public partial class GbaBios
 						break;
 				}
 				break;
-			case 0x17:
+			case GbaSwi.Diff8BitUnfilterVram:
 				if ( (Gba.Cpu.Registers[0] & 0x0E000000) == 0 )
 				{
 					EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Bad UnFilter source" );
@@ -236,7 +239,7 @@ public partial class GbaBios
 						break;
 				}
 				break;
-			case 0x18:
+			case GbaSwi.Diff16BitUnfilter:
 				if ( (Gba.Cpu.Registers[0] & 0x0E000000) == 0 )
 				{
 					EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Bad UnFilter source" );
@@ -255,11 +258,11 @@ public partial class GbaBios
 						break;
 				}
 				break;
-			case 0x19:
+			case GbaSwi.SoundBias:
 				EmuLog.Write( LogCategory.Bios, LogLevel.Stub, "Stub software interrupt: SoundBias (19)" );
 				break;
-			case 0x1F: MidiKey2Freq(); break;
-			case 0x2A: // SoundDriverGetJumpList
+			case GbaSwi.MidiKey2Freq: MidiKey2Freq(); break;
+			case GbaSwi.SoundDriverGetJumpList:
 				HleActive = false;
 				return false;
 			default:
@@ -332,22 +335,21 @@ public partial class GbaBios
 		}
 		if ( (flags & 0x40) != 0 )
 		{
-			var apu = Gba.Audio;
-			apu.WriteRegister( 0x60, 0 );
-			apu.WriteRegister( 0x62, 0 );
-			apu.WriteRegister( 0x64, 0 );
-			apu.WriteRegister( 0x68, 0 );
-			apu.WriteRegister( 0x6C, 0 );
-			apu.WriteRegister( 0x70, 0 );
-			apu.WriteRegister( 0x72, 0 );
-			apu.WriteRegister( 0x74, 0 );
-			apu.WriteRegister( 0x78, 0 );
-			apu.WriteRegister( 0x7C, 0 );
-			apu.WriteRegister( 0x80, 0 );
-			apu.WriteRegister( 0x82, 0 );
-			apu.WriteRegister( 0x84, 0 );
-			apu.WriteRegister( 0x088, 0x0200 );
-			Array.Clear( apu.WaveRam );
+			io.Write16( 0x060, 0 );
+			io.Write16( 0x062, 0 );
+			io.Write16( 0x064, 0 );
+			io.Write16( 0x068, 0 );
+			io.Write16( 0x06C, 0 );
+			io.Write16( 0x070, 0 );
+			io.Write16( 0x072, 0 );
+			io.Write16( 0x074, 0 );
+			io.Write16( 0x078, 0 );
+			io.Write16( 0x07C, 0 );
+			io.Write16( 0x080, 0 );
+			io.Write16( 0x082, 0 );
+			io.Write16( 0x084, 0 );
+			io.Write16( 0x088, 0x0200 );
+			Gba.Audio.ClearWaveRam();
 		}
 		if ( (flags & 0x80) != 0 )
 		{
@@ -411,10 +413,5 @@ public partial class GbaBios
 			io.Write16( 0x204, 0 );
 			io.Write16( 0x208, 0 );
 		}
-	}
-
-	private void Stop()
-	{
-		Gba.Cpu.Halted = true;
 	}
 }

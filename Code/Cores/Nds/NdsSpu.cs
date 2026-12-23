@@ -707,7 +707,7 @@ public sealed class SPU
 		Capture[0].Reset();
 		Capture[1].Reset();
 
-		NDS.ScheduleEvent( SysEvent.Spu, false, 1024, Mix, 0 );
+		NDS.ScheduleEvent( SysEvent.Spu, false, 1024 );
 	}
 
 	public void SetPowerCnt( uint val )
@@ -863,7 +863,7 @@ public sealed class SPU
 
 		Output.PushSample( outL, outR );
 
-		NDS.ScheduleEvent( SysEvent.Spu, true, MixInterval, Mix, MixInterval >> 1 );
+		NDS.ScheduleEvent( SysEvent.Spu, true, (int)MixInterval, 0, MixInterval >> 1 );
 	}
 
 	public byte Read8( uint addr )

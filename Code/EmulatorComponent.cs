@@ -6,14 +6,11 @@ namespace Emulotl;
 
 public sealed partial class EmulatorComponent : Component
 {
-	[Property, Title( "ROM Path" )]
-	public string RomPath { get; set; }
-
-	public string GameCode { get; private set; }
-
 	public static EmulatorComponent Current { get; private set; }
+
+	public GameEntry Rom { get; private set; }
+	public SystemProfile Profile { get; private set; }
 	public IEmulatorCore Core => _coreThread?.Core;
-	public Texture ScreenTexture { get; private set; }
 	public IReadOnlyList<Texture> ScreenTextures { get; private set; } = [];
 	public bool IsReady { get; private set; }
 	public string ErrorMessage { get; private set; }
@@ -22,9 +19,8 @@ public sealed partial class EmulatorComponent : Component
 	private SoundHandle _soundHandle;
 	private string _savePath;
 	private CameraComponent _camera;
-	private object _coreLock = new();
+	private readonly SemaphoreSlim _coreGate = new( 1, 1 );
 	private EmulatorCoreThread _coreThread;
-	private SystemProfile _profile;
 	private double _frameTime;
 	private Stopwatch _videoClock;
 	private double _nextVideoFrameDue;
@@ -32,8 +28,11 @@ public sealed partial class EmulatorComponent : Component
 	private const int AudioPrefillFrames = 4;
 	private const int AudioHighWaterFrames = 6;
 	private const int MaxPendingFrames = 6;
+	private const int MinimumRomSize = 192;
 	private const int SyncWaitMilliseconds = 50;
 	private const float StickDeadzone = 0.3f;
+	private const float RumbleThreshold = 1f / 128f;
+	private const int RumbleMilliseconds = 67;
 
 	private int _inputKeys;
 	private int _touchState;
@@ -41,6 +40,7 @@ public sealed partial class EmulatorComponent : Component
 	private bool _paused;
 	private bool _coreHalted;
 	private int _inputCooldown;
+	private readonly MotionSource _motionSource = new();
 	private bool _initCoreOnUpdate;
 	private int _initDeferFrames;
 	private string _stateBasePath;
@@ -53,40 +53,46 @@ public sealed partial class EmulatorComponent : Component
 		EmulatorSystems.EnsureRegistered();
 		EmuLog.SetBackend( LogBackend );
 		_camera = Scene.Camera;
-		if ( !string.IsNullOrEmpty( RomPath ) )
-			_initCoreOnUpdate = true;
+
+		if ( Networking.IsClient )
+			return;
+
+		if ( GameLaunch.Take() is not { } launch )
+		{
+			Game.ReturnToMenu();
+			return;
+		}
+
+		SetRom( launch.Rom );
+		_initCoreOnUpdate = true;
+		if ( launch.Visibility is { } visibility )
+			NetworkManager.Current?.Host( launch.Rom, visibility );
 	}
 
-	private bool EnsureProfile()
+	private void SetRom( GameEntry rom )
 	{
-		EmulatorSystems.EnsureRegistered();
-		_profile = SystemRegistry.ResolveByPath( RomPath ) ?? _profile;
-		if ( _profile != null )
-			_frameTime = 1.0 / _profile.NativeFps;
-		return _profile != null;
+		Rom = rom;
+		Profile = SystemRegistry.ById( rom.SystemId );
+		_frameTime = 1.0 / Profile.NativeFps;
+
+		string baseName = System.IO.Path.GetFileNameWithoutExtension( rom.Path );
+		_savePath = $"saves/{baseName}.sav";
+		_stateBasePath = $"states/{baseName}";
 	}
 
-	public void Restart( string romPath )
+	public void Restart( GameEntry rom )
 	{
-		if ( _linkedHost || _linkedClient )
-			EndLinkedMode();
-
+		EndLinkedMode();
 		TearDownCore();
-		RomPath = romPath;
-		IsReady = false;
 		ErrorMessage = null;
-		_initCoreOnUpdate = false;
-		_initDeferFrames = 0;
+		SetRom( rom );
 		InitCore();
 	}
 
-	public void Unload()
+	public void Fail( string message )
 	{
-		TearDownCore();
-		RomPath = null;
-		GameCode = null;
-		_initCoreOnUpdate = false;
-		_initDeferFrames = 0;
+		ErrorMessage = message;
+		Mouse.Visibility = MouseVisibility.Visible;
 	}
 
 	private void TearDownCore()
@@ -95,11 +101,12 @@ public sealed partial class EmulatorComponent : Component
 		_coreThread = null;
 		coreThread?.End();
 
-		lock ( CoreLock )
+		IEmulatorCore core = coreThread?.Core;
+		EnterCore( core );
+		try
 		{
-			IEmulatorCore core = coreThread?.Core;
-			if ( core?.SaveData != null && core.SaveData.Data.Length > 0 && _savePath != null )
-				FileSystem.Data.WriteAllBytes( _savePath, core.SaveData.Data );
+			if ( core?.SaveData is { Data.Length: > 0 } saveData )
+				FileSystem.Data.WriteAllBytes( _savePath, saveData.Data );
 
 			if ( core != null )
 			{
@@ -111,8 +118,11 @@ public sealed partial class EmulatorComponent : Component
 				}
 			}
 
-			ScreenTexture = null;
 			ScreenTextures = [];
+		}
+		finally
+		{
+			_coreGate.Release();
 		}
 
 		if ( _soundHandle is { IsValid: true } )
@@ -123,6 +133,7 @@ public sealed partial class EmulatorComponent : Component
 		_nextVideoFrameDue = 0;
 		_videoFramePending = false;
 		_inputCooldown = 0;
+		_initCoreOnUpdate = false;
 		_initDeferFrames = 0;
 		_paused = false;
 		_coreHalted = false;
@@ -134,35 +145,17 @@ public sealed partial class EmulatorComponent : Component
 	{
 		try
 		{
-			if ( !FileSystem.Mounted.FileExists( RomPath ) && !FileSystem.Data.FileExists( RomPath ) )
+			byte[] romData = Rom.FileSystem.ReadAllBytes( Rom.Path ).ToArray();
+			if ( romData.Length < MinimumRomSize )
 			{
-				ErrorMessage = $"ROM not found: {RomPath}";
-				EmuLog.Write( LogCategory.Core, LogLevel.Error, ErrorMessage );
+				Fail( "#error.corrupt" );
+				EmuLog.Write( LogCategory.Core, LogLevel.Error, $"{Rom.Path} is too small to be a {Profile.DisplayName} ROM" );
 				return;
 			}
 
-			if ( !EnsureProfile() )
-			{
-				ErrorMessage = $"No emulator system handles ROM: {RomPath}";
-				EmuLog.Write( LogCategory.Core, LogLevel.Error, ErrorMessage );
-				return;
-			}
-
-			BaseFileSystem romFs = FileSystem.Mounted.FileExists( RomPath ) ? FileSystem.Mounted : FileSystem.Data;
-			byte[] romData = romFs.ReadAllBytes( RomPath ).ToArray();
-			if ( romData.Length < 192 )
-			{
-				ErrorMessage = $"ROM file is too small to be a valid {_profile.DisplayName} ROM.";
-				EmuLog.Write( LogCategory.Core, LogLevel.Error, ErrorMessage );
-				return;
-			}
-
-			GameCode = _profile.ReadGameCode( romData );
-
-			IEmulatorCore core = _profile.CreateCore();
+			IEmulatorCore core = Profile.CreateCore();
 			core.LoadRom( romData );
 
-			_savePath = "saves/" + System.IO.Path.GetFileNameWithoutExtension( RomPath ) + ".sav";
 			if ( FileSystem.Data.FileExists( _savePath ) )
 			{
 				byte[] saveData = FileSystem.Data.ReadAllBytes( _savePath ).ToArray();
@@ -181,17 +174,13 @@ public sealed partial class EmulatorComponent : Component
 					_camera.AddCommandList( screen.RenderCommandList, Stage.AfterOpaque, 0 );
 			}
 			_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
-			ScreenTexture = core.Screens[0].OutputTexture;
 			ScreenTextures = [.. core.Screens.Select( s => s.OutputTexture )];
 
-			_stateBasePath = "states/" + System.IO.Path.GetFileNameWithoutExtension( RomPath );
+			StartAudioStream();
 
-			try { InitAudioStream(); }
-			catch ( Exception audioEx ) { EmuLog.Write( LogCategory.Audio, LogLevel.Warn, $"Audio init failed: {audioEx.Message}" ); }
-
-			_coreThread = new EmulatorCoreThread( core, CoreLock, ReadInputKeysActive, ReadTouchState, LogCoreThreadError, LogCoreThreadReset );
-			_coreThread.Sync.LoadCoreOptions( audioSync: true, videoSync: true, fpsTarget: (float)_profile.NativeFps );
-			_coreThread.Sync.AudioHighWater = _profile.AudioSamplesPerFrame * AudioHighWaterFrames;
+			_coreThread = new EmulatorCoreThread( core, _coreGate, ReadInputKeysActive, ReadTouchState, LogCoreThreadError, LogCoreThreadReset );
+			_coreThread.Sync.LoadCoreOptions( audioSync: true, videoSync: true, fpsTarget: (float)Profile.NativeFps );
+			_coreThread.Sync.AudioHighWater = Profile.AudioSamplesPerFrame * AudioHighWaterFrames;
 			ResetVideoClock();
 			_coreThread.Start();
 
@@ -202,8 +191,21 @@ public sealed partial class EmulatorComponent : Component
 		}
 		catch ( Exception ex )
 		{
-			ErrorMessage = $"Failed to load ROM: {ex.Message}";
-			EmuLog.Write( LogCategory.Core, LogLevel.Fatal, ErrorMessage );
+			Fail( "#error.start_failed" );
+			EmuLog.Write( LogCategory.Core, LogLevel.Fatal, $"Failed to start {Rom.Path}: {ex}" );
+		}
+	}
+
+	private void StartAudioStream()
+	{
+		try
+		{
+			InitAudioStream();
+		}
+		catch ( Exception ex )
+		{
+			_audioStream = null;
+			EmuLog.Write( LogCategory.Audio, LogLevel.Error, $"Audio stream failed: {ex.Message}" );
 		}
 	}
 
@@ -217,12 +219,9 @@ public sealed partial class EmulatorComponent : Component
 			_audioStream = null;
 		}
 
-		if ( _profile == null )
-			return;
-
-		int sampleRate = _profile.AudioSampleRate;
-		int channels = _profile.AudioChannels;
-		int samplesPerFrame = _profile.AudioSamplesPerFrame;
+		int sampleRate = Profile.AudioSampleRate;
+		int channels = Profile.AudioChannels;
+		int samplesPerFrame = Profile.AudioSamplesPerFrame;
 
 		_audioStream = new SoundStream( sampleRate, channels );
 		_audioStream.WriteData( new short[samplesPerFrame * channels * AudioPrefillFrames] );
@@ -231,11 +230,10 @@ public sealed partial class EmulatorComponent : Component
 		_soundHandle.OcclusionEnabled = false;
 		_soundHandle.DistanceAttenuation = false;
 		_soundHandle.AirAbsorption = false;
-		_soundHandle.Transmission = false;
 		_soundHandle.Stop( float.MaxValue );
 	}
 
-	public bool HasTouchscreen => _profile?.HasTouchscreen ?? false;
+	public bool HasTouchscreen => Profile?.HasTouchscreen == true;
 
 	private const float CursorMouseWakeThreshold = 5f;
 	private const float CursorStickDeadzone = 0.05f;
@@ -322,6 +320,13 @@ public sealed partial class EmulatorComponent : Component
 		if ( !StartCoreWhenReady() )
 			return;
 
+		if ( _coreThread.HasCrashed )
+		{
+			TearDownCore();
+			Fail( "#error.crashed" );
+			return;
+		}
+
 		ReconcileCorePause();
 		RescaleGpuIfNeeded();
 
@@ -329,21 +334,22 @@ public sealed partial class EmulatorComponent : Component
 			ApplyDisplaySettings();
 
 		PollInput();
+		_coreThread.SetMotion( _motionSource.Sample() );
+		UpdateRumble();
 		RestoreAudioStreamIfNeeded();
+	}
+
+	private void UpdateRumble()
+	{
+		float level = _paused ? 0f : _coreThread.Core.Rumble;
+		if ( level > RumbleThreshold )
+			Input.TriggerHaptics( level, level, duration: RumbleMilliseconds );
 	}
 
 	private bool StartCoreWhenReady()
 	{
 		if ( _initCoreOnUpdate )
 		{
-			var net = NetworkManager.Current;
-			if ( net != null && net.Mode == SessionMode.LinkCable && !Networking.IsHost && net.State != SessionState.Solo )
-			{
-				_initCoreOnUpdate = false;
-				_initDeferFrames = 0;
-				return false;
-			}
-
 			if ( ShouldDeferInitialCore() )
 				return false;
 
@@ -360,8 +366,7 @@ public sealed partial class EmulatorComponent : Component
 		if ( _audioStream == null || _soundHandle is { IsValid: true } )
 			return;
 
-		try { InitAudioStream(); }
-		catch { _audioStream = null; }
+		StartAudioStream();
 	}
 
 	private bool ShouldDeferInitialCore()
@@ -375,7 +380,11 @@ public sealed partial class EmulatorComponent : Component
 		return true;
 	}
 
-	private object CoreLock => _coreLock ??= new object();
+	private void EnterCore( IEmulatorCore core )
+	{
+		while ( !_coreGate.Wait( 1 ) )
+			core?.MainThread?.RunPending();
+	}
 
 	private ushort ReadInputKeysActive()
 	{
@@ -438,7 +447,7 @@ public sealed partial class EmulatorComponent : Component
 	{
 		int screenWidth = Screen.Width > 0 ? (int)Screen.Width : 1920;
 		int screenHeight = Screen.Height > 0 ? (int)Screen.Height : 1080;
-		ScreenSpec native = _profile?.Screens is { Length: > 0 } screens ? screens[0] : new ScreenSpec( 240, 160 );
+		ScreenSpec native = Profile?.Screens is { Length: > 0 } screens ? screens[0] : new ScreenSpec( 240, 160 );
 		return Math.Clamp( Math.Min( screenWidth / native.Width, screenHeight / native.Height ), 1, 8 );
 	}
 
@@ -455,7 +464,8 @@ public sealed partial class EmulatorComponent : Component
 		if ( core.Screens[0].GpuScale == desiredScale )
 			return;
 
-		lock ( CoreLock )
+		EnterCore( core );
+		try
 		{
 			if ( Core != core || core.Screens.Count == 0 )
 				return;
@@ -477,11 +487,14 @@ public sealed partial class EmulatorComponent : Component
 			}
 
 			_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
-			ScreenTexture = core.Screens[0].OutputTexture;
 			ScreenTextures = [.. core.Screens.Select( s => s.OutputTexture )];
 
 			_videoFramePending = true;
 			_coreThread?.Sync.ForceFrame();
+		}
+		finally
+		{
+			_coreGate.Release();
 		}
 	}
 
@@ -507,10 +520,13 @@ public sealed partial class EmulatorComponent : Component
 	{
 		EmulatorCoreThread coreThread = _coreThread;
 		EmulatorCoreSync sync = coreThread?.Sync;
+		MainThreadQueue mainThread = coreThread?.Core.MainThread;
+		mainThread?.RunPending();
+
 		if ( sync == null || !IsVideoFrameDue( sync ) )
 			return;
 
-		if ( !sync.WaitFrameStart() )
+		if ( !sync.WaitFrameStart( mainThread ) )
 			return;
 
 		DrainPostedCoreFrames( coreThread );
@@ -521,8 +537,8 @@ public sealed partial class EmulatorComponent : Component
 	private void DrainPostedCoreFrames( EmulatorCoreThread coreThread )
 	{
 		bool hasFrame = false;
-		int channels = _profile?.AudioChannels ?? 2;
-		int highWater = (_profile?.AudioSamplesPerFrame ?? 0) * AudioHighWaterFrames;
+		int channels = Profile?.AudioChannels ?? 2;
+		int highWater = (Profile?.AudioSamplesPerFrame ?? 0) * AudioHighWaterFrames;
 
 		while ( coreThread.PostedFrames.TryDequeue( out FramePacket frame ) )
 		{
@@ -563,7 +579,7 @@ public sealed partial class EmulatorComponent : Component
 		if ( _paused )
 			return;
 
-		InputButton[] buttons = _profile?.Buttons;
+		InputButton[] buttons = Profile?.Buttons;
 		if ( buttons == null )
 			return;
 
@@ -656,13 +672,18 @@ public sealed partial class EmulatorComponent : Component
 		try
 		{
 			byte[] data;
-			lock ( CoreLock )
+			EnterCore( core );
+			try
 			{
 				if ( Core != core )
 					return;
 
 				byte[] screenshot = core.Screens[0].CaptureScreenshot();
 				data = core.SaveState( screenshot );
+			}
+			finally
+			{
+				_coreGate.Release();
 			}
 
 			FileSystem.Data.WriteAllBytes( path, data );
@@ -702,7 +723,8 @@ public sealed partial class EmulatorComponent : Component
 		IEmulatorCore core = Core;
 		if ( core != null && core.Screens.Count > 0 )
 		{
-			lock ( CoreLock )
+			EnterCore( core );
+			try
 			{
 				if ( Core != core || core.Screens.Count == 0 )
 					return;
@@ -711,14 +733,17 @@ public sealed partial class EmulatorComponent : Component
 				foreach ( IVideoOutput screen in core.Screens )
 					screen.ApplyDisplayOptions( display );
 			}
+			finally
+			{
+				_coreGate.Release();
+			}
 		}
 		_appliedReproduceClassicFeel = reproduceClassicFeel;
 	}
 
 	protected override void OnDestroy()
 	{
-		if ( _linkedHost || _linkedClient )
-			EndLinkedMode();
+		EndLinkedMode();
 		TearDownCore();
 		_camera = null;
 		if ( Current == this )

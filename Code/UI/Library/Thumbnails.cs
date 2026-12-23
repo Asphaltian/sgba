@@ -1,7 +1,5 @@
-using Emulotl.Gba;
 using System.Net;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace Emulotl;
@@ -9,7 +7,6 @@ namespace Emulotl;
 public enum ThumbType
 {
 	BoxArt,
-	Logo,
 	Snap,
 	Title
 }
@@ -17,330 +14,161 @@ public enum ThumbType
 public static class Thumbnails
 {
 	private const string CacheRoot = "thumbnails";
-	private const string BaseUrl = "https://thumbnails.libretro.com/";
-	private static readonly Regex ImageLinkRegex = new( "href=\"([^\"]+\\.png)\"", RegexOptions.IgnoreCase | RegexOptions.Compiled );
-	private static readonly Dictionary<string, Task<Dictionary<string, string>>> IndexTasks = [];
-	private static readonly Dictionary<string, Task<string>> ExactPathTasks = [];
-	private static readonly Dictionary<string, Task<string>> FallbackPathTasks = [];
-	private static readonly Dictionary<string, Texture> LoadedTextures = [];
+	private const string BaseUrl = "https://raw.githubusercontent.com/libretro-thumbnails/";
+	private const int MaxLinkDepth = 4;
+	private const int MaxLinkLength = 512;
 
-	private static string SystemNameOf( GameEntry game )
-		=> SystemRegistry.ById( game?.SystemId )?.LibretroPlatform ?? GbaSystem.Profile.LibretroPlatform;
+	private const int MaxTextures = 96;
+	private const float RetrySeconds = 60f;
 
-	public static async Task<Texture> LoadAsync( GameEntry game, ThumbType type )
+	private sealed class Entry
 	{
-		if ( game is null || string.IsNullOrWhiteSpace( game.NoIntroName ) )
-			return null;
-
-		if ( type == ThumbType.Logo )
-			return null;
-
-		var exactCachedTexture = TryLoadCachedTexture( game, type );
-		if ( exactCachedTexture != null )
-			return exactCachedTexture;
-
-		var exactPath = await GetExactPathAsync( game, type );
-		if ( !string.IsNullOrWhiteSpace( exactPath ) )
-			return LoadTexture( exactPath, game, type );
-
-		var fallbackPath = await GetFallbackPathAsync( game, type );
-		if ( string.IsNullOrWhiteSpace( fallbackPath ) )
-			return null;
-
-		return LoadTexture( fallbackPath, game, type );
+		public Texture Texture;
+		public bool Loading;
+		public bool Missing;
+		public float LastUsed;
+		public float RetryAt;
 	}
 
-	public static Texture TryLoadCachedTexture( GameEntry game, ThumbType type )
+	private static Dictionary<(string Path, ThumbType Type), Entry> _entries = [];
+
+	public static Texture Get( GameEntry game, ThumbType type, out bool loading )
 	{
-		if ( game is null || string.IsNullOrWhiteSpace( game.NoIntroName ) )
+		loading = false;
+		if ( game is null )
 			return null;
 
-		var cachePath = GetCachePath( SystemNameOf( game ), type, GetExactFileName( game ) );
-		if ( !FileSystem.Data.FileExists( cachePath ) )
-			return null;
+		var key = (game.Path, type);
+		if ( !_entries.TryGetValue( key, out Entry entry ) )
+			_entries[key] = entry = new Entry();
 
-		return LoadTexture( cachePath, game, type );
+		entry.LastUsed = RealTime.Now;
+		if ( entry.Texture.IsValid() )
+			return entry.Texture;
+
+		if ( !entry.Loading && !entry.Missing && RealTime.Now >= entry.RetryAt )
+			_ = LoadAsync( entry, game, type );
+
+		loading = entry.Loading;
+		return null;
 	}
 
-	public static void ReleaseTexture( Texture texture )
+	private static async Task LoadAsync( Entry entry, GameEntry game, ThumbType type )
 	{
-		if ( texture == null )
-			return;
-
-		foreach ( var (cachePath, loadedTexture) in LoadedTextures.ToList() )
-		{
-			if ( loadedTexture == texture )
-				LoadedTextures.Remove( cachePath );
-		}
-
-		texture.Dispose();
-	}
-
-	private static Task<string> GetExactPathAsync( GameEntry game, ThumbType type )
-	{
-		var key = $"exact:{type}:{game.NoIntroName}";
-		if ( ExactPathTasks.TryGetValue( key, out var task ) )
-			return task;
-
-		task = GetExactPathInternalAsync( game, type );
-		ExactPathTasks[key] = task;
-		return task;
-	}
-
-	private static async Task<string> GetExactPathInternalAsync( GameEntry game, ThumbType type )
-	{
-		var systemName = SystemNameOf( game );
-		var fileName = GetExactFileName( game );
-		var cachePath = GetCachePath( systemName, type, fileName );
+		entry.Loading = true;
 		try
 		{
-			if ( FileSystem.Data.FileExists( cachePath ) )
-				return cachePath;
+			string platform = SystemRegistry.ById( game.SystemId ).LibretroPlatform;
+			string directory = DirectoryOf( type );
+			string path = $"{CacheRoot}/{platform}/{directory}/{game.NoIntroName}.png";
 
-			var bytes = await Http.RequestBytesAsync( BuildUrl( systemName, type, fileName ) );
-			if ( !IsPng( bytes ) )
-				return null;
+			bool bundled = FileSystem.Mounted.FileExists( path );
+			if ( !bundled && !FileSystem.Data.FileExists( path ) && !await DownloadAsync( entry, game, platform, directory, path ) )
+				return;
 
-			EnsureCacheDirectory( systemName, type );
-			FileSystem.Data.WriteAllBytes( cachePath, bytes );
-			return cachePath;
-		}
-		catch
-		{
-			return null;
-		}
-	}
-
-	private static Task<string> GetFallbackPathAsync( GameEntry game, ThumbType type )
-	{
-		var key = $"fallback:{type}:{game.NoIntroName}";
-		if ( FallbackPathTasks.TryGetValue( key, out var task ) )
-			return task;
-
-		task = GetFallbackPathInternalAsync( game, type );
-		FallbackPathTasks[key] = task;
-		return task;
-	}
-
-	private static async Task<string> GetFallbackPathInternalAsync( GameEntry game, ThumbType type )
-	{
-		try
-		{
-			var systemName = SystemNameOf( game );
-			var fileName = await FindIndexedFileNameAsync( game, type );
-			if ( string.IsNullOrWhiteSpace( fileName ) )
-				return null;
-
-			var cachePath = GetCachePath( systemName, type, fileName );
-			if ( !FileSystem.Data.FileExists( cachePath ) )
-			{
-				var bytes = await Http.RequestBytesAsync( BuildUrl( systemName, type, fileName ) );
-				if ( !IsPng( bytes ) )
-					return null;
-
-				EnsureCacheDirectory( systemName, type );
-				FileSystem.Data.WriteAllBytes( cachePath, bytes );
-			}
-
-			return cachePath;
+			entry.Texture = await Texture.LoadFromFileSystemAsync( path, bundled ? FileSystem.Mounted : FileSystem.Data );
+			entry.Missing = entry.Texture is null;
+			Trim();
 		}
 		catch ( Exception ex )
 		{
-			Log.Warning( $"[Emulotl] {type} thumbnail failed for {game.DisplayTitle}: {ex.Message}" );
-			return null;
+			Log.Warning( $"[Emulotl] {DirectoryOf( type )} for {game.DisplayTitle} failed: {ex.Message}" );
+		}
+		finally
+		{
+			entry.Loading = false;
+			entry.RetryAt = RealTime.Now + RetrySeconds;
 		}
 	}
 
-	private static Texture LoadTexture( string cachePath, GameEntry game, ThumbType type )
+	private static void Trim()
 	{
-		if ( LoadedTextures.TryGetValue( cachePath, out var cachedTexture ) )
-			return cachedTexture;
-
-		try
+		while ( true )
 		{
-			var texture = Texture.LoadFromFileSystem( cachePath, FileSystem.Data );
-			if ( texture == null )
+			int count = 0;
+			Entry oldest = null;
+			foreach ( Entry entry in _entries.Values )
+			{
+				if ( entry.Texture is null )
+					continue;
+
+				count++;
+				if ( oldest is null || entry.LastUsed < oldest.LastUsed )
+					oldest = entry;
+			}
+
+			if ( count <= MaxTextures )
+				return;
+
+			oldest.Texture.Dispose();
+			oldest.Texture = null;
+			oldest.RetryAt = 0f;
+		}
+	}
+
+	internal static string RepositoryOf( string platform ) => platform.Replace( ' ', '_' );
+
+	private static async Task<bool> DownloadAsync( Entry entry, GameEntry game, string platform, string directory, string path )
+	{
+		var index = await ThumbnailIndex.GetAsync( platform, directory );
+		if ( index == null )
+			return false;
+
+		string name = index.Find( game );
+		byte[] image = name == null ? null : await RequestImageAsync( platform, directory, name );
+		if ( name != null && image == null && index.FromCache )
+		{
+			index = await ThumbnailIndex.RefreshAsync( platform, directory, index );
+			if ( index == null || index.FromCache )
+				return false;
+
+			name = index.Find( game );
+			image = name == null ? null : await RequestImageAsync( platform, directory, name );
+		}
+
+		if ( image == null )
+		{
+			entry.Missing = true;
+			return false;
+		}
+
+		FileSystem.Data.CreateDirectory( $"{CacheRoot}/{platform}/{directory}" );
+		FileSystem.Data.WriteAllBytes( path, image );
+		return true;
+	}
+
+	private static async Task<byte[]> RequestImageAsync( string platform, string directory, string name )
+	{
+		string file = name + ".png";
+		for ( int depth = 0; depth < MaxLinkDepth; depth++ )
+		{
+			using var response = await Http.RequestAsync( $"{BaseUrl}{RepositoryOf( platform )}/master/{directory}/{Uri.EscapeDataString( file )}" );
+			if ( response.StatusCode == HttpStatusCode.NotFound )
 				return null;
 
-			LoadedTextures[cachePath] = texture;
-			return texture;
-		}
-		catch ( Exception ex )
-		{
-			Log.Warning( $"[Emulotl] {type} texture load failed for {game.DisplayTitle}: {ex.Message}" );
-			return null;
-		}
-	}
+			response.EnsureSuccessStatusCode();
+			byte[] body = await response.Content.ReadAsByteArrayAsync();
+			if ( IsPng( body ) )
+				return body;
 
-	private static async Task<string> FindIndexedFileNameAsync( GameEntry game, ThumbType type )
-	{
-		var index = await GetIndexAsync( SystemNameOf( game ), type );
-		if ( index.Count == 0 )
-			return null;
+			if ( body.Length is 0 or > MaxLinkLength )
+				return null;
 
-		var exactKey = NormalizeName( game.NoIntroName );
-		if ( index.TryGetValue( exactKey, out var exact ) )
-			return exact;
-
-		var titleKey = NormalizeName( game.DisplayTitle );
-		return index.Values
-			.Where( value => NormalizeName( StripReleaseTags( System.IO.Path.GetFileNameWithoutExtension( value ) ) ) == titleKey )
-			.OrderBy( value => ScoreFallbackMatch( value, game ) )
-			.FirstOrDefault();
-	}
-
-	private static Task<Dictionary<string, string>> GetIndexAsync( string systemName, ThumbType type )
-	{
-		var key = $"{systemName}:{type}";
-		if ( IndexTasks.TryGetValue( key, out var task ) )
-			return task;
-
-		task = LoadIndexAsync( systemName, type );
-		IndexTasks[key] = task;
-		return task;
-	}
-
-	private static async Task<Dictionary<string, string>> LoadIndexAsync( string systemName, ThumbType type )
-	{
-		var map = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
-		var html = await Http.RequestStringAsync( BuildDirectoryUrl( systemName, type ) );
-
-		foreach ( Match match in ImageLinkRegex.Matches( html ) )
-		{
-			var fileName = DecodeFileName( match.Groups[1].Value );
-			if ( string.IsNullOrWhiteSpace( fileName ) || !fileName.EndsWith( ".png", StringComparison.OrdinalIgnoreCase ) )
-				continue;
-
-			var key = NormalizeName( System.IO.Path.GetFileNameWithoutExtension( fileName ) );
-			if ( string.IsNullOrWhiteSpace( key ) || map.ContainsKey( key ) )
-				continue;
-
-			map[key] = fileName;
+			file = Encoding.UTF8.GetString( body ).Trim();
 		}
 
-		return map;
+		return null;
 	}
 
-	private static string BuildDirectoryUrl( string systemName, ThumbType type )
+	private static string DirectoryOf( ThumbType type ) => type switch
 	{
-		return BaseUrl + Uri.EscapeDataString( systemName ) + "/" + GetDirectoryName( type ) + "/";
-	}
+		ThumbType.Snap => "Named_Snaps",
+		ThumbType.Title => "Named_Titles",
+		_ => "Named_Boxarts"
+	};
 
-	private static string BuildUrl( string systemName, ThumbType type, string fileName )
+	private static bool IsPng( ReadOnlySpan<byte> bytes )
 	{
-		return BuildDirectoryUrl( systemName, type ) + Uri.EscapeDataString( fileName );
-	}
-
-	private static string GetExactFileName( GameEntry game )
-	{
-		return game.NoIntroName + ".png";
-	}
-
-	private static string GetCachePath( string systemName, ThumbType type, string fileName )
-	{
-		return $"{CacheRoot}/{systemName}/{GetDirectoryName( type )}/{fileName}";
-	}
-
-	private static void EnsureCacheDirectory( string systemName, ThumbType type )
-	{
-		if ( !FileSystem.Data.DirectoryExists( CacheRoot ) )
-			FileSystem.Data.CreateDirectory( CacheRoot );
-
-		var systemPath = $"{CacheRoot}/{systemName}";
-		if ( !FileSystem.Data.DirectoryExists( systemPath ) )
-			FileSystem.Data.CreateDirectory( systemPath );
-
-		var typePath = $"{systemPath}/{GetDirectoryName( type )}";
-		if ( !FileSystem.Data.DirectoryExists( typePath ) )
-			FileSystem.Data.CreateDirectory( typePath );
-	}
-
-	private static string GetDirectoryName( ThumbType type )
-	{
-		return type switch
-		{
-			ThumbType.BoxArt => "Named_Boxarts",
-			ThumbType.Logo => "Named_Logos",
-			ThumbType.Snap => "Named_Snaps",
-			ThumbType.Title => "Named_Titles",
-			_ => "Named_Boxarts"
-		};
-	}
-
-	private static bool IsPng( byte[] bytes )
-	{
-		return bytes is { Length: >= 8 }
-			&& bytes[0] == 0x89
-			&& bytes[1] == 0x50
-			&& bytes[2] == 0x4E
-			&& bytes[3] == 0x47
-			&& bytes[4] == 0x0D
-			&& bytes[5] == 0x0A
-			&& bytes[6] == 0x1A
-			&& bytes[7] == 0x0A;
-	}
-
-	private static string DecodeFileName( string value )
-	{
-		try
-		{
-			var decoded = WebUtility.HtmlDecode( value );
-			decoded = Uri.UnescapeDataString( decoded );
-			return decoded.Split( '/', StringSplitOptions.RemoveEmptyEntries ).LastOrDefault();
-		}
-		catch
-		{
-			return null;
-		}
-	}
-
-	private static string NormalizeName( string value )
-	{
-		if ( string.IsNullOrWhiteSpace( value ) )
-			return string.Empty;
-
-		var builder = new StringBuilder( value.Length );
-		var pendingSpace = false;
-
-		foreach ( var ch in WebUtility.HtmlDecode( value ).Trim() )
-		{
-			if ( char.IsWhiteSpace( ch ) || ch == '_' || ch == '&' )
-			{
-				pendingSpace = builder.Length > 0;
-				continue;
-			}
-
-			if ( pendingSpace )
-			{
-				builder.Append( ' ' );
-				pendingSpace = false;
-			}
-
-			builder.Append( char.ToLowerInvariant( ch ) );
-		}
-
-		return builder.ToString();
-	}
-
-	private static string StripReleaseTags( string value )
-	{
-		return Regex.Replace( value ?? string.Empty, "\\s*\\([^)]*\\)", string.Empty ).Trim();
-	}
-
-	private static int ScoreFallbackMatch( string fileName, GameEntry game )
-	{
-		var name = System.IO.Path.GetFileNameWithoutExtension( fileName );
-		var score = 0;
-
-		if ( !string.IsNullOrWhiteSpace( game.Region ) && name.Contains( $"({game.Region})", StringComparison.OrdinalIgnoreCase ) ) score -= 30;
-		if ( name.Contains( "(USA", StringComparison.OrdinalIgnoreCase ) ) score -= 20;
-		if ( name.Contains( "(World", StringComparison.OrdinalIgnoreCase ) ) score -= 15;
-		if ( name.Contains( "(Europe", StringComparison.OrdinalIgnoreCase ) ) score -= 10;
-		if ( name.Contains( "(Virtual Console", StringComparison.OrdinalIgnoreCase ) ) score += 20;
-		if ( name.Contains( "(Beta", StringComparison.OrdinalIgnoreCase ) ) score += 30;
-		if ( name.Contains( "(Demo", StringComparison.OrdinalIgnoreCase ) ) score += 30;
-		if ( name.Contains( "(Proto", StringComparison.OrdinalIgnoreCase ) ) score += 30;
-
-		return score;
+		return bytes.StartsWith( (ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] );
 	}
 }

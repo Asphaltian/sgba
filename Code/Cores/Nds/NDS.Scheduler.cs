@@ -5,17 +5,16 @@ public enum SysEvent
 	Lcd,
 	Spu,
 	Wifi,
+	Rtc,
+
 	DisplayFifo,
-	RomTransfer,
-	RomSpiTransfer,
+	CartRomTransfer9,
+	CartSpiTransfer9,
+	CartRomTransfer7,
+	CartSpiTransfer7,
 	SpiTransfer,
 	Div,
 	Sqrt,
-	Rtc,
-	Timer9,
-	Timer7,
-	Dma9,
-	Dma7,
 
 	Count
 }
@@ -24,11 +23,13 @@ public sealed partial class NDS
 {
 	private struct SchedEvent
 	{
-		public bool Active;
 		public long Timestamp;
-		public Action<uint> Func;
+		public uint FuncID;
 		public uint Param;
 	}
+
+	private const int MaxIterationCycles = 64;
+	private const int IterationCycleMargin = 8;
 
 	private readonly SchedEvent[] _schedList = new SchedEvent[(int)SysEvent.Count];
 	private uint _schedMask;
@@ -45,29 +46,53 @@ public sealed partial class NDS
 		_schedMask = 0;
 	}
 
-	public void ScheduleEvent( SysEvent id, bool periodic, long delay, Action<uint> func, uint param = 0 )
+	private void DispatchEvent( SysEvent id, uint funcId, uint param )
 	{
-		ref SchedEvent ev = ref _schedList[(int)id];
+		switch ( id )
+		{
+			case SysEvent.Lcd: GPU.LcdEvent( funcId, param ); break;
+			case SysEvent.Spu: SPU.Mix( param ); break;
+			case SysEvent.Wifi: Wifi.USTimer( param ); break;
+			case SysEvent.Rtc: RtcClockTimer( param ); break;
+			case SysEvent.DisplayFifo: GPU.DisplayFIFO( param ); break;
+			case SysEvent.CartRomTransfer9: CartSlot.Interfaces[0].RomEvent( funcId ); break;
+			case SysEvent.CartSpiTransfer9: CartSlot.Interfaces[0].SPITransferDone(); break;
+			case SysEvent.CartRomTransfer7: CartSlot.Interfaces[1].RomEvent( funcId ); break;
+			case SysEvent.CartSpiTransfer7: CartSlot.Interfaces[1].SPITransferDone(); break;
+			case SysEvent.SpiTransfer: SpiTransferDone(); break;
+			case SysEvent.Div: DivDone(); break;
+			case SysEvent.Sqrt: SqrtDone(); break;
+		}
+	}
+
+	public void ScheduleEvent( SysEvent id, bool periodic, int delay, uint funcId = 0, uint param = 0 )
+	{
+		uint bit = 1u << (int)id;
+		if ( (_schedMask & bit) != 0 )
+			return;
+
+		ref SchedEvent evt = ref _schedList[(int)id];
 
 		if ( periodic )
-			ev.Timestamp += delay;
+			evt.Timestamp += delay;
+		else if ( CurCPU == 0 )
+			evt.Timestamp = (ARM9Timestamp >> ARM9ClockShift) + delay;
 		else
-			ev.Timestamp = (CurCPU == 0 ? (ARM9Timestamp >> 1) : ARM7Timestamp) + delay;
+			evt.Timestamp = ARM7Timestamp + delay;
 
-		ev.Active = true;
-		ev.Func = func;
-		ev.Param = param;
-		_schedMask |= 1u << (int)id;
+		evt.FuncID = funcId;
+		evt.Param = param;
+		_schedMask |= bit;
 
-		Reschedule( ev.Timestamp );
+		Reschedule( evt.Timestamp );
 	}
 
 	public void Reschedule( long target )
 	{
 		if ( CurCPU == 0 )
 		{
-			if ( target < (ARM9Target >> 1) )
-				ARM9Target = target << 1;
+			if ( target < (ARM9Target >> ARM9ClockShift) )
+				ARM9Target = target << ARM9ClockShift;
 		}
 		else
 		{
@@ -76,42 +101,81 @@ public sealed partial class NDS
 		}
 	}
 
-	public void CancelEvent( SysEvent id )
-	{
-		_schedList[(int)id].Active = false;
-		_schedMask &= ~(1u << (int)id);
-	}
+	public void CancelEvent( SysEvent id ) => _schedMask &= ~(1u << (int)id);
 
-	public bool EventScheduled( SysEvent id ) => _schedList[(int)id].Active;
-
-	public long NextEventTimestamp()
+	private long NextTarget()
 	{
-		long min = long.MaxValue;
+		long minEvent = long.MaxValue;
+
 		uint mask = _schedMask;
 		for ( int i = 0; mask != 0; i++, mask >>= 1 )
 		{
-			if ( (mask & 1) != 0 && _schedList[i].Timestamp < min )
-				min = _schedList[i].Timestamp;
+			if ( (mask & 0x1) != 0 && _schedList[i].Timestamp < minEvent )
+				minEvent = _schedList[i].Timestamp;
 		}
-		return min;
+
+		long max = SysTimestamp + MaxIterationCycles;
+
+		if ( minEvent < max + IterationCycleMargin )
+			return minEvent;
+
+		return max;
 	}
 
-	public void RunSystem( long target )
+	private void RunSystem( long timestamp )
 	{
-		SysTimestamp = target;
+		SysTimestamp = timestamp;
 
 		uint mask = _schedMask;
 		for ( int i = 0; mask != 0; i++, mask >>= 1 )
 		{
-			if ( (mask & 1) != 0 )
+			if ( (mask & 0x1) == 0 )
+				continue;
+
+			ref SchedEvent evt = ref _schedList[i];
+			if ( evt.Timestamp <= SysTimestamp )
 			{
-				ref SchedEvent ev = ref _schedList[i];
-				if ( ev.Timestamp <= SysTimestamp )
-				{
-					ev.Active = false;
-					_schedMask &= ~(1u << i);
-					ev.Func?.Invoke( ev.Param );
-				}
+				_schedMask &= ~(1u << i);
+				DispatchEvent( (SysEvent)i, evt.FuncID, evt.Param );
+			}
+		}
+	}
+
+	private long NextTargetSleep()
+	{
+		long minEvent = long.MaxValue;
+
+		if ( (_schedMask & (1u << (int)SysEvent.Spu)) != 0 )
+			minEvent = Math.Min( minEvent, _schedList[(int)SysEvent.Spu].Timestamp );
+		if ( (_schedMask & (1u << (int)SysEvent.Rtc)) != 0 )
+			minEvent = Math.Min( minEvent, _schedList[(int)SysEvent.Rtc].Timestamp );
+
+		return minEvent;
+	}
+
+	private void RunSystemSleep( long timestamp )
+	{
+		long offset = timestamp - SysTimestamp;
+		SysTimestamp = timestamp;
+
+		uint mask = _schedMask;
+		for ( int i = 0; mask != 0; i++, mask >>= 1 )
+		{
+			if ( (mask & 0x1) == 0 )
+				continue;
+
+			ref SchedEvent evt = ref _schedList[i];
+			if ( evt.Timestamp > SysTimestamp )
+				continue;
+
+			if ( i == (int)SysEvent.Rtc )
+			{
+				_schedMask &= ~(1u << i);
+				DispatchEvent( SysEvent.Rtc, evt.FuncID, evt.Param );
+			}
+			else
+			{
+				evt.Timestamp += offset;
 			}
 		}
 	}

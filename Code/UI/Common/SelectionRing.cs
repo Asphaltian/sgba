@@ -4,155 +4,64 @@ namespace Emulotl;
 
 public sealed class SelectionRing : Panel
 {
-	private const float RoundedStrokeWidth = 10f;
-	private const float CirclePadding = 3f;
-	private const float RoundedGap = 5f;
-	private const float RoundedCornerRadius = 17f;
-	private const float SampleStep = 2f;
-	private const float AnimationDuration = 5.2f;
-	private static readonly RingGradient Gradient = new(
-		[0f, 0.14f, 0.28f, 0.45f, 0.62f, 0.78f, 1f],
-		[
-			new Color( 0.075f, 0.592f, 1f ),
-			new Color( 0.373f, 0.82f, 1f ),
-			new Color( 0.075f, 0.592f, 1f ),
-			new Color( 0f, 0.357f, 1f ),
-			new Color( 0.075f, 0.592f, 1f ),
-			new Color( 0.373f, 0.82f, 1f ),
-			new Color( 0.075f, 0.592f, 1f )
-		] );
+	private const float SecondsPerTurn = 5.2f;
+	private const float StrokeWidth = 6f;
 
-	[Parameter]
-	public bool Active { get; set; } = true;
+	private static readonly Color Bright = new( 0.373f, 0.82f, 1f );
+	private static readonly Color Base = new( 0.075f, 0.592f, 1f );
+	private static readonly Color Deep = new( 0f, 0.357f, 1f );
 
-	[Parameter]
-	public bool Circle { get; set; }
+	[Parameter] public bool Active { get; set; } = true;
+	[Parameter] public float Gap { get; set; }
+	[Parameter] public float Alpha { get; set; } = 1f;
 
-	[Parameter]
-	public float StrokeWidth { get; set; } = RoundedStrokeWidth;
-
-	[Parameter]
-	public float CornerRadius { get; set; } = RoundedCornerRadius;
-
-	[Parameter]
-	public float Gap { get; set; } = RoundedGap;
-
-	[Parameter]
-	public bool Outset { get; set; }
-
-	[Parameter]
-	public bool FlatTop { get; set; }
-
-	[Parameter]
-	public float Alpha { get; set; } = 1f;
-
-	public override void Tick()
+	public SelectionRing()
 	{
-		base.Tick();
-		MarkRenderDirty();
+		Style.Position = PositionMode.Absolute;
+		Style.Left = 0f;
+		Style.Top = 0f;
+		Style.Width = Length.Percent( 100 );
+		Style.Height = Length.Percent( 100 );
+		Style.PointerEvents = PointerEvents.None;
+		Style.ZIndex = 2;
 	}
 
-	public override void OnDraw()
+	public override void OnDraw( Painter painter )
 	{
-		base.OnDraw();
-
-		if ( !Active ) return;
-
-		float width = Box.Rect.Width;
-		float height = Box.Rect.Height;
-		if ( width <= 0f || height <= 0f ) return;
-		float alpha = Math.Clamp( Alpha, 0f, 1f );
-		if ( alpha <= 0f ) return;
-
-		float scale = MathF.Max( 0.001f, ScaleToScreen );
-		if ( Circle )
-		{
-			DrawCircleRing( width, height, scale, alpha );
+		if ( !Active || Alpha <= 0f || Parent?.ComputedStyle is not { } style )
 			return;
-		}
 
-		if ( FlatTop )
-		{
-			DrawFlatTopRing( width, height, scale, alpha );
+		float stroke = MathF.Max( 1f, MathF.Round( StrokeWidth * ScaleToScreen ) );
+		float outset = Gap > 0f ? MathF.Round( Gap * ScaleToScreen ) + stroke : 0f;
+
+		Rect border = Parent.Box.Rect;
+		border.Position -= Box.Rect.Position;
+		if ( border.Width <= stroke * 2f || border.Height <= stroke * 2f )
 			return;
-		}
 
-		DrawRoundedRing( width, height, scale, alpha );
+		using var scope = painter.Scope();
+		painter.Opacity = Alpha;
+		painter.Fill = Fill.None;
+		painter.Stroke = Stroke.Solid( Fill.ConicGradient( -360f * (RealTime.Now / SecondsPerTurn % 1f) )
+			.WithStop( 0f, Base )
+			.WithStop( 0.14f, Bright )
+			.WithStop( 0.28f, Base )
+			.WithStop( 0.45f, Deep )
+			.WithStop( 0.62f, Base )
+			.WithStop( 0.78f, Bright )
+			.WithStop( 1f, Base ), stroke ).WithAlignment( Stroke.StrokeAlignment.Inside );
+
+		painter.Rect( border.Grow( outset ), new Painter.CornerRadii(
+			Corner( style.BorderTopLeftRadius, border, outset ),
+			Corner( style.BorderTopRightRadius, border, outset ),
+			Corner( style.BorderBottomRightRadius, border, outset ),
+			Corner( style.BorderBottomLeftRadius, border, outset ) ) );
 	}
 
-	private void DrawFlatTopRing( float width, float height, float scale, float alpha )
+	private static Vector2 Corner( Length? radius, Rect border, float outset )
 	{
-		float originX = Box.Rect.Left;
-		float originY = Box.Rect.Top;
-		float centerX = originX + width * 0.5f;
-		float centerY = originY + height * 0.5f;
-		float halfDot = MathF.Max( 1f, StrokeWidth ) * scale * 0.5f;
-		float centerOffset = Outset ? halfDot + MathF.Max( 0f, Gap ) * scale : halfDot;
-		float radius = Outset
-			? MathF.Max( 0f, CornerRadius ) * scale + centerOffset
-			: (MathF.Max( 0f, CornerRadius ) + MathF.Max( 0f, Gap )) * scale;
-		var center = new Vector2( centerX, centerY );
-		float phase = RealTime.Now / AnimationDuration;
-
-		float left = Outset ? originX - centerOffset : originX + centerOffset;
-		float top = Outset ? originY - centerOffset : originY + centerOffset;
-		float right = Outset ? originX + width + centerOffset : originX + width - centerOffset;
-		float bottom = Outset ? originY + height + centerOffset : originY + height - centerOffset;
-		float bottomRadius = MathF.Min( radius, MathF.Min( MathF.Abs( right - left ) * 0.5f, MathF.Abs( bottom - top ) ) );
-
-		var stroke = new RingStroke( Gradient, center, phase, halfDot, SampleStep * scale, alpha );
-		stroke.Horizontal( left, right, top );
-		stroke.Vertical( right, top, bottom - bottomRadius );
-		stroke.Corner( right - bottomRadius, bottom - bottomRadius, bottomRadius, 0f, 90f );
-		stroke.Horizontal( right - bottomRadius, left + bottomRadius, bottom );
-		stroke.Corner( left + bottomRadius, bottom - bottomRadius, bottomRadius, 90f, 180f );
-		stroke.Vertical( left, bottom - bottomRadius, top );
-	}
-
-	private void DrawRoundedRing( float width, float height, float scale, float alpha )
-	{
-		float originX = Box.Rect.Left;
-		float originY = Box.Rect.Top;
-		float centerX = originX + width * 0.5f;
-		float centerY = originY + height * 0.5f;
-		float halfDot = MathF.Max( 1f, StrokeWidth ) * scale * 0.5f;
-		float centerOffset = Outset ? halfDot + MathF.Max( 0f, Gap ) * scale : halfDot;
-		float radius = Outset
-			? MathF.Max( 0f, CornerRadius ) * scale + centerOffset
-			: (MathF.Max( 0f, CornerRadius ) + MathF.Max( 0f, Gap )) * scale;
-		var center = new Vector2( centerX, centerY );
-		float phase = RealTime.Now / AnimationDuration;
-
-		float left = Outset ? originX - centerOffset : originX + centerOffset;
-		float top = Outset ? originY - centerOffset : originY + centerOffset;
-		float right = Outset ? originX + width + centerOffset : originX + width - centerOffset;
-		float bottom = Outset ? originY + height + centerOffset : originY + height - centerOffset;
-
-		var stroke = new RingStroke( Gradient, center, phase, halfDot, SampleStep * scale, alpha );
-		stroke.Horizontal( left + radius, right - radius, top );
-		stroke.Corner( right - radius, top + radius, radius, -90f, 0f );
-		stroke.Vertical( right, top + radius, bottom - radius );
-		stroke.Corner( right - radius, bottom - radius, radius, 0f, 90f );
-		stroke.Horizontal( right - radius, left + radius, bottom );
-		stroke.Corner( left + radius, bottom - radius, radius, 90f, 180f );
-		stroke.Vertical( left, bottom - radius, top + radius );
-		stroke.Corner( left + radius, top + radius, radius, 180f, 270f );
-	}
-
-	private void DrawCircleRing( float width, float height, float scale, float alpha )
-	{
-		float halfDot = MathF.Max( 1f, StrokeWidth ) * scale * 0.5f;
-		var center = new Vector2( Box.Rect.Left + width * 0.5f, Box.Rect.Top + height * 0.5f );
-		float radius = Outset
-			? MathF.Min( width, height ) * 0.5f + MathF.Max( 0f, Gap ) * scale + halfDot
-			: MathF.Min( width, height ) * 0.5f - halfDot - CirclePadding * scale;
-		float phase = RealTime.Now / AnimationDuration;
-
-		new RingStroke( Gradient, center, phase, halfDot, SampleStep * scale, alpha ).FullCircle( radius );
-	}
-
-	protected override int BuildHash()
-	{
-		return HashCode.Combine( Active, Circle, StrokeWidth, CornerRadius, Gap, Outset, FlatTop, Alpha );
+		float limit = MathF.Min( border.Width, border.Height );
+		float pixels = MathF.Min( radius?.GetPixels( limit ) ?? 0f, limit * 0.5f );
+		return new Vector2( pixels > 0f ? pixels + outset : 0f );
 	}
 }

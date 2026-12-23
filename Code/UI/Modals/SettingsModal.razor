@@ -1,185 +1,76 @@
 @namespace Emulotl
 
-@inherits PanelComponent
+@inherits ModalPanel
 
-<root class="@(IsVisible ? "visible" : "")">
-	<div class="modal-backdrop" onclick=@HideWithMouse />
+<root class="@RootClass">
+	<div class="page-title">#settings.title</div>
+	<div class="page-rule top" />
+	<div class="page-rule bottom" />
 
-	<div class="settings-modal">
-		<div class="settings-title">#settings.title</div>
-		<div class="settings-subtitle">#settings.sub</div>
-
-		<div class="dialog-body">
-			<div class="toggle-list">
-				<SettingsToggleRow Label="#settings.classicfeel" Active=@IsClassicFeelFocused On=@GamePreferences.ReproduceClassicFeel RingAlpha=@_ringAlpha Hovered=@(() => SelectAction(ClassicFeelAction)) Clicked=@ToggleClassicFeelWithMouse />
-
-				<div class="settings-row-divider" />
-
-				<SettingsToggleRow Label="#settings.smallscreen" Active=@IsSmallScreenFocused On=@GamePreferences.DisplayWithSmallScreen RingAlpha=@_ringAlpha Hovered=@(() => SelectAction(SmallScreenAction)) Clicked=@ToggleSmallScreenWithMouse />
-			</div>
+	<div class="page-body settings-body">
+		<div class="settings-section">
+			<div class="settings-heading">#settings.screen</div>
+			<ListRow IsToggle=@true Label="#settings.classicfeel" Detail="#settings.classicfeel.detail" Focused=@(_selected == ClassicFeelRow) On=@GamePreferences.ReproduceClassicFeel RingAlpha=@RingAlpha Hovered=@(() => Hover( ClassicFeelRow )) Clicked=@(() => Toggle( ClassicFeelRow )) />
+			<ListRow IsToggle=@true Label="#settings.smallscreen" Detail="#settings.smallscreen.detail" Focused=@(_selected == SmallScreenRow) On=@GamePreferences.DisplayWithSmallScreen RingAlpha=@RingAlpha Hovered=@(() => Hover( SmallScreenRow )) Clicked=@(() => Toggle( SmallScreenRow )) />
 		</div>
 	</div>
 </root>
 
 @code
 {
-	private const int ClassicFeelAction = 0;
-	private const int SmallScreenAction = 1;
+	private const int ClassicFeelRow = 0;
+	private const int SmallScreenRow = 1;
 
 	public static SettingsModal Current { get; private set; }
-	public bool IsVisible { get; private set; }
 
-	private int _selectedIndex = ClassicFeelAction;
-	private readonly FocusInput _input = new();
-	private bool _openedThisFrame;
-	private float _ringAlpha;
+	protected override string RootName => "page-root";
 
-	private bool IsClassicFeelFocused => _input.UseGamepad && _selectedIndex == ClassicFeelAction;
-	private bool IsSmallScreenFocused => _input.UseGamepad && _selectedIndex == SmallScreenAction;
+	private int _selected;
 
-	protected override void OnTreeFirstBuilt()
+	protected override void OnEnabled()
 	{
+		base.OnEnabled();
 		Current = this;
 	}
 
 	protected override void OnDestroy()
 	{
-		if (Current == this)
+		if ( Current == this )
 			Current = null;
 	}
 
-	public void Show(bool useGamepad = false)
+	public void Show()
 	{
-		Current = this;
-		IsVisible = true;
-		_openedThisFrame = true;
-		_selectedIndex = ClassicFeelAction;
-		_ringAlpha = 0f;
-		_input.Begin(useGamepad);
-		Sound.Play("ui.popup.message.open");
-		StateHasChanged();
+		_selected = ClassicFeelRow;
+		Reveal();
 	}
 
-	public void Hide()
+	private void Hover( int row )
 	{
-		IsVisible = false;
-		_ringAlpha = 0f;
-		var wasGamepad = _input.UseGamepad;
-		_input.End();
-		HomeScreen.Current?.FocusSettingsAction(wasGamepad);
-		Sound.Play("ui.popup.message.close");
-		StateHasChanged();
+		FocusInput.SetMouse();
+		_selected = row;
 	}
 
-	private void SelectAction(int action)
+	private void Toggle( int row )
 	{
-		_input.ForceMouseMode();
-		_selectedIndex = action;
+		Sound.Play( "ui.button.press" );
+		if ( row == ClassicFeelRow )
+			GamePreferences.SetReproduceClassicFeel( !GamePreferences.ReproduceClassicFeel );
+		else
+			GamePreferences.DisplayWithSmallScreen = !GamePreferences.DisplayWithSmallScreen;
 	}
 
-	private void HideWithMouse()
+	protected override void OnNavigate( FocusInput.NavTriggers nav )
 	{
-		_input.ForceMouseMode();
-		Hide();
-	}
-
-	private void ToggleClassicFeel(bool playSound = true)
-	{
-		if (playSound)
-			Sound.Play("ui.button.press");
-
-		GamePreferences.SetReproduceClassicFeel(!GamePreferences.ReproduceClassicFeel);
-		StateHasChanged();
-	}
-
-	private void ToggleClassicFeelWithMouse()
-	{
-		_input.ForceMouseMode();
-		ToggleClassicFeel();
-	}
-
-	private void ToggleSmallScreen(bool playSound = true)
-	{
-		if (playSound)
-			Sound.Play("ui.button.press");
-
-		GamePreferences.SetDisplayWithSmallScreen(!GamePreferences.DisplayWithSmallScreen);
-		StateHasChanged();
-	}
-
-	private void ToggleSmallScreenWithMouse()
-	{
-		_input.ForceMouseMode();
-		ToggleSmallScreen();
-	}
-
-	private void SetGamepadMode() => _input.ForceGamepadMode();
-
-	protected override void OnUpdate()
-	{
-		if (!IsVisible)
-			return;
-		if (new Game.Overlay().IsOpen)
+		int next = nav.Up ? ClassicFeelRow : nav.Down ? SmallScreenRow : _selected;
+		if ( next == _selected )
 			return;
 
-		float nextRingAlpha = MathF.Min(1f, _ringAlpha + Time.Delta / 0.16f);
-		if (MathF.Abs(nextRingAlpha - _ringAlpha) > 0.001f)
-		{
-			_ringAlpha = nextRingAlpha;
-			StateHasChanged();
-		}
-
-		if (_openedThisFrame)
-		{
-			_openedThisFrame = false;
-			return;
-		}
-
-		var nav = _input.TickRepeating();
-		if (nav.Up) NavigateUp();
-		if (nav.Down) NavigateDown();
-
-		if (Input.Pressed("UI_Accept"))
-		{
-			SetGamepadMode();
-			Sound.Play("ui.button.press");
-
-			if (_selectedIndex == ClassicFeelAction)
-				ToggleClassicFeel(playSound: false);
-			else
-				ToggleSmallScreen(playSound: false);
-		}
-
-		if (Input.Pressed("UI_Back"))
-		{
-			SetGamepadMode();
-			Sound.Play("ui.button.press");
-			Hide();
-		}
+		_selected = next;
+		Sound.Play( "ui.button.over" );
 	}
 
-	private void NavigateUp()
-	{
-		SetGamepadMode();
-		if (_selectedIndex > ClassicFeelAction)
-		{
-			_selectedIndex--;
-			Sound.Play("ui.button.over");
-		}
-	}
+	protected override void OnAccept() => Toggle( _selected );
 
-	private void NavigateDown()
-	{
-		SetGamepadMode();
-		if (_selectedIndex < SmallScreenAction)
-		{
-			_selectedIndex++;
-			Sound.Play("ui.button.over");
-		}
-	}
-
-	protected override int BuildHash()
-	{
-		return HashCode.Combine(IsVisible, _selectedIndex, _input.UseGamepad, _openedThisFrame, _ringAlpha, GamePreferences.ReproduceClassicFeel, GamePreferences.DisplayWithSmallScreen);
-	}
+	protected override int BuildHash() => HashCode.Combine( IsVisible, _selected, RingAlpha, GamePreferences.ReproduceClassicFeel, GamePreferences.DisplayWithSmallScreen );
 }

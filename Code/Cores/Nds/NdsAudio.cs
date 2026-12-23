@@ -20,6 +20,4 @@ public sealed class NdsAudio : IAudioOutput
 		OutputBuffer[i + 1] = right;
 		SamplesWritten++;
 	}
-
-	public void EndFrame() { }
 }

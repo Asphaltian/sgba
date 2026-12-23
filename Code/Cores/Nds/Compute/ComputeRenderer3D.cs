@@ -3,26 +3,35 @@ namespace Emulotl.Nds;
 public sealed partial class ComputeRenderer3D
 {
 	private const int MaxYSpanSetups = 6144 * 2;
+	private const int ClearBitmapSize = 256 * 256;
 
-	private readonly GPU3D _gpu;
-	private readonly GPU _gpu2d;
+	private readonly GPU3D GPU3D;
+	private readonly GPU GPU;
+	private readonly ComputeRenderer Parent;
+	private readonly TextureCache Texcache;
 
-	private readonly List<SetupIndices> _ySpanIndices = [];
-	private readonly SpanSetupY[] _ySpanSetups = new SpanSetupY[MaxYSpanSetups];
 	private readonly RenderPolygonGpu[] _renderPolygons = new RenderPolygonGpu[2048];
+	private readonly SpanSetupY[] _ySpanSetups = new SpanSetupY[MaxYSpanSetups];
+	private readonly List<SetupIndices> _ySpanIndices = [];
+	private readonly int[,] _scaledPositions = new int[10, 2];
+	private readonly uint[] _meta = new uint[148];
+	private int _numYSpans;
 
-	private int _scaleFactor = 1;
-	private bool _hiresCoordinates = true;
+	private int ClearBitmapDirty;
 
-	public ComputeRenderer3D( GPU3D gpu, GPU gpu2d )
+	public ComputeRenderer3D( GPU3D gpu3d, GPU gpu, ComputeRenderer parent )
 	{
-		_gpu = gpu;
-		_gpu2d = gpu2d;
+		GPU3D = gpu3d;
+		GPU = gpu;
+		Parent = parent;
+		Texcache = new TextureCache( gpu, parent );
 	}
 
-	public void SetRenderSettings( int scale, bool hiresCoordinates = true )
+	private RenderCommandBuffer Commands => Parent.Commands;
+
+	public void Reset()
 	{
-		_scaleFactor = Math.Max( 1, scale );
-		_hiresCoordinates = hiresCoordinates;
+		Texcache.Reset();
+		ClearBitmapDirty = 0x3;
 	}
 }

@@ -12,71 +12,74 @@ public sealed class GameEntry( string path, string displayTitle, string region,
 	public string SystemId { get; } = systemId;
 
 	private const string RomFolder = "roms";
+	private const int HeaderSize = 512;
+
+	private static readonly Dictionary<string, string> BundledTitles = new( StringComparer.OrdinalIgnoreCase )
+	{
+		["BlindJump"] = "Blind Jump",
+		["bloxorz"] = "Bloxorz",
+		["butano-fighter"] = "Butano Fighter",
+		["feline"] = "Feline",
+		["gd_adv"] = "Geometry Dash Advance",
+		["microjam23"] = "GBA Microjam '23",
+		["minicraft"] = "Minicraft",
+		["Solar_Guard_GBA_JAM_2021"] = "Solar Guard",
+		["Space Evangelion_jam"] = "Space Evangelion",
+		["suite"] = "Game Boy Advance Test Suite",
+		["sym_merged"] = "Symbol★Merged",
+		["varooom-3d"] = "Varooom 3D"
+	};
+
+	private readonly record struct RomFile( BaseFileSystem FileSystem, string Path, SystemProfile Profile );
 
 	public static List<GameEntry> Discover()
 	{
-		EmulatorSystems.EnsureRegistered();
-		List<GameEntry> entries = [];
-		CollectFrom( Sandbox.FileSystem.Mounted, entries );
-		CollectFrom( Sandbox.FileSystem.Data, entries );
+		List<GameEntry> entries = [.. FindRoms().Values.Select( BuildEntry )];
 		entries.Sort( ( a, b ) => string.Compare( a.DisplayTitle, b.DisplayTitle, StringComparison.OrdinalIgnoreCase ) );
 		return entries;
 	}
 
-	public static HashSet<string> GetInstalledPaths()
+	public static HashSet<string> GetInstalledPaths() => new( FindRoms().Keys, StringComparer.OrdinalIgnoreCase );
+
+	public static IEnumerable<string> GetBundledPaths() => FindRoms( Sandbox.FileSystem.Mounted ).Keys;
+
+	private static Dictionary<string, RomFile> FindRoms() => FindRoms( Sandbox.FileSystem.Mounted, Sandbox.FileSystem.Data );
+
+	private static Dictionary<string, RomFile> FindRoms( params BaseFileSystem[] fileSystems )
 	{
 		EmulatorSystems.EnsureRegistered();
-		var paths = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
-		CollectPathsFrom( Sandbox.FileSystem.Mounted, paths );
-		CollectPathsFrom( Sandbox.FileSystem.Data, paths );
-		return paths;
+		var roms = new Dictionary<string, RomFile>( StringComparer.OrdinalIgnoreCase );
+		foreach ( BaseFileSystem fileSystem in fileSystems )
+			CollectFrom( fileSystem, roms );
+		return roms;
 	}
 
-	private static void CollectFrom( BaseFileSystem fileSystem, List<GameEntry> entries )
+	private static void CollectFrom( BaseFileSystem fileSystem, Dictionary<string, RomFile> roms )
 	{
+		if ( !fileSystem.DirectoryExists( RomFolder ) )
+			return;
+
 		foreach ( SystemProfile profile in SystemRegistry.All )
 		{
 			foreach ( string extension in profile.RomExtensions )
 			{
-				IEnumerable<string> found;
-				try { found = fileSystem.FindFile( RomFolder, $"*.{extension}" ) ?? []; }
-				catch { continue; }
-
-				foreach ( string fileName in found )
+				foreach ( string fileName in fileSystem.FindFile( RomFolder, $"*.{extension}" ) )
 				{
-					GameEntry entry = BuildEntry( fileSystem, $"{RomFolder}/{fileName}", fileName, profile );
-					if ( entry is not null )
-						entries.Add( entry );
+					string path = $"{RomFolder}/{fileName}";
+					roms.TryAdd( path, new RomFile( fileSystem, path, profile ) );
 				}
 			}
 		}
 	}
 
-	private static void CollectPathsFrom( BaseFileSystem fileSystem, HashSet<string> paths )
+	private static GameEntry BuildEntry( RomFile rom )
 	{
-		foreach ( SystemProfile profile in SystemRegistry.All )
-		{
-			foreach ( string extension in profile.RomExtensions )
-			{
-				try
-				{
-					foreach ( var fileName in fileSystem.FindFile( RomFolder, $"*.{extension}" ) ?? [] )
-						paths.Add( $"{RomFolder}/{fileName}" );
-				}
-				catch
-				{
-				}
-			}
-		}
-	}
-
-	private static GameEntry BuildEntry( BaseFileSystem fileSystem, string fullPath, string fileName, SystemProfile profile )
-	{
-		string baseName = System.IO.Path.GetFileNameWithoutExtension( fileName );
+		string baseName = System.IO.Path.GetFileNameWithoutExtension( rom.Path );
 		(string displayTitle, string region) = ParseNoIntroName( baseName );
-		string gameCode = ReadGameCode( fileSystem, fullPath, profile );
+		if ( rom.FileSystem == Sandbox.FileSystem.Mounted && BundledTitles.TryGetValue( baseName, out string bundledTitle ) )
+			displayTitle = bundledTitle;
 
-		return new GameEntry( fullPath, displayTitle, region, gameCode, baseName, fileSystem, profile.Id );
+		return new GameEntry( rom.Path, displayTitle, region, ReadGameCode( rom ), baseName, rom.FileSystem, rom.Profile.Id );
 	}
 
 	private static (string DisplayTitle, string Region) ParseNoIntroName( string baseName )
@@ -91,22 +94,18 @@ public sealed class GameEntry( string path, string displayTitle, string region,
 		return (displayTitle, region);
 	}
 
-	private static string ReadGameCode( BaseFileSystem fileSystem, string path, SystemProfile profile )
+	private static string ReadGameCode( RomFile rom )
 	{
 		try
 		{
-			using System.IO.Stream stream = fileSystem.OpenRead( path );
-			int headerLength = (int)Math.Min( stream.Length, 512 );
-			if ( headerLength <= 0 )
-				return string.Empty;
-
-			byte[] header = new byte[headerLength];
-			stream.ReadExactly( header, 0, headerLength );
-
-			return profile.ReadGameCode( header ) ?? string.Empty;
+			using System.IO.Stream stream = rom.FileSystem.OpenRead( rom.Path );
+			byte[] header = new byte[Math.Min( stream.Length, HeaderSize )];
+			stream.ReadExactly( header );
+			return rom.Profile.ReadGameCode( header ) ?? string.Empty;
 		}
-		catch
+		catch ( Exception ex )
 		{
+			Log.Warning( $"[Emulotl] Failed to read {rom.Path}: {ex.Message}" );
 			return string.Empty;
 		}
 	}

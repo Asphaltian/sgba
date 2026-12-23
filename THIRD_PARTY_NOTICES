@@ -7,6 +7,7 @@ This project includes the following third-party ROMs. They are bundled for testi
 - **Author:** Jacob Coughenour
 - **Source:** https://github.com/jacobcoughenour/bloxorz_gba
 - **License:** MIT
+- **Artwork:** https://github.com/jacobcoughenour/bloxorz_gba/tree/HEAD/screenshots
 
 <details>
 <summary>Full license text</summary>
@@ -38,6 +39,7 @@ SOFTWARE.
 - **Author:** Deft Spade
 - **Source:** https://github.com/Deft-Spade/Solar-Guard
 - **License:** GPL-3.0
+- **Artwork:** https://deft-spade.itch.io/solar-guard
 
 <details>
 <summary>Full license text</summary>
@@ -95,6 +97,7 @@ SOFTWARE.
 - **Author:** akouzoukos
 - **Source:** https://gitea.com/akouzoukos/apotris
 - **License:** AGPL
+- **Artwork:** https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance
 
 <details>
 <summary>Full license text</summary>
@@ -768,6 +771,7 @@ For more information on this, and how to apply and follow the GNU AGPL, see
 - **Author:** Evan Bowman
 - **Source:** https://github.com/evanbowman/skyland-beta
 - **License:** MPL-2.0
+- **Artwork:** https://store.steampowered.com/app/2263050/Skyland/ and https://github.com/evanbowman/skyland-beta
 
 <details>
 <summary>Full license text</summary>
@@ -1153,6 +1157,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 - **Author:** Evan Bowman
 - **Source:** https://github.com/evanbowman/blind-jump-portable
 - **License:** MIT
+- **Artwork:** the game's title screen and https://evanbowman.itch.io/blindjump
 
 <details>
 <summary>Full license text</summary>
@@ -1184,6 +1189,7 @@ SOFTWARE.
 - **Author:** Geometry Dash Advance Team
 - **Source:** https://github.com/AleFunky/geometry_dash_advance
 - **License:** MIT
+- **Artwork:** https://github.com/AleFunky/geometry_dash_advance
 
 <details>
 <summary>Full license text</summary>
@@ -1215,6 +1221,7 @@ SOFTWARE.
 - **Author:** fixx
 - **Source:** https://github.com/fixxiefixx/SpaceEvangelion
 - **License:** Zlib
+- **Artwork:** https://fixxiefixx.itch.io/space-evangelion
 
 <details>
 <summary>Full license text</summary>
@@ -1244,6 +1251,7 @@ freely, subject to the following restrictions:
 - **Author:** Gustavo Valiente
 - **Source:** https://github.com/GValiente/butano/tree/master/games/butano-fighter
 - **License:** Zlib
+- **Artwork:** https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance and https://gvaliente.itch.io/butano-fighter
 
 <details>
 <summary>Full license text</summary>
@@ -1273,6 +1281,7 @@ freely, subject to the following restrictions:
 - **Author:** Gustavo Valiente
 - **Source:** https://github.com/GValiente/butano/tree/master/games/varooom-3d
 - **License:** Zlib
+- **Artwork:** https://gvaliente.itch.io/varooom-3d (CC BY-NC-SA 4.0)
 
 <details>
 <summary>Full license text</summary>
@@ -1302,6 +1311,7 @@ freely, subject to the following restrictions:
 - **Author:** Jono Shields
 - **Source:** https://github.com/foopod/gbaGamejam2021
 - **License:** MIT
+- **Artwork:** https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance and https://foopod.itch.io/feline
 
 <details>
 <summary>Full license text</summary>
@@ -1333,6 +1343,7 @@ SOFTWARE.
 - **Author:** gbadev
 - **Source:** https://github.com/gbadev-org/microjam23
 - **License:** MIT
+- **Artwork:** https://gbadev.itch.io/gba-microjam-23 (CC BY-NC 4.0)
 
 <details>
 <summary>Full license text</summary>
@@ -1364,6 +1375,7 @@ SOFTWARE.
 - **Author:** Vulcalien
 - **Source:** https://github.com/Vulcalien/minicraft-gba
 - **License:** GPL-3.0
+- **Artwork:** https://github.com/Vulcalien/minicraft-gba/tree/HEAD/cover
 
 <details>
 <summary>Full license text</summary>
@@ -2050,6 +2062,7 @@ Public License instead of this License.  But first, please read
 - **Author:** Guyeon Yu
 - **Source:** https://github.com/copyrat90/sym_merged
 - **License:** MIT
+- **Artwork:** https://copyrat90.itch.io/sym-merged
 
 <details>
 <summary>Full license text</summary>

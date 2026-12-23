@@ -2,43 +2,145 @@ namespace Emulotl.Nds;
 
 public sealed partial class ComputeRenderer3D
 {
-	private int _numYSpans;
-	private int _numSetupIndices;
-	private readonly int[,] _scaledPositions = new int[10, 2];
+	public void RenderFrame()
+	{
+		if ( !Texcache.Update( out int clearBitmapDirty ) && GPU3D.RenderFrameIdentical )
+			return;
 
-	public int NumYSpans => _numYSpans;
-	public int NumSetupIndices => _numSetupIndices;
+		GPU.GetCaptureInfo_Texture( _captureInfo );
+
+		ClearBitmapDirty |= clearBitmapDirty;
+		if ( (GPU3D.RenderDispCnt & (1 << 14)) != 0 )
+			UpdateClearBitmap();
+
+		BuildSpanSetups();
+		FillMeta();
+
+		int numPolygons = (int)GPU3D.RenderNumPolygons;
+		int numSetupIndices = Math.Min( _ySpanIndices.Count, _maxYSpanIndices );
+		Frame3D frame = new()
+		{
+			Meta = Commands.Words.Add( _meta, 0, _meta.Length ),
+			Polygons = Commands.Polygons.Add( _renderPolygons, 0, numPolygons ),
+			NumPolygons = numPolygons,
+			YSpans = Commands.YSpans.Add( _ySpanSetups, 0, _numYSpans ),
+			NumYSpans = _numYSpans,
+			SetupIndices = Commands.SetupIndices.Allocate( numSetupIndices ),
+			NumSetupIndices = numSetupIndices,
+			Variants = Commands.Variants.Add( _variants, 0, _numVariants ),
+			NumVariants = _numVariants,
+			WBuffer = _numYSpans > 0 && GPU3D.RenderPolygonRAM[0].WBuffer,
+			DispCnt = GPU3D.RenderDispCnt
+		};
+		_ySpanIndices.CopyTo( 0, Commands.SetupIndices.Items, frame.SetupIndices, numSetupIndices );
+
+		Commands.Record( RenderOp.Render3D, index: Commands.Frames3D.Add( frame ) );
+	}
+
+	private void UpdateClearBitmap()
+	{
+		if ( (ClearBitmapDirty & (1 << 0)) != 0 )
+		{
+			int start = Commands.Words.Allocate( ClearBitmapSize );
+			for ( int i = 0; i < ClearBitmapSize; i++ )
+			{
+				ushort color = BitConverter.ToUInt16( GPU.VRAMFlat_Texture, 0x40000 + (i * 2) );
+				Commands.Words[start + i] = TextureCache.ConvertRGB5ToRGB6( color ) | ((color & 0x8000) != 0 ? 0x1F000000u : 0);
+			}
+			Commands.Record( RenderOp.UploadClearBitmap, index: 0, start: start );
+		}
+
+		if ( (ClearBitmapDirty & (1 << 1)) != 0 )
+		{
+			int start = Commands.Words.Allocate( ClearBitmapSize );
+			for ( int i = 0; i < ClearBitmapSize; i++ )
+			{
+				uint val = BitConverter.ToUInt16( GPU.VRAMFlat_Texture, 0x60000 + (i * 2) );
+				uint depth = ((val & 0x7FFF) * 0x200) + 0x1FF;
+				uint fog = (val & 0x8000) << 9;
+				Commands.Words[start + i] = depth | fog;
+			}
+			Commands.Record( RenderOp.UploadClearBitmap, index: 1, start: start );
+		}
+
+		ClearBitmapDirty = 0;
+	}
+
+	private void FillMeta()
+	{
+		_meta[0] = GPU3D.RenderNumPolygons;
+		_meta[1] = (uint)_numVariants;
+		_meta[2] = GPU3D.RenderAlphaRef;
+		_meta[3] = GPU3D.RenderDispCnt;
+
+		uint cr = (GPU3D.RenderClearAttr1 << 1) & 0x3E; if ( cr != 0 ) cr++;
+		uint cg = (GPU3D.RenderClearAttr1 >> 4) & 0x3E; if ( cg != 0 ) cg++;
+		uint cb = (GPU3D.RenderClearAttr1 >> 9) & 0x3E; if ( cb != 0 ) cb++;
+		uint ca = (GPU3D.RenderClearAttr1 >> 16) & 0x1F;
+		_meta[140] = cr | (cg << 8) | (cb << 16) | (ca << 24);
+		_meta[141] = ((GPU3D.RenderClearAttr2 & 0x7FFF) * 0x200) + 0x1FF;
+		_meta[142] = GPU3D.RenderClearAttr1 & 0x3F008000;
+
+		uint xoff = (GPU3D.RenderClearAttr2 >> 16) & 0xFF;
+		uint yoff = (GPU3D.RenderClearAttr2 >> 24) & 0xFF;
+		_meta[146] = BitConverter.SingleToUInt32Bits( xoff / 256.0f );
+		_meta[147] = BitConverter.SingleToUInt32Bits( yoff / 256.0f );
+
+		for ( int i = 0; i < 32; i++ )
+		{
+			uint color = GPU3D.RenderToonTable[i];
+			uint r = (color << 1) & 0x3E;
+			uint g = (color >> 4) & 0x3E;
+			uint b = (color >> 9) & 0x3E;
+			if ( r != 0 ) r++;
+			if ( g != 0 ) g++;
+			if ( b != 0 ) b++;
+			_meta[4 + i * 4 + 0] = r | (g << 8) | (b << 16);
+		}
+		for ( int i = 0; i < 34; i++ )
+			_meta[4 + i * 4 + 1] = GPU3D.RenderFogDensityTable[i];
+		for ( int i = 0; i < 8; i++ )
+		{
+			uint color = GPU3D.RenderEdgeTable[i];
+			uint r = (color << 1) & 0x3E;
+			uint g = (color >> 4) & 0x3E;
+			uint b = (color >> 9) & 0x3E;
+			if ( r != 0 ) r++;
+			if ( g != 0 ) g++;
+			if ( b != 0 ) b++;
+			_meta[4 + i * 4 + 2] = r | (g << 8) | (b << 16);
+		}
+
+		_meta[143] = GPU3D.RenderFogOffset;
+		_meta[144] = GPU3D.RenderFogShift;
+		uint fr = (GPU3D.RenderFogColor << 1) & 0x3E; if ( fr != 0 ) fr++;
+		uint fg = (GPU3D.RenderFogColor >> 4) & 0x3E; if ( fg != 0 ) fg++;
+		uint fb = (GPU3D.RenderFogColor >> 9) & 0x3E; if ( fb != 0 ) fb++;
+		uint fa = (GPU3D.RenderFogColor >> 16) & 0x1F;
+		_meta[145] = fr | (fg << 8) | (fb << 16) | (fa << 24);
+	}
 
 	private void BuildSpanSetups()
 	{
 		_numYSpans = 0;
-		_numSetupIndices = 0;
 		_ySpanIndices.Clear();
 		ResetVariants();
-		BeginTextureFrame();
 
-		if ( _cap128 != null )
-			_gpu2d.GetCaptureInfo_Texture( _captureInfoTex );
+		bool enableTextureMaps = (GPU3D.RenderDispCnt & (1 << 0)) != 0;
 
-		bool enableTex = (_gpu.RenderDispCnt & 1) != 0;
-
-		int screenWidth = 256 * _scaleFactor;
-		int screenHeight = 192 * _scaleFactor;
-
-		for ( int i = 0; i < _gpu.RenderNumPolygons; i++ )
+		for ( int i = 0; i < GPU3D.RenderNumPolygons; i++ )
 		{
-			Polygon polygon = _gpu.RenderPolygonRAM[i];
+			Polygon polygon = GPU3D.RenderPolygonRAM[i];
 
 			int nverts = (int)polygon.NumVertices;
-			uint vtop = polygon.VTop, vbot = polygon.VBottom;
+			uint vtop = polygon.VTop;
 
 			uint curVL = vtop, curVR = vtop;
 			uint nextVL, nextVR;
 
-			_renderPolygons[i].FirstXSpan = (uint)_numSetupIndices;
+			_renderPolygons[i].FirstXSpan = (uint)_ySpanIndices.Count;
 			_renderPolygons[i].Attr = polygon.Attr;
-			_renderPolygons[i].TexParam = polygon.TexParam;
-			AssignVariant( polygon, i, enableTex );
+			AssignVariant( i, enableTextureMaps );
 
 			if ( polygon.FacingView )
 			{
@@ -55,26 +157,18 @@ public sealed partial class ComputeRenderer3D
 				if ( nextVR >= nverts ) nextVR = 0;
 			}
 
-			int ytop = screenHeight, ybot = 0;
+			int ytop = _screenHeight, ybot = 0;
 			for ( int v = 0; v < nverts; v++ )
 			{
-				ref Vertex vtx = ref _gpu.VertexRAM[polygon.Vertices[v]];
-				if ( _hiresCoordinates )
-				{
-					_scaledPositions[v, 0] = (vtx.Hx * _scaleFactor) >> 4;
-					_scaledPositions[v, 1] = (vtx.Hy * _scaleFactor) >> 4;
-				}
-				else
-				{
-					_scaledPositions[v, 0] = vtx.Fx * _scaleFactor;
-					_scaledPositions[v, 1] = vtx.Fy * _scaleFactor;
-				}
+				ref Vertex vtx = ref GPU3D.VertexRAM[polygon.Vertices[v]];
+				_scaledPositions[v, 0] = (vtx.Hx * Scale) >> 4;
+				_scaledPositions[v, 1] = (vtx.Hy * Scale) >> 4;
 				ytop = Math.Min( _scaledPositions[v, 1], ytop );
 				ybot = Math.Max( _scaledPositions[v, 1], ybot );
 			}
 			_renderPolygons[i].YTop = ytop;
 			_renderPolygons[i].YBot = ybot;
-			_renderPolygons[i].XMin = screenWidth;
+			_renderPolygons[i].XMin = _screenWidth;
 			_renderPolygons[i].XMax = 0;
 
 			if ( ybot == ytop )
@@ -103,7 +197,6 @@ public sealed partial class ComputeRenderer3D
 					SpanIdxR = (ushort)curSpanR,
 					Y = (ushort)ytop
 				} );
-				_numSetupIndices++;
 			}
 			else
 			{
@@ -162,8 +255,7 @@ public sealed partial class ComputeRenderer3D
 						SpanIdxR = (ushort)curSpanR,
 						Y = (ushort)y
 					} );
-					_numSetupIndices++;
-				}
+					}
 			}
 		}
 	}

@@ -2,7 +2,7 @@ namespace Emulotl.Nds;
 
 public sealed partial class GPU
 {
-	private readonly NDS NDS;
+	public readonly NDS NDS;
 
 	public byte[] VRAM_A = new byte[128 * 1024];
 	public byte[] VRAM_B = new byte[128 * 1024];
@@ -26,16 +26,12 @@ public sealed partial class GPU
 	public uint[] VRAMMap_BBG = new uint[0x8];
 	public uint[] VRAMMap_BOBJ = new uint[0x8];
 	public uint[] VRAMMap_ABGExtPal = new uint[4];
-	public uint VRAMMap_AOBJExtPal;
+	public uint[] VRAMMap_AOBJExtPal = new uint[1];
 	public uint[] VRAMMap_BBGExtPal = new uint[4];
-	public uint VRAMMap_BOBJExtPal;
+	public uint[] VRAMMap_BOBJExtPal = new uint[1];
 	public uint[] VRAMMap_Texture = new uint[4];
 	public uint[] VRAMMap_TexPal = new uint[8];
 	public uint[] VRAMMap_ARM7 = new uint[2];
-
-	public ulong TexVRAMVersion;
-	public uint TexBankMask;
-	private ulong _lastTexMapSig;
 
 	public byte[] Palette = new byte[2 * 1024];
 	public byte[] OAM = new byte[2 * 1024];
@@ -70,9 +66,9 @@ public sealed partial class GPU
 		Array.Clear( VRAMMap_BBG );
 		Array.Clear( VRAMMap_BOBJ );
 		Array.Clear( VRAMMap_ABGExtPal );
-		VRAMMap_AOBJExtPal = 0;
+		Array.Clear( VRAMMap_AOBJExtPal );
 		Array.Clear( VRAMMap_BBGExtPal );
-		VRAMMap_BOBJExtPal = 0;
+		Array.Clear( VRAMMap_BOBJExtPal );
 		Array.Clear( VRAMMap_Texture );
 		Array.Clear( VRAMMap_TexPal );
 		Array.Clear( VRAMMap_ARM7 );
@@ -86,6 +82,9 @@ public sealed partial class GPU
 		GPU2D_B.Reset();
 
 		ResetLcd();
+
+		NDS.Renderer.Reset();
+		ResetVRAMCache();
 	}
 
 	public void SetPowerCnt( uint val )
@@ -266,7 +265,7 @@ public sealed partial class GPU
 					VRAMMap_ABGExtPal[(oldofs & 0x1) << 1] &= ~bankmask;
 					VRAMMap_ABGExtPal[((oldofs & 0x1) << 1) + 1] &= ~bankmask;
 					break;
-				case 5: VRAMMap_AOBJExtPal &= ~bankmask; break;
+				case 5: VRAMMap_AOBJExtPal[0] &= ~bankmask; break;
 			}
 		}
 
@@ -294,7 +293,7 @@ public sealed partial class GPU
 					VRAMMap_ABGExtPal[(ofs & 0x1) << 1] |= bankmask;
 					VRAMMap_ABGExtPal[((ofs & 0x1) << 1) + 1] |= bankmask;
 					break;
-				case 5: VRAMMap_AOBJExtPal |= bankmask; break;
+				case 5: VRAMMap_AOBJExtPal[0] |= bankmask; break;
 			}
 		}
 	}
@@ -316,8 +315,13 @@ public sealed partial class GPU
 			{
 				case 0: VRAMMap_LCDC &= ~bankmask; break;
 				case 1:
-					foreach ( int i in new[] { 0, 1, 4, 5 } )
-					{ VRAMMap_BBG[i] &= ~bankmask; SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i ); }
+					for ( int i = 0; i < 2; i++ )
+					{
+						VRAMMap_BBG[i] &= ~bankmask;
+						VRAMMap_BBG[i + 4] &= ~bankmask;
+						SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i );
+						SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i + 4 );
+					}
 					break;
 				case 2: UnmapRange( VRAMMap_BBGExtPal, 0, 4, bankmask ); break;
 			}
@@ -329,8 +333,13 @@ public sealed partial class GPU
 			{
 				case 0: VRAMMap_LCDC |= bankmask; break;
 				case 1:
-					foreach ( int i in new[] { 0, 1, 4, 5 } )
-					{ VRAMMap_BBG[i] |= bankmask; SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i ); }
+					for ( int i = 0; i < 2; i++ )
+					{
+						VRAMMap_BBG[i] |= bankmask;
+						VRAMMap_BBG[i + 4] |= bankmask;
+						SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i );
+						SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i + 4 );
+					}
 					break;
 				case 2: MapRange( VRAMMap_BBGExtPal, 0, 4, bankmask ); break;
 			}
@@ -354,11 +363,16 @@ public sealed partial class GPU
 			{
 				case 0: VRAMMap_LCDC &= ~bankmask; break;
 				case 1:
-					foreach ( int i in new[] { 2, 3, 6, 7 } )
-					{ VRAMMap_BBG[i] &= ~bankmask; SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i ); }
+					for ( int i = 2; i < 4; i++ )
+					{
+						VRAMMap_BBG[i] &= ~bankmask;
+						VRAMMap_BBG[i + 4] &= ~bankmask;
+						SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i );
+						SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i + 4 );
+					}
 					break;
 				case 2: UnmapRange( VRAMMap_BOBJ, 0, 8, bankmask ); SetRangeCBF( VRAMCBF_BOBJ, VRAMMap_BOBJ, 0, 8 ); break;
-				case 3: VRAMMap_BOBJExtPal &= ~bankmask; break;
+				case 3: VRAMMap_BOBJExtPal[0] &= ~bankmask; break;
 			}
 		}
 
@@ -368,11 +382,16 @@ public sealed partial class GPU
 			{
 				case 0: VRAMMap_LCDC |= bankmask; break;
 				case 1:
-					foreach ( int i in new[] { 2, 3, 6, 7 } )
-					{ VRAMMap_BBG[i] |= bankmask; SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i ); }
+					for ( int i = 2; i < 4; i++ )
+					{
+						VRAMMap_BBG[i] |= bankmask;
+						VRAMMap_BBG[i + 4] |= bankmask;
+						SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i );
+						SetCBF( VRAMCBF_BBG, VRAMMap_BBG, i + 4 );
+					}
 					break;
 				case 2: MapRange( VRAMMap_BOBJ, 0, 8, bankmask ); SetRangeCBF( VRAMCBF_BOBJ, VRAMMap_BOBJ, 0, 8 ); break;
-				case 3: VRAMMap_BOBJExtPal |= bankmask; break;
+				case 3: VRAMMap_BOBJExtPal[0] |= bankmask; break;
 			}
 		}
 	}

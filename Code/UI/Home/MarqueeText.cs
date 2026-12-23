@@ -13,6 +13,7 @@ public sealed class MarqueeText : Panel
 	private float _textWidth;
 	private Label _primary;
 	private Label _duplicate;
+	private MarqueeFade _fade;
 
 	[Parameter]
 	public string Title { get; set; }
@@ -90,6 +91,8 @@ public sealed class MarqueeText : Panel
 
 		_primary.Style.Left = -offset;
 		_duplicate.Style.Left = span - offset;
+		_fade.Travelled = offset;
+		_fade.Remaining = span - offset;
 		SetLabelVisible( true );
 	}
 
@@ -102,6 +105,7 @@ public sealed class MarqueeText : Panel
 		_duplicate = AddChild<Label>();
 		ConfigureLabel( _primary );
 		ConfigureLabel( _duplicate );
+		_fade = AddChild<MarqueeFade>();
 	}
 
 	private void ConfigureLabel( Label label )

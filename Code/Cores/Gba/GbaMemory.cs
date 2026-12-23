@@ -1,6 +1,6 @@
 namespace Emulotl.Gba;
 
-public class GbaMemory
+public partial class GbaMemory
 {
 	public byte[] Bios { get; set; }
 	public byte[] Wram { get; set; }
@@ -9,17 +9,17 @@ public class GbaMemory
 	public byte[] Vram { get; set; }
 	public byte[] Oam { get; set; }
 	public byte[] Rom { get; set; }
-	public byte[] Sram { get; set; }
 	public ushort[] Io { get; set; }
 
 	public Gba Gba { get; }
 
 	public uint BiosPrefetch;
+	public ushort ExWaitCntHigh = 0xD00;
 
-	public int[] WaitstatesNonseq16 = new int[16];
-	public int[] WaitstatesNonseq32 = new int[16];
-	public int[] WaitstatesSeq16 = new int[16];
-	public int[] WaitstatesSeq32 = new int[16];
+	public int[] WaitstatesNonseq16 = new int[256];
+	public int[] WaitstatesNonseq32 = new int[256];
+	public int[] WaitstatesSeq16 = new int[256];
+	public int[] WaitstatesSeq32 = new int[256];
 
 	private static readonly int[] RomWaitN = [4, 3, 2, 8];
 	private static readonly int[] RomWaitS = [2, 1, 4, 1, 8, 1];
@@ -47,6 +47,10 @@ public class GbaMemory
 	private uint _agbPrintFuncBackup;
 	private bool _agbPrintInitialized;
 
+	private const uint DebugStringOffset = 0xFFF600;
+	private const uint DebugFlagsOffset = 0xFFF700;
+	private const uint DebugEnableOffset = 0xFFF780;
+
 	private const uint AgbPrintBufferBase = 0x00FD0000;
 	private const uint AgbPrintTop = 0x00FE0000;
 	private const uint AgbPrintProtectAddress = 0x00FE2FFE;
@@ -63,7 +67,6 @@ public class GbaMemory
 		PaletteRam = new byte[GbaConstants.PaletteSize];
 		Vram = new byte[GbaConstants.VramSize];
 		Oam = new byte[GbaConstants.OamSize];
-		Sram = new byte[GbaConstants.SramSize];
 		Io = new ushort[GbaConstants.IoSize / 2];
 		Rom = [];
 		InitDefaultWaitstates();
@@ -77,7 +80,6 @@ public class GbaMemory
 		Array.Clear( PaletteRam );
 		Array.Clear( Vram );
 		Array.Clear( Oam );
-		Array.Clear( Sram );
 		Array.Clear( Io );
 		BiosPrefetch = 0;
 		LastPrefetchedPc = 0;
@@ -137,52 +139,17 @@ public class GbaMemory
 
 	private void InitDefaultWaitstates()
 	{
-		int[] n16 = [0, 0, 2, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 4, 4, 0];
-		int[] n32 = [0, 0, 5, 0, 0, 1, 1, 0, 7, 7, 9, 9, 13, 13, 9, 0];
-		int[] s16 = [0, 0, 2, 0, 0, 0, 0, 0, 2, 2, 4, 4, 8, 8, 4, 0];
-		int[] s32 = [0, 0, 5, 0, 0, 1, 1, 0, 5, 5, 9, 9, 17, 17, 9, 0];
+		int[] n16 = [0, 0, 2, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 4, 4, 4];
+		int[] n32 = [0, 0, 5, 0, 0, 1, 1, 0, 7, 7, 9, 9, 13, 13, 9, 9];
+		int[] s16 = [0, 0, 2, 0, 0, 0, 0, 0, 2, 2, 4, 4, 8, 8, 4, 4];
+		int[] s32 = [0, 0, 5, 0, 0, 1, 1, 0, 5, 5, 9, 9, 17, 17, 9, 9];
 		Array.Copy( n16, WaitstatesNonseq16, 16 );
 		Array.Copy( n32, WaitstatesNonseq32, 16 );
 		Array.Copy( s16, WaitstatesSeq16, 16 );
 		Array.Copy( s32, WaitstatesSeq32, 16 );
+		ExWaitCntHigh = 0xD00;
 		Prefetch = false;
 		LastPrefetchedPc = 0;
-	}
-
-	public int MemoryStall( uint pc, int wait )
-	{
-		int activeRegion = (int)((pc >> 24) & 0xF);
-		if ( activeRegion < 8 || !Prefetch )
-			return wait;
-
-		int previousLoads = 0;
-		uint dist = LastPrefetchedPc - pc;
-		int maxLoads = 8;
-		if ( dist < 16 )
-		{
-			previousLoads = (int)(dist >> 1);
-			maxLoads -= previousLoads;
-		}
-
-		int s = WaitstatesSeq16[activeRegion];
-		int stall = s + 1;
-		int loads = 1;
-
-		while ( stall < wait && loads < maxLoads )
-		{
-			stall += s;
-			loads++;
-		}
-
-		LastPrefetchedPc = pc + (uint)(2 * (loads + previousLoads - 1));
-
-		if ( stall > wait )
-			wait = stall;
-
-		wait -= WaitstatesNonseq16[activeRegion] - s;
-		wait -= stall;
-
-		return wait;
 	}
 
 	public void AdjustWaitstates( ushort waitcnt )
@@ -219,16 +186,14 @@ public class GbaMemory
 
 		if ( _agbPrintHasBackup )
 			ApplyAgbPrintRomWindow( ((waitcnt >> 11) & 3) == 3 );
+
+		if ( Gba.Dma.PerformingDma != 0 )
+			Gba.Dma.RecalculateCycles();
 	}
 
 	public void LoadRom( byte[] romData )
 	{
 		Rom = romData;
-	}
-
-	public void LoadBios( byte[] biosData )
-	{
-		Array.Copy( biosData, Bios, Math.Min( biosData.Length, GbaConstants.BiosSize ) );
 	}
 
 	public void InstallHleBios()
@@ -245,10 +210,9 @@ public class GbaMemory
 			case 0x0:
 				if ( address < GbaConstants.BiosSize )
 				{
-					if ( Gba.Cpu.Gprs[15] < GbaConstants.BiosSize )
+					if ( Gba.Cpu.ActiveRegion == 0 )
 					{
 						uint addr = address & 0x3FFF;
-						BiosPrefetch = ReadWordFromArray( Bios, addr & ~3u );
 						return Bios[addr];
 					}
 					EmuLog.Write( LogCategory.Memory, LogLevel.GameError, "Bad BIOS Load8: 0x{0:X8}", address );
@@ -308,7 +272,7 @@ public class GbaMemory
 	{
 		int region = (int)(address >> 24);
 
-		if ( region >= 0xE )
+		if ( region is 0xE or 0xF )
 		{
 			byte b = Gba.Savedata.Read8( address );
 			return (ushort)(b * 0x0101);
@@ -320,10 +284,9 @@ public class GbaMemory
 			case 0x0:
 				if ( address < GbaConstants.BiosSize )
 				{
-					if ( Gba.Cpu.Gprs[15] < GbaConstants.BiosSize )
+					if ( Gba.Cpu.ActiveRegion == 0 )
 					{
 						uint addr = address & 0x3FFF;
-						BiosPrefetch = ReadWordFromArray( Bios, addr & ~3u );
 						return ReadHalfFromArray( Bios, addr );
 					}
 					EmuLog.Write( LogCategory.Memory, LogLevel.GameError, "Bad BIOS Load16: 0x{0:X8}", address );
@@ -367,7 +330,7 @@ public class GbaMemory
 				}
 			case 0xD:
 				{
-					if ( Gba.Savedata.Type == SavedataType.Eeprom )
+					if ( Gba.Savedata.IsEeprom )
 						return Gba.Savedata.ReadEEPROM();
 					uint romOffset = address & 0x1FFFFFF;
 					if ( romOffset + 1 < (uint)Rom.Length )
@@ -386,7 +349,7 @@ public class GbaMemory
 	{
 		int region = (int)(address >> 24);
 
-		if ( region >= 0xE )
+		if ( region is 0xE or 0xF )
 		{
 			byte b = Gba.Savedata.Read8( address );
 			return (uint)(b | (b << 8) | (b << 16) | (b << 24));
@@ -398,11 +361,9 @@ public class GbaMemory
 			case 0x0:
 				if ( address < GbaConstants.BiosSize )
 				{
-					if ( Gba.Cpu.Gprs[15] < GbaConstants.BiosSize )
+					if ( Gba.Cpu.ActiveRegion == 0 )
 					{
-						uint addr = address & 0x3FFF;
-						BiosPrefetch = ReadWordFromArray( Bios, addr );
-						return BiosPrefetch;
+						return ReadWordFromArray( Bios, address );
 					}
 					EmuLog.Write( LogCategory.Memory, LogLevel.GameError, "Bad BIOS Load32: 0x{0:X8}", address );
 					return BiosPrefetch;
@@ -504,7 +465,7 @@ public class GbaMemory
 	public void Store16( uint address, ushort value )
 	{
 		int region = (int)(address >> 24);
-		if ( region >= 0xE )
+		if ( region is 0xE or 0xF )
 		{
 			byte b = (address & 1) != 0 ? (byte)(value >> 8) : (byte)value;
 			Gba.Savedata.Write8( address, b );
@@ -536,7 +497,7 @@ public class GbaMemory
 					uint romOffset = address & 0x1FFFFFF;
 					if ( region == 0x8 && romOffset >= 0xC4 && romOffset <= 0xC8 && (romOffset & 1) == 0 )
 					{
-						if ( Gba.Hardware.HasRtc )
+						if ( Gba.Hardware.HasGpio )
 							Gba.Hardware.GpioWrite( romOffset, value );
 						else
 							EmuLog.Write( LogCategory.Hardware, LogLevel.Warn, "Write to GPIO address {0:X8} on cartridge without GPIO", address );
@@ -556,10 +517,7 @@ public class GbaMemory
 				EmuLog.Write( LogCategory.Memory, LogLevel.GameError, "Bad memory Store16: 0x{0:X8}", address );
 				break;
 			case 0xD:
-				if ( Gba.Savedata.Type == SavedataType.Eeprom )
-					Gba.Savedata.WriteEEPROM( value, 1 );
-				else
-					EmuLog.Write( LogCategory.Memory, LogLevel.GameError, "Bad memory Store16: 0x{0:X8}", address );
+				Gba.Savedata.WriteEEPROM( value, 1 );
 				break;
 		}
 	}
@@ -567,7 +525,7 @@ public class GbaMemory
 	public void Store32( uint address, uint value )
 	{
 		int region = (int)(address >> 24);
-		if ( region >= 0xE )
+		if ( region is 0xE or 0xF )
 		{
 			Gba.Savedata.Write8( address, (byte)(value >> (int)(8 * (address & 3))) );
 			return;
@@ -612,115 +570,78 @@ public class GbaMemory
 				return DebugString[offset - 0xFFF600];
 			return 0;
 		}
-		if ( offset >= 0x400 ) return (byte)(Gba.Cpu.OpenBusPrefetch >> ((int)(address & 3) * 8));
-		ushort val = Gba.Io.Read16( offset & ~1u );
+		ushort val = ReadIO16( address & ~1u );
 		return (address & 1) == 0 ? (byte)val : (byte)(val >> 8);
 	}
 
 	private ushort ReadIO16( uint address )
 	{
 		uint offset = address & 0x00FFFFFF;
-		if ( offset >= 0xFFF600 )
+		return offset switch
 		{
-			if ( offset >= 0xFFF600 && offset < 0xFFF700 && Debug )
-			{
-				uint idx = offset - 0xFFF600;
-				if ( idx + 1 < 0x100 )
-					return (ushort)(DebugString[idx] | (DebugString[idx + 1] << 8));
-				return 0;
-			}
-			if ( offset == 0xFFF700 ) return DebugFlags;
-			if ( offset == 0xFFF780 ) return Debug ? (ushort)0x1DEA : (ushort)0;
-			return 0;
-		}
-		if ( offset >= 0x400 ) return (ushort)Gba.Cpu.OpenBusPrefetch;
-		return Gba.Io.Read16( offset );
+			0x800 => 0x20,
+			0x802 => ExWaitCntHigh,
+			DebugEnableOffset when Debug => 0x1DEA,
+			_ => Gba.Io.Read16( offset )
+		};
 	}
 
 	private uint ReadIO32( uint address )
 	{
-		uint offset = address & 0x00FFFFFF;
-		if ( offset >= 0xFFF600 )
-		{
-			ushort lo = ReadIO16( address );
-			ushort hi = ReadIO16( address + 2 );
-			return (uint)(lo | (hi << 16));
-		}
-		if ( offset >= 0x400 ) return Gba.Cpu.OpenBusPrefetch;
-		ushort lo2 = Gba.Io.Read16( offset );
-		ushort hi2 = Gba.Io.Read16( offset + 2 );
-		return (uint)(lo2 | (hi2 << 16));
+		ushort low = ReadIO16( address );
+		return (uint)(low | (ReadIO16( address + 2 ) << 16));
 	}
 
 	private void WriteIO8( uint address, byte value )
 	{
 		uint offset = address & 0x00FFFFFF;
-		if ( offset >= 0xFFF600 && offset < 0xFFF700 )
-		{
-			if ( Debug )
-				DebugString[offset - 0xFFF600] = value;
-			return;
-		}
-		if ( offset >= 0x400 ) return;
-		Gba.Io.Write8( offset, value );
+		if ( offset - DebugStringOffset < (uint)DebugString.Length )
+			DebugString[offset - DebugStringOffset] = value;
+		else if ( offset < GbaConstants.IoSize )
+			Gba.Io.Write8( offset, value );
 	}
 
 	private void WriteIO16( uint address, ushort value )
 	{
 		uint offset = address & 0x00FFFFFF;
-		if ( offset >= 0xFFF600 )
+		if ( offset < GbaConstants.IoSize )
 		{
-			if ( offset >= 0xFFF600 && offset < 0xFFF700 && Debug )
-			{
-				uint idx = offset - 0xFFF600;
-				if ( idx + 1 < 0x100 )
-				{
-					DebugString[idx] = (byte)value;
-					DebugString[idx + 1] = (byte)(value >> 8);
-				}
-				return;
-			}
-			if ( offset == 0xFFF700 )
-			{
-				if ( Debug )
-					HandleDebugFlags( value );
-				return;
-			}
-			if ( offset == 0xFFF780 )
-			{
-				Debug = value == 0xC0DE;
-				return;
-			}
-			return;
+			Gba.Io.Write16( offset, value );
 		}
-		if ( offset >= 0x400 ) return;
-		Gba.Io.Write16( offset, value );
+		else if ( offset == 0x802 )
+		{
+			ExWaitCntHigh = (ushort)(value & 0xFF00);
+			AdjustEwramWaitstates( ExWaitCntHigh );
+		}
+		else if ( offset == DebugEnableOffset )
+		{
+			Debug = value == 0xC0DE;
+		}
+		else if ( offset == DebugFlagsOffset && Debug )
+		{
+			HandleDebugFlags( value );
+		}
+		else if ( offset - DebugStringOffset < (uint)DebugString.Length )
+		{
+			WriteHalfToArray( DebugString, offset - DebugStringOffset, value );
+		}
+		else
+		{
+			EmuLog.Write( LogCategory.Io, LogLevel.GameError, "Write to unused I/O register: {0:X3}", offset );
+		}
 	}
 
 	private void WriteIO32( uint address, uint value )
 	{
 		uint offset = address & 0x00FFFFFF;
-		if ( offset >= 0xFFF600 )
+		if ( offset < GbaConstants.IoSize )
 		{
-			if ( offset >= 0xFFF600 && offset < 0xFFF700 && Debug )
-			{
-				uint idx = offset - 0xFFF600;
-				if ( idx + 3 < 0x100 )
-				{
-					DebugString[idx] = (byte)value;
-					DebugString[idx + 1] = (byte)(value >> 8);
-					DebugString[idx + 2] = (byte)(value >> 16);
-					DebugString[idx + 3] = (byte)(value >> 24);
-				}
-				return;
-			}
-			WriteIO16( address, (ushort)value );
-			WriteIO16( address + 2, (ushort)(value >> 16) );
+			Gba.Io.Write32( offset, value );
 			return;
 		}
-		if ( offset >= 0x400 ) return;
-		Gba.Io.Write16( offset, (ushort)value );
-		Gba.Io.Write16( offset + 2, (ushort)(value >> 16) );
+
+		WriteIO16( address, (ushort)value );
+		WriteIO16( address + 2, (ushort)(value >> 16) );
 	}
 
 	private bool TryReadAgbPrintHalf( uint romAddress, out ushort value )

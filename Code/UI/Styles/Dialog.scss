@@ -1,0 +1,120 @@
+@import "/UI/Styles/Theme.scss";
+
+.dialog-root
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	align-items: center;
+	justify-content: center;
+	opacity: 0;
+	pointer-events: none;
+	font-family: Poppins;
+	z-index: 20;
+	transition: opacity 0.16s ease-out;
+
+	&.visible
+	{
+		opacity: 1;
+		pointer-events: all;
+
+		.dialog { transform: translateY( 0 ); }
+	}
+
+	.dialog-shade
+	{
+		position: absolute;
+		left: 0;
+		top: 0;
+		width: 100%;
+		height: 100%;
+		background-color: rgba( 4, 5, 7, 0.66 );
+	}
+
+	.dialog
+	{
+		position: relative;
+		width: 880px;
+		flex-direction: column;
+		border-radius: 40px;
+		overflow: hidden;
+		background-color: $surface;
+		box-shadow: 0 12px 32px rgba( 0, 0, 0, 0.28 );
+		transform: translateY( 12px );
+		transition: transform 0.2s cubic-bezier( 0.16, 1, 0.3, 1 );
+	}
+
+	.dialog-title
+	{
+		margin-top: 40px;
+		justify-content: center;
+		font-size: 30px;
+		font-weight: 500;
+		color: $text;
+		text-align: center;
+	}
+
+	.dialog-text
+	{
+		margin: 8px 64px 0 64px;
+		justify-content: center;
+		font-size: 22px;
+		color: $text-secondary;
+		text-align: center;
+	}
+
+	.dialog-message
+	{
+		min-height: 224px;
+		padding: 48px 72px;
+		align-items: center;
+		justify-content: center;
+		font-size: 28px;
+		color: $text;
+		text-align: center;
+	}
+
+	.dialog-list
+	{
+		max-height: 584px;
+		margin: 32px 56px 48px 56px;
+		padding-top: 1px;
+		flex-direction: column;
+		overflow-y: scroll;
+	}
+}
+
+.dialog-actions
+{
+	flex-direction: row;
+	flex-shrink: 0;
+	border-top: 1px solid $rule;
+}
+
+.dialog-action
+{
+	position: relative;
+	width: 0;
+	height: 104px;
+	flex-grow: 1;
+	align-items: center;
+	justify-content: center;
+	border-left: 1px solid $rule;
+	font-size: 28px;
+	font-weight: 500;
+	color: $text-action;
+	cursor: pointer;
+	transition: background-color 0.12s ease-out;
+
+	&:first-child
+	{
+		border-left: 0px solid $rule;
+		border-bottom-left-radius: 40px;
+	}
+
+	&:last-child { border-bottom-right-radius: 40px; }
+
+	&:hover { background-color: $hover; }
+}

@@ -2,52 +2,37 @@ namespace Emulotl.Nds;
 
 public sealed partial class NDS
 {
-	private uint RomU16( uint offset )
-	{
-		if ( _rom == null || offset + 1 >= _rom.Length ) return 0;
-		return (uint)(_rom[offset] | (_rom[offset + 1] << 8));
-	}
-
-	private uint RomU32( uint offset )
-	{
-		if ( _rom == null || offset + 3 >= _rom.Length ) return 0;
-		return (uint)(_rom[offset] | (_rom[offset + 1] << 8) | (_rom[offset + 2] << 16) | (_rom[offset + 3] << 24));
-	}
-
 	private void DirectBoot()
 	{
-		if ( _rom == null || _rom.Length < NdsConstants.HeaderSize )
-			return;
+		byte[] rom = CartSlot.Cart.ROM;
+		uint cartid = CartSlot.Cart.ID;
 
-		uint arm9RomOff = RomU32( 0x20 );
-		uint arm9Entry = RomU32( 0x24 );
-		uint arm9Ram = RomU32( 0x28 );
-		uint arm9Size = RomU32( 0x2C );
-		uint arm7RomOff = RomU32( 0x30 );
-		uint arm7Entry = RomU32( 0x34 );
-		uint arm7Ram = RomU32( 0x38 );
-		uint arm7Size = RomU32( 0x3C );
+		uint arm9RomOff = Read32( rom, 0x20 );
+		uint arm9Entry = Read32( rom, 0x24 );
+		uint arm9Ram = Read32( rom, 0x28 );
+		uint arm9Size = Read32( rom, 0x2C );
+		uint arm7RomOff = Read32( rom, 0x30 );
+		uint arm7Entry = Read32( rom, 0x34 );
+		uint arm7Ram = Read32( rom, 0x38 );
+		uint arm7Size = Read32( rom, 0x3C );
 
 		MapSharedWRAM( 3 );
 
 		for ( uint i = 0; i < 0x9C; i++ )
-			ARM9BIOS[0x20 + i] = _rom[0xC0 + i];
+			ARM9BIOS[0x20 + i] = rom[0xC0 + i];
 
 		for ( uint i = 0; i < 0x170; i += 4 )
-			ARM9Write32( 0x027FFE00 + i, RomU32( i ) );
+			ARM9Write32( 0x027FFE00 + i, Read32( rom, i ) );
 
-		CmdEncMode = 2;
-
-		uint cartid = ChipID;
 		ARM9Write32( 0x027FF800, cartid );
 		ARM9Write32( 0x027FF804, cartid );
-		ARM9Write16( 0x027FF808, (ushort)RomU16( 0x15E ) );
-		ARM9Write16( 0x027FF80A, (ushort)RomU16( 0x6C ) );
+		ARM9Write16( 0x027FF808, Read16( rom, 0x15E ) );
+		ARM9Write16( 0x027FF80A, Read16( rom, 0x6C ) );
 		ARM9Write16( 0x027FF850, 0x5835 );
 		ARM9Write32( 0x027FFC00, cartid );
 		ARM9Write32( 0x027FFC04, cartid );
-		ARM9Write16( 0x027FFC08, (ushort)RomU16( 0x15E ) );
-		ARM9Write16( 0x027FFC0A, (ushort)RomU16( 0x6C ) );
+		ARM9Write16( 0x027FFC08, Read16( rom, 0x15E ) );
+		ARM9Write16( 0x027FFC0A, Read16( rom, 0x6C ) );
 		ARM9Write16( 0x027FFC10, 0x5835 );
 		ARM9Write16( 0x027FFC30, 0xFFFF );
 		ARM9Write16( 0x027FFC40, 0x0001 );
@@ -56,9 +41,8 @@ public sealed partial class NDS
 
 		if ( arm9RomOff >= 0x4000 && arm9RomOff < 0x8000 )
 		{
-			ProcessSecureArea();
 			byte[] securearea = new byte[0x800];
-			DecryptSecureArea( securearea );
+			CartSlot.DecryptSecureArea( securearea );
 
 			for ( uint i = 0; i < 0x800; i += 4 )
 			{
@@ -68,10 +52,10 @@ public sealed partial class NDS
 		}
 
 		for ( uint i = arm9start; i < arm9Size; i += 4 )
-			ARM9Write32( arm9Ram + i, RomU32( arm9RomOff + i ) );
+			ARM9Write32( arm9Ram + i, Read32( rom, arm9RomOff + i ) );
 
 		for ( uint i = 0; i < arm7Size; i += 4 )
-			ARM7Write32( arm7Ram + i, RomU32( arm7RomOff + i ) );
+			ARM7Write32( arm7Ram + i, Read32( rom, arm7RomOff + i ) );
 
 		ARM7BIOSProt = 0x1204;
 
@@ -102,6 +86,8 @@ public sealed partial class NDS
 		ARM9.CP15Write( 0x910, 0x0300000A );
 		ARM9.CP15Write( 0x911, 0x00000020 );
 
+		CartSlot.SetupDirectBoot();
+
 		ARM9.R[12] = arm9Entry;
 		ARM9.R[13] = 0x03002F7C;
 		ARM9.R[14] = arm9Entry;
@@ -117,8 +103,8 @@ public sealed partial class NDS
 		ARM9.JumpTo( arm9Entry );
 		ARM7.JumpTo( arm7Entry );
 
-		ExMemCnt[0] = 0xE880;
-		ExMemCnt[1] = 0x0080;
+		SetExMemCnt( 0, 0xE880, 0xFFFF );
+		SetExMemCnt( 1, 0x0080, 0x00FF );
 
 		PostFlag9 = 0x01;
 		PostFlag7 = 0x01;
@@ -127,9 +113,16 @@ public sealed partial class NDS
 		GPU.SetPowerCnt( PowerControl9 );
 
 		PowerControl7 = 0x0001;
-		SPU.SetPowerCnt( PowerControl7 & 0x0001 );
+		SPU.SetPowerCnt( PowerControl7 & 0x0001u );
+		Wifi.SetPowerCnt( PowerControl7 & 0x0002u );
 
-		WriteAuxSpiCnt( 0, 0x8000, 0xFFFF );
-		WriteAuxSpiCnt( 1, 0x8000, 0xFFFF );
+		RCnt = 0x8000;
+
+		CartSlot.Interfaces[0].WriteSPICnt( 0x8000, 0xFFFF );
+		CartSlot.Interfaces[1].WriteSPICnt( 0x8000, 0xFFFF );
+
+		SPU.SetBias( 0x200 );
+
+		SetWifiWaitCnt( 0x0030 );
 	}
 }

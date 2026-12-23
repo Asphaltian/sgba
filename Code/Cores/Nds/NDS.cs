@@ -8,28 +8,21 @@ public sealed partial class NDS : IEmulatorCore
 	public GPU3D GPU3D { get; }
 	public SPU SPU { get; }
 	public Wifi Wifi { get; }
+	public ComputeRenderer Renderer { get; }
 
 	public byte[] MainRAM = new byte[NdsConstants.MainRamSize];
 	public byte[] SharedWRAM = new byte[NdsConstants.SharedWramSize];
 	public byte[] ARM7WRAM = new byte[NdsConstants.Arm7WramSize];
 
-	public ushort KeyInput = 0x03FF;
-	public ushort ExtKeyIn = 0x007F;
+	public readonly NDSCartSlot CartSlot;
 
-	private readonly NdsScreen _topScreen;
-	private readonly NdsScreen _bottomScreen;
-	private readonly ComputeRenderer3D _renderer3D;
-	private readonly ComputeRenderer2D _render2D_A;
-	private readonly ComputeRenderer2D _render2D_B;
 	private readonly NdsAudio _audio = new();
 	private readonly NdsSaveData _save = new();
 	private readonly IVideoOutput[] _screens;
 
-	public ComputeRenderer2D Render2DA => _render2D_A;
-	public ComputeRenderer2D Render2DB => _render2D_B;
+	public MainThreadQueue MainThread { get; } = new();
 
-	private byte[] _rom;
-	private bool _running;
+	public bool Running { get; private set; }
 
 	public NDS()
 	{
@@ -39,18 +32,9 @@ public sealed partial class NDS : IEmulatorCore
 		GPU3D = new GPU3D( this );
 		SPU = new SPU( this, _audio );
 		Wifi = new Wifi( this );
-		_renderer3D = new ComputeRenderer3D( GPU3D, GPU );
-		_render2D_A = new ComputeRenderer2D( 0, GPU.GPU2D_A, GPU, GPU3D );
-		_render2D_B = new ComputeRenderer2D( 1, GPU.GPU2D_B, GPU, GPU3D );
-		_render2D_A.SetRenderer3D( _renderer3D );
-		_render2D_B.SetRenderer3D( _renderer3D );
-		_render2D_B.SetCaptureOwner( _render2D_A );
-		_renderer3D.SetCaptureSource( _render2D_A );
-		_render2D_A.SetSwapPeer( _render2D_B );
-		_render2D_B.SetSwapPeer( _render2D_A );
-		_topScreen = new NdsScreen( _render2D_B, _renderer3D );
-		_bottomScreen = new NdsScreen( _render2D_A, _renderer3D );
-		_screens = [_topScreen, _bottomScreen];
+		CartSlot = new NDSCartSlot( this );
+		Renderer = new ComputeRenderer( this );
+		_screens = [new NdsScreen( Renderer, 0 ), new NdsScreen( Renderer, 1 )];
 
 		InitDmas();
 	}
@@ -63,66 +47,107 @@ public sealed partial class NDS : IEmulatorCore
 
 	public void LoadRom( byte[] romData )
 	{
-		_rom = romData;
-		_secureAreaProcessed = false;
+		CartSlot.SetCart( CartCommon.Parse( romData, _save ) );
 	}
 
 	public void Reset()
 	{
+		ARM9.CP15Reset();
+
+		ResetScheduler();
+		InitTimings();
+
 		Array.Clear( MainRAM );
 		Array.Clear( SharedWRAM );
 		Array.Clear( ARM7WRAM );
 
 		ResetMemory();
-		ResetScheduler();
 		ResetInterrupts();
-		ResetTimings();
-		ResetTimers();
-		ResetDmas();
 		ResetIpc();
 		ResetMath();
-		ResetCart();
-		ResetCartSave();
-		ResetSpi();
-		Wifi.Reset();
-		ResetRtc();
-		GPU.Reset();
-		GPU3D.Reset();
-		ARM9.CP15Reset();
+
 		ARM9.Reset();
 		ARM7.Reset();
+
+		CPUStop = 0;
+
+		ResetTimers();
+		ResetDmas();
+		ResetInput();
+
+		GPU.Reset();
+		GPU3D.Reset();
+		CartSlot.Reset();
 		SPU.Reset();
-		SPU.SetBias( 0x200 );
+		ResetSpi();
+		ResetRtc();
+		Wifi.Reset();
 
-		KeyInput = 0x03FF;
-		ExtKeyIn = 0x007F;
-		_running = true;
+		Running = CartSlot.Cart != null;
+		if ( Running )
+			DirectBoot();
+	}
 
-		DirectBoot();
+	private void Stop( string reason )
+	{
+		Platform.Log( LogLevel.Info, $"Stopping emulated console ({reason})" );
+		Running = false;
 	}
 
 	public void RunFrame()
 	{
-		if ( !_running )
+		_audio.BeginFrame();
+
+		if ( !Running )
 			return;
 
-		_audio.BeginFrame();
-		GPU.StartFrame();
+		GPU.TotalScanlines = 0;
 
-		long frameEnd = SysTimestamp + NdsConstants.CyclesPerFrame;
-		while ( SysTimestamp < frameEnd )
+		while ( Running && GPU.TotalScanlines == 0 )
 		{
-			long minEvent = NextEventTimestamp();
-			long max = SysTimestamp + 64;
-			long target = minEvent < max + 8 ? minEvent : max;
-			if ( target > frameEnd )
-				target = frameEnd;
+			if ( (CPUStop & CPUStop_Sleep) != 0 )
+				RunSleep( SysTimestamp + 560190 );
+			else
+				RunAwake();
+		}
+	}
 
-			ARM9Target = target << 1;
+	private void RunSleep( long frametarget )
+	{
+		while ( Running && SysTimestamp < frametarget )
+		{
+			long target = Math.Min( NextTargetSleep(), frametarget );
+
+			ARM9Timestamp = target << ARM9ClockShift;
+			ARM7Timestamp = target;
+			TimerTimestamp[0] = target;
+			TimerTimestamp[1] = target;
+			GPU3D.Timestamp = target;
+			RunSystemSleep( target );
+
+			if ( (CPUStop & CPUStop_Sleep) == 0 )
+				break;
+		}
+
+		if ( SysTimestamp >= frametarget )
+			GPU.BlankFrame();
+	}
+
+	private void RunAwake()
+	{
+		if ( (CPUStop & CPUStop_Wakeup) == 0 )
+			GPU.StartFrame();
+		CPUStop &= ~CPUStop_Wakeup;
+
+		while ( Running && GPU.TotalScanlines == 0 )
+		{
+			long target = NextTarget();
+			ARM9Target = target << ARM9ClockShift;
 			CurCPU = 0;
+
 			if ( (CPUStop & CPUStop_GXStall) != 0 )
 			{
-				ARM9Timestamp = Math.Min( ARM9Target, ARM9Timestamp + (GPU3D.CyclesToRunFor() << 1) );
+				ARM9Timestamp = Math.Min( ARM9Target, ARM9Timestamp + (GPU3D.CyclesToRunFor() << ARM9ClockShift) );
 			}
 			else if ( (CPUStop & CPUStop_DMA9) != 0 )
 			{
@@ -135,34 +160,37 @@ public sealed partial class NDS : IEmulatorCore
 			{
 				ARM9.Execute();
 			}
+
 			RunTimers( 0 );
 			GPU3D.Run();
 
-			target = ARM9Timestamp >> 1;
+			target = ARM9Timestamp >> ARM9ClockShift;
 			CurCPU = 1;
+
 			while ( ARM7Timestamp < target )
 			{
 				ARM7Target = target;
+
 				if ( (CPUStop & CPUStop_DMA7) != 0 )
-					RunDMAs( 1 );
+				{
+					DMAs[4].Run();
+					DMAs[5].Run();
+					DMAs[6].Run();
+					DMAs[7].Run();
+				}
 				else
+				{
 					ARM7.Execute();
+				}
+
 				RunTimers( 1 );
 			}
 
 			RunSystem( target );
+
+			if ( (CPUStop & CPUStop_Sleep) != 0 )
+				break;
 		}
-
-		_audio.EndFrame();
-		PresentFrame();
-
-		_renderer3D.Snapshot();
-	}
-
-	private void PresentFrame()
-	{
-		_render2D_A.SetOutput3D( _renderer3D.OutputTexture );
-		_render2D_B.SetOutput3D( _renderer3D.OutputTexture );
 	}
 
 	public bool StepFrame()
@@ -171,12 +199,7 @@ public sealed partial class NDS : IEmulatorCore
 		return true;
 	}
 
-	public void SetButtons( int player, ulong pressedMask )
-	{
-		KeyInput = (ushort)(~pressedMask & 0x03FF);
-		int btns = 0x003F & ~(int)((pressedMask >> 10) & 0x3);
-		ExtKeyIn = (ushort)((ExtKeyIn & 0x40) | btns);
-	}
+	public void SetButtons( int player, ulong pressedMask ) => SetKeyMask( ~(uint)pressedMask & 0xFFF );
 
 	public void SetTouch( bool down, int x, int y )
 	{

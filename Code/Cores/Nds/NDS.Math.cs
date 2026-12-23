@@ -43,10 +43,8 @@ public sealed partial class NDS
 	{
 		CancelEvent( SysEvent.Div );
 		DivCnt |= 0x8000;
-		ScheduleEvent( SysEvent.Div, false, (DivCnt & 0x3) == 0 ? 18 : 34, OnDivDone );
+		ScheduleEvent( SysEvent.Div, false, (DivCnt & 0x3) == 0 ? 18 : 34 );
 	}
-
-	private void OnDivDone( uint param ) => DivDone();
 
 	private void DivDone()
 	{
@@ -130,10 +128,8 @@ public sealed partial class NDS
 	{
 		CancelEvent( SysEvent.Sqrt );
 		SqrtCnt |= 0x8000;
-		ScheduleEvent( SysEvent.Sqrt, false, 13, OnSqrtDone );
+		ScheduleEvent( SysEvent.Sqrt, false, 13 );
 	}
-
-	private void OnSqrtDone( uint param ) => SqrtDone();
 
 	private void SqrtDone()
 	{
@@ -163,7 +159,7 @@ public sealed partial class NDS
 			val <<= 2;
 			res <<= 1;
 
-			uint prod = (res << 1) + 1;
+			ulong prod = ((ulong)res << 1) + 1;
 			if ( rem >= prod )
 			{
 				rem -= prod;

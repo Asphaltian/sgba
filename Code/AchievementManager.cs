@@ -41,26 +41,13 @@ public static class AchievementManager
 
 	private static bool AllBundledGamesPlayed()
 	{
-		EmulatorSystems.EnsureRegistered();
-
 		bool any = false;
-		foreach ( SystemProfile profile in SystemRegistry.All )
+		foreach ( string path in GameEntry.GetBundledPaths() )
 		{
-			foreach ( string extension in profile.RomExtensions )
-			{
-				IEnumerable<string> bundled;
-				try { bundled = FileSystem.Mounted.FindFile( "roms", $"*.{extension}" ) ?? []; }
-				catch { continue; }
-
-				foreach ( string fileName in bundled )
-				{
-					any = true;
-					if ( !GamePlayHistory.HasPlayed( $"roms/{fileName}" ) )
-						return false;
-				}
-			}
+			any = true;
+			if ( !GamePlayHistory.HasPlayed( path ) )
+				return false;
 		}
-
 		return any;
 	}
 }

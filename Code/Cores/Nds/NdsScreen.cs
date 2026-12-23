@@ -4,36 +4,35 @@ namespace Emulotl.Nds;
 
 public sealed class NdsScreen : IVideoOutput
 {
-	private readonly ComputeRenderer2D _engine;
-	private readonly ComputeRenderer3D _d3;
+	private readonly ComputeRenderer _renderer;
+	private readonly int _screen;
 
-	public NdsScreen( ComputeRenderer2D engine, ComputeRenderer3D d3 )
+	public NdsScreen( ComputeRenderer renderer, int screen )
 	{
-		_engine = engine;
-		_d3 = d3;
+		_renderer = renderer;
+		_screen = screen;
 	}
 
-	public int Width => 256;
-	public int Height => 192;
-	public int GpuScale => _engine.GpuScale;
-	public Texture OutputTexture => _engine.OutputTexture;
-	public CommandList RenderCommandList => _engine.RenderCommandList;
-	public bool GpuReady => _engine.GpuReady;
+	public int Width => ComputeRenderer.ScreenWidth;
+	public int Height => ComputeRenderer.ScreenHeight;
+	public int GpuScale => _renderer.Scale;
+	public Texture OutputTexture => _renderer.GetScreenTexture( _screen );
+	public CommandList RenderCommandList => null;
+	public bool GpuReady => _renderer.GpuReady;
 	public bool RawPreview { get; set; }
 
-	public void InitGpu( int scale )
-	{
-		if ( _d3 != null && !_d3.GpuReady ) _d3.InitGpu( scale );
-		if ( !_engine.GpuReady ) _engine.InitGpu( scale );
-	}
+	public void InitGpu( int scale ) => _renderer.InitGpu( scale );
 
-	public void DisposeGpu()
-	{
-		if ( _engine.GpuReady ) _engine.DisposeGpu();
-		if ( _d3 != null && _d3.GpuReady ) _d3.DisposeGpu();
-	}
+	public void DisposeGpu() => _renderer.DisposeGpu();
 
-	public bool UploadAndBuildCommandList() => _engine.UploadAndBuildCommandList();
+	public bool UploadAndBuildCommandList()
+	{
+		if ( !GpuReady )
+			return false;
+
+		_renderer.ExecutePending();
+		return true;
+	}
 
 	public void PresentExternalFrame( ReadOnlySpan<byte> pixels ) { }
 	public byte[] CaptureScreenshot() => new byte[Width * Height * 4];

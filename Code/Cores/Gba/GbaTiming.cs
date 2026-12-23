@@ -20,9 +20,20 @@ public sealed class GbaTimingEvent
 
 public sealed class GbaTiming
 {
+	private readonly Gba _gba;
 	private GbaTimingEvent _root;
+	private bool _interrupted;
+
+	public GbaTiming( Gba gba )
+	{
+		_gba = gba;
+	}
+
+	public long Now => _gba.Cpu.InstructionStartCycles;
 
 	public long NextEvent => _root?.When ?? long.MaxValue;
+
+	public void ScheduleIn( GbaTimingEvent ev, long cycles ) => Schedule( ev, Now + cycles );
 
 	public void Schedule( GbaTimingEvent ev, long when )
 	{
@@ -76,11 +87,13 @@ public sealed class GbaTiming
 		ev.Scheduled = false;
 	}
 
-	public bool IsScheduled( GbaTimingEvent ev ) => ev.Scheduled;
+	public void Interrupt() => _interrupted = true;
 
-	public long Tick( long currentCycle )
+	public void Tick( long currentCycle )
 	{
-		while ( _root != null && _root.When <= currentCycle )
+		_interrupted = false;
+
+		while ( !_interrupted && _root != null && _root.When <= currentCycle )
 		{
 			GbaTimingEvent ev = _root;
 			_root = ev.Next;
@@ -89,8 +102,6 @@ public sealed class GbaTiming
 
 			ev.Callback( currentCycle - ev.When );
 		}
-
-		return NextEvent;
 	}
 
 	public void Clear()

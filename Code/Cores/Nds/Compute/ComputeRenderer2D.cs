@@ -1,293 +1,441 @@
-using Sandbox.Rendering;
-
 namespace Emulotl.Nds;
 
 public sealed partial class ComputeRenderer2D
 {
-	private const int ScreenW = 256;
-	private const int ScreenH = 192;
-	private const int FrameSlots = 3;
+	private const int ScreenWidth = ComputeRenderer.ScreenWidth;
+	private const int ScreenHeight = ComputeRenderer.ScreenHeight;
+	private const uint Unmapped = 0xFFFFFFFF;
+	private const int BGPaletteRows = 1 + (4 * 16);
+	private const int OBJPaletteRows = 1 + 16;
 
-	private const int LayerTexSize = 1024;
-	private const int AtlasW = 1024;
-	private const int AtlasH = 512;
+	private readonly GPU2D GPU2D;
+	private readonly GPU GPU;
+	private readonly GPU3D GPU3D;
+	private readonly ComputeRenderer Parent;
+	private readonly int Num;
 
-	private const int PalBGBytes = 65 * 256 * 2;
-	private const int PalOBJBytes = 17 * 256 * 2;
+	private readonly sBGConfig[] LayerConfig = new sBGConfig[4];
+	private readonly Vec4i[] Rotscale = new Vec4i[32];
+	private readonly sOAM[] SpriteConfig = new sOAM[128];
+	private readonly sScanline[] ScanlineConfig = new sScanline[ScreenHeight];
+	private readonly int[] MosaicLine = new int[ScreenHeight];
+	private readonly uint[,] BGVRAMRange = new uint[4, 4];
+	private readonly VRAMBitField BGDirty = new( 1024 );
 
-	private readonly int _num;
-	private readonly GPU2D _gpu2d;
-	private readonly GPU _gpu;
-	private readonly GPU3D _gpu3d;
+	private int LastLine;
+	private bool UnitEnabled;
+	private uint DispCnt;
+	private byte LayerEnable;
+	private byte ForcedBlank;
+	private readonly ushort[] BGCnt = new ushort[4];
+	private ushort BlendCnt;
+	private byte EVA, EVB, EVY;
+	private bool LayerConfigDirty;
 
-	private readonly int _bgFlatBytes;
-	private readonly int _objFlatBytes;
-	private readonly int _bgVramMask;
-	private readonly int _objVramMask;
+	private int LastSpriteLine;
+	private readonly byte[] OAM = new byte[0x400];
+	private int NumSprites;
+	private bool SpriteUseMosaic;
+	private uint SpriteDispCnt;
+	private bool SpriteConfigDirty;
+	private bool SpriteDirty;
 
-	private int _scale = 1;
-
-	private GpuBuffer<uint> _vramBG;
-	private GpuBuffer<uint> _vramOBJ;
-	private GpuBuffer<uint> _palBG;
-	private GpuBuffer<uint> _palOBJ;
-	private GpuBuffer<sBGConfig> _bgConfigBuf;
-	private GpuBuffer<sOAM> _oamConfigBuf;
-	private GpuBuffer<Vec4i> _rotscaleBuf;
-	private GpuBuffer<sScanline> _scanlineBuf;
-	private GpuBuffer<int> _mosaicBuf;
-	private GpuBuffer<uint> _vramDisplay;
-
-	private readonly Texture[] _bgLayer = new Texture[4];
-	private Texture _spriteAtlas;
-	private Texture _objColor;
-	private Texture _objFlags;
-	private Texture _output;
-
-	private Texture _captureSrcA;
-	public Texture CaptureOutput128Tex;
-	public Texture CaptureOutput256Tex;
-	private GpuBuffer<uint> _captureSrcB;
-
-	private ComputeRenderer2D _captureOwner;
-	public void SetCaptureOwner( ComputeRenderer2D o ) => _captureOwner = o;
-	private Texture Cap128 => CaptureOutput128Tex ?? _captureOwner?.CaptureOutput128Tex;
-	private Texture Cap256 => CaptureOutput256Tex ?? _captureOwner?.CaptureOutput256Tex;
-
-	public void AllocCapture( uint bank, uint start, uint len ) { }
-
-	private byte[] _syncBuf;
-
-	public void SyncVRAMCapture( uint bank, uint start, uint len, bool complete )
+	public ComputeRenderer2D( GPU2D gpu2d, GPU gpu, GPU3D gpu3d, ComputeRenderer parent )
 	{
-		if ( CaptureOutput128Tex == null )
-			return;
+		GPU2D = gpu2d;
+		GPU = gpu;
+		GPU3D = gpu3d;
+		Parent = parent;
+		Num = (int)gpu2d.Num;
+	}
 
-		byte[] vram = _gpu.VRAM[(int)bank];
+	private RenderCommandBuffer Commands => Parent.Commands;
 
-		if ( len == 0 )
+	private byte[] BGVRAM => Num == 0 ? GPU.VRAMFlat_ABG : GPU.VRAMFlat_BBG;
+	private byte[] OBJVRAM => Num == 0 ? GPU.VRAMFlat_AOBJ : GPU.VRAMFlat_BOBJ;
+
+	public void Reset()
+	{
+		Array.Clear( LayerConfig );
+		Array.Clear( Rotscale );
+		Array.Clear( SpriteConfig );
+		Array.Clear( ScanlineConfig );
+		Array.Clear( MosaicLine );
+
+		LastLine = 0;
+
+		UnitEnabled = false;
+
+		DispCnt = 0;
+		LayerEnable = 0;
+		ForcedBlank = 0;
+		Array.Clear( BGCnt );
+		BlendCnt = 0;
+		EVA = 0;
+		EVB = 0;
+		EVY = 0;
+
+		for ( int layer = 0; layer < 4; layer++ )
+			SetVRAMRange( layer, Unmapped, Unmapped, Unmapped, Unmapped );
+
+		LayerConfigDirty = true;
+
+		LastSpriteLine = 0;
+		Array.Clear( OAM );
+		NumSprites = 0;
+		SpriteUseMosaic = false;
+
+		SpriteDispCnt = 0;
+		SpriteConfigDirty = true;
+		SpriteDirty = true;
+	}
+
+	public void MarkCaptureAllocated()
+	{
+		LayerConfigDirty = true;
+		SpriteConfigDirty = true;
+	}
+
+	private void SetVRAMRange( int layer, uint tileStart, uint tileSize, uint mapStart, uint mapSize )
+	{
+		BGVRAMRange[layer, 0] = tileStart;
+		BGVRAMRange[layer, 1] = tileSize;
+		BGVRAMRange[layer, 2] = mapStart;
+		BGVRAMRange[layer, 3] = mapSize;
+	}
+
+	private bool IsScreenOn()
+	{
+		if ( !GPU.ScreensEnabled ) return false;
+		if ( !GPU2D.Enabled ) return false;
+		if ( GPU2D.ForcedBlank != 0 ) return false;
+
+		int masterbright = Num != 0 ? GPU.MasterBrightnessB : GPU.MasterBrightnessA;
+		int brightmode = masterbright >> 14;
+		int brightness = masterbright & 0x1F;
+		if ( brightmode is 1 or 2 && brightness >= 16 )
+			return false;
+
+		int layers = GPU2D.LayerEnable | 0x20;
+		int bldeffect = (GPU2D.BlendCnt >> 6) & 0x3;
+		int bldlayers = GPU2D.BlendCnt & layers & 0x3F;
+		if ( bldeffect is 2 or 3 && bldlayers == layers && GPU2D.EVY >= 16 && (GPU2D.DispCnt & 0xE000) == 0 )
+			return false;
+
+		uint dispmode = (GPU2D.DispCnt >> 16) & 0x3;
+		if ( dispmode != 1 )
 		{
-			int layer = (int)((bank << 2) | start);
-			ReadCaptureToVram( CaptureOutput128Tex, layer, 0, 128, 128, vram, (int)(start * 0x8000) );
+			if ( Num != 0 ) return false;
+			if ( !GPU.CaptureEnable ) return false;
+		}
+
+		return true;
+	}
+
+	public void DrawScanline( int line )
+	{
+		uint palmask = 1u << (Num * 2);
+
+		uint dispcntDiff = GPU2D.DispCnt ^ DispCnt;
+		int layerDiff = GPU2D.LayerEnable ^ LayerEnable;
+
+		int layerPreDirty = 0;
+		bool screenOn = IsScreenOn();
+
+		if ( (dispcntDiff & 0x8) != 0 )
+			layerPreDirty |= 0x1;
+		if ( (dispcntDiff & 0x7) != 0 )
+			layerPreDirty |= 0xC;
+		if ( (dispcntDiff & 0x7F000000) != 0 )
+			layerPreDirty |= 0xF;
+
+		bool compDirty = (dispcntDiff & 0x0000E008) != 0
+			|| (layerDiff & 0x1F) != 0
+			|| UnitEnabled != GPU2D.Enabled
+			|| ForcedBlank != GPU2D.ForcedBlank;
+
+		for ( int layer = 0; layer < 4; layer++ )
+		{
+			int diff = GPU2D.BGCnt[layer] ^ BGCnt[layer];
+			int mask = layer < 2 ? 0xFFBC : 0xDFBC;
+			if ( (diff & mask) != 0 )
+				layerPreDirty |= 1 << layer;
+			if ( (diff & ~mask) != 0 )
+				compDirty = true;
+		}
+
+		if ( GPU2D.BlendCnt != BlendCnt || GPU2D.EVA != EVA || GPU2D.EVB != EVB || GPU2D.EVY != EVY )
+			compDirty = true;
+
+		VRAMBitField bgExtPalDirty = Num == 0 ? GPU.VRAMDirty_ABGExtPal.Dirty : GPU.VRAMDirty_BBGExtPal.Dirty;
+		BGDirty.Clear();
+		bgExtPalDirty.Clear();
+
+		if ( screenOn )
+			UpdateBGVRAM();
+
+		for ( int layer = 0; layer < 4; layer++ )
+		{
+			if ( IsVRAMRangeDirty( layer ) )
+				layerPreDirty |= 1 << layer;
+
+			ref sBGConfig cfg = ref LayerConfig[layer];
+			if ( cfg.Type is 1 or 3 && cfg.PalOffset > 0 )
+			{
+				if ( bgExtPalDirty.CheckRange( (uint)(cfg.PalOffset - 1), 16 ) )
+					layerPreDirty |= 1 << layer;
+			}
+			else if ( cfg.Type <= 4 )
+			{
+				if ( (GPU.PaletteDirty & palmask) != 0 )
+					layerPreDirty |= 1 << layer;
+			}
+		}
+
+		if ( layerPreDirty != 0 || Parent.NeedPartialRender )
+			compDirty = true;
+
+		if ( (compDirty || SpriteDirty) && line > 0 )
+			DoRenderSprites( line );
+
+		if ( compDirty && line > 0 )
+		{
+			RenderScreen( LastLine, line );
+			LastLine = line;
+		}
+
+		UnitEnabled = GPU2D.Enabled;
+		DispCnt = GPU2D.DispCnt;
+		LayerEnable = GPU2D.LayerEnable;
+		ForcedBlank = GPU2D.ForcedBlank;
+		Array.Copy( GPU2D.BGCnt, BGCnt, 4 );
+		BlendCnt = GPU2D.BlendCnt;
+		EVA = GPU2D.EVA;
+		EVB = GPU2D.EVB;
+		EVY = GPU2D.EVY;
+
+		if ( layerPreDirty != 0 || LayerConfigDirty )
+			UpdateLayerConfig();
+
+		UpdateScanlineConfig( line );
+
+		UploadVRAM( RenderOp.UploadVramBG, BGVRAM, BGDirty );
+
+		if ( (GPU.PaletteDirty & palmask) != 0 || bgExtPalDirty.CheckRange( 0, 64 ) )
+			UploadBGPalette();
+
+		GPU.PaletteDirty &= ~palmask;
+
+		for ( int layer = 0; layer < 4; layer++ )
+		{
+			if ( (layerPreDirty & (1 << layer)) != 0 && LayerConfig[layer].Type < 6 )
+				Commands.Record( RenderOp.PrerenderLayer, Num, layer, start: LayerConfig[layer].SizeX, count: LayerConfig[layer].SizeY );
+		}
+
+		if ( SpriteDirty )
+		{
+			NumSprites = 0;
+			SpriteUseMosaic = false;
+			UpdateOAM( 0, ScreenHeight );
+
+			UploadOBJPalette();
+
+			if ( HasPrerenderedSprites() )
+				Commands.Record( RenderOp.PrerenderSprites, Num, count: NumSprites );
+
+			LastSpriteLine = line;
+		}
+
+		LayerConfigDirty = false;
+		SpriteDirty = false;
+	}
+
+	private void UpdateBGVRAM()
+	{
+		if ( Num == 0 )
+		{
+			VRAMBitField dirty = GPU.VRAMDirty_ABG.DeriveState( GPU.VRAMMap_ABG, GPU );
+			GPU.MakeVRAMFlat_ABGCoherent( dirty );
+			Array.Copy( dirty.Data, BGDirty.Data, dirty.Data.Length );
+
+			GPU.MakeVRAMFlat_ABGExtPalCoherent( GPU.VRAMDirty_ABGExtPal.DeriveState( GPU.VRAMMap_ABGExtPal, GPU ) );
+			GPU.MakeVRAMFlat_AOBJExtPalCoherent( GPU.VRAMDirty_AOBJExtPal.DeriveState( GPU.VRAMMap_AOBJExtPal, GPU ) );
 		}
 		else
 		{
-			int layer = (int)bank;
-			uint pos = start;
-			for ( uint i = 0; i < len; )
+			VRAMBitField dirty = GPU.VRAMDirty_BBG.DeriveState( GPU.VRAMMap_BBG, GPU );
+			GPU.MakeVRAMFlat_BBGCoherent( dirty );
+			for ( int i = 0; i < BGDirty.Data.Length; i += dirty.Data.Length )
+				Array.Copy( dirty.Data, 0, BGDirty.Data, i, dirty.Data.Length );
+
+			GPU.MakeVRAMFlat_BBGExtPalCoherent( GPU.VRAMDirty_BBGExtPal.DeriveState( GPU.VRAMMap_BBGExtPal, GPU ) );
+			GPU.MakeVRAMFlat_BOBJExtPalCoherent( GPU.VRAMDirty_BOBJExtPal.DeriveState( GPU.VRAMMap_BOBJExtPal, GPU ) );
+		}
+	}
+
+	private bool IsVRAMRangeDirty( int layer )
+	{
+		for ( int r = 0; r < 4; r += 2 )
+		{
+			if ( BGVRAMRange[layer, r] == Unmapped )
+				continue;
+
+			uint start = (BGVRAMRange[layer, r] >> 9) & 0x3FF;
+			uint count = BGVRAMRange[layer, r + 1] >> 9;
+			if ( start + count > 1024 )
 			{
-				uint end = pos + len;
-				if ( end > 4 ) end = 4;
-				int rows = (int)((end - pos) * 64);
-				ReadCaptureToVram( CaptureOutput256Tex, layer, (int)(pos * 64), 256, rows, vram, (int)(pos * 0x8000) );
-				i += end - pos;
-				pos = (pos + (end - pos)) & 3;
+				if ( BGDirty.CheckRange( start, 1024 - start ) || BGDirty.CheckRange( 0, count - (1024 - start) ) )
+					return true;
+			}
+			else if ( BGDirty.CheckRange( start, count ) )
+			{
+				return true;
 			}
 		}
+
+		return false;
 	}
 
-	private void ReadCaptureToVram( Texture tex, int layer, int nativeY, int nativeW, int nativeH, byte[] vram, int vramOffset )
+	private bool UploadVRAM( RenderOp op, byte[] vram, VRAMBitField dirty )
 	{
-		int hw = nativeW * _scale;
-		int hh = nativeH * _scale;
-		int needed = hw * hh * 4;
-		if ( _syncBuf == null || _syncBuf.Length < needed )
-			_syncBuf = new byte[needed];
+		const int BytesPerEntry = 64 * GPU.VRAMDirtyGranularity;
 
-		tex.GetPixels( (0, nativeY * _scale, hw, hh), layer, 0, _syncBuf.AsSpan(), ImageFormat.RGBA8888 );
-
-		int stride = nativeW * 2;
-		for ( int y = 0; y < nativeH; y++ )
+		bool uploaded = false;
+		int entries = vram.Length / BytesPerEntry;
+		for ( int i = 0; i < entries; )
 		{
-			float fy = (y + 0.5f) * _scale - 0.5f;
-			int y0 = (int)fy;
-			float wy = fy - y0;
-			int y1 = y0 + 1; if ( y1 >= hh ) y1 = hh - 1;
-
-			for ( int x = 0; x < nativeW; x++ )
+			if ( dirty.Data[i] == 0 )
 			{
-				float fx = (x + 0.5f) * _scale - 0.5f;
-				int x0 = (int)fx;
-				float wx = fx - x0;
-				int x1 = x0 + 1; if ( x1 >= hw ) x1 = hw - 1;
-
-				int i00 = (y0 * hw + x0) * 4, i10 = (y0 * hw + x1) * 4, i01 = (y1 * hw + x0) * 4, i11 = (y1 * hw + x1) * 4;
-				int r = BilinearByte( i00, i10, i01, i11, 0, wx, wy ) >> 3;
-				int g = BilinearByte( i00, i10, i01, i11, 1, wx, wy ) >> 3;
-				int b = BilinearByte( i00, i10, i01, i11, 2, wx, wy ) >> 3;
-				int a = BilinearByte( i00, i10, i01, i11, 3, wx, wy ) > 0 ? 1 : 0;
-
-				int col = r | (g << 5) | (b << 10) | (a << 15);
-				int dst = (vramOffset + y * stride + x * 2) & 0x1FFFF;
-				vram[dst] = (byte)col;
-				vram[dst + 1] = (byte)(col >> 8);
+				i++;
+				continue;
 			}
-		}
-	}
 
-	private int BilinearByte( int i00, int i10, int i01, int i11, int c, float wx, float wy )
-	{
-		float top = _syncBuf[i00 + c] * (1.0f - wx) + _syncBuf[i10 + c] * wx;
-		float bot = _syncBuf[i01 + c] * (1.0f - wx) + _syncBuf[i11 + c] * wx;
-		return (int)(top * (1.0f - wy) + bot * wy);
-	}
+			int first = i;
+			while ( i < entries && dirty.Data[i] != 0 )
+				i++;
 
-	private Texture _output3D;
-	public void SetOutput3D( Texture tex ) => _output3D = tex;
-
-	private ComputeRenderer2D _swapPeer;
-	public void SetSwapPeer( ComputeRenderer2D p ) => _swapPeer = p;
-
-	private ComputeRenderer3D _render3D;
-	public void SetRenderer3D( ComputeRenderer3D r ) => _render3D = r;
-
-	public bool GpuReady { get; private set; }
-	public CommandList RenderCommandList { get; private set; }
-	public Texture OutputTexture => _output;
-
-	public ComputeRenderer2D( int num, GPU2D gpu2d, GPU gpu, GPU3D gpu3d )
-	{
-		_num = num;
-		_gpu2d = gpu2d;
-		_gpu = gpu;
-		_gpu3d = gpu3d;
-
-		_bgFlatBytes = num == 0 ? 0x80000 : 0x20000;
-		_objFlatBytes = num == 0 ? 0x40000 : 0x20000;
-		_bgVramMask = (num == 0 ? 512 : 128) - 1;
-		_objVramMask = (num == 0 ? 256 : 128) - 1;
-	}
-
-	private static int U( int bytes ) => bytes / 4;
-
-	public void InitGpu( int scale )
-	{
-		DisposeGpu();
-		_scale = Math.Max( 1, scale );
-
-		CreateSnapshots();
-
-		int ow = ScreenW * _scale;
-		int oh = ScreenH * _scale;
-
-		_vramBG = new GpuBuffer<uint>( U( _bgFlatBytes ) );
-		_vramOBJ = new GpuBuffer<uint>( U( _objFlatBytes ) );
-		_palBG = new GpuBuffer<uint>( U( PalBGBytes ) );
-		_palOBJ = new GpuBuffer<uint>( U( PalOBJBytes ) );
-		_bgConfigBuf = new GpuBuffer<sBGConfig>( 4 );
-		_oamConfigBuf = new GpuBuffer<sOAM>( 128 );
-		_rotscaleBuf = new GpuBuffer<Vec4i>( 32 );
-		_scanlineBuf = new GpuBuffer<sScanline>( ScreenH );
-
-		_mosaicBuf = new GpuBuffer<int>( 256 * 16 );
-		_mosaicBuf.SetData( BuildMosaicTable() );
-
-		_vramDisplay = new GpuBuffer<uint>( 0x20000 / 4 );
-
-		for ( int l = 0; l < 4; l++ )
-			_bgLayer[l] = MakeUav( LayerTexSize, LayerTexSize );
-
-		_spriteAtlas = MakeUav( AtlasW, AtlasH );
-		_objColor = MakeUav( ow, oh );
-		_objFlags = MakeUav( ow, oh );
-		_output = MakeUav( ow, oh );
-
-		_captureSrcA = MakeUav( ow, oh );
-		if ( _num == 0 )
-		{
-			CaptureOutput128Tex = MakeUavArray( 128 * _scale, 128 * _scale, 16 );
-			CaptureOutput256Tex = MakeUavArray( 256 * _scale, 256 * _scale, 4 );
-			_captureSrcB = new GpuBuffer<uint>( ScreenW * ScreenH );
+			int offset = first * BytesPerEntry;
+			int bytes = (i - first) * BytesPerEntry;
+			Commands.Record( op, Num, offset: offset / 4, start: Commands.AddWords( vram, offset, bytes ), count: bytes / 4 );
+			uploaded = true;
 		}
 
-		InitShaders();
-		RenderCommandList = new CommandList( $"NDS2D_{_num}" );
-		GpuReady = true;
+		return uploaded;
 	}
 
-	private static Texture MakeUav( int w, int h )
+	private void UploadBGPalette()
 	{
-		return Texture.CreateRenderTarget()
-			.WithSize( w, h )
-			.WithFormat( ImageFormat.RGBA8888 )
-			.WithUAVBinding()
-			.Create();
+		byte[] extPal = Num == 0 ? GPU.VRAMFlat_ABGExtPal : GPU.VRAMFlat_BBGExtPal;
+		int start = Commands.AddWords( GPU.Palette, Num == 0 ? 0 : 0x400, 512 );
+		Commands.AddWords( extPal, 0, (BGPaletteRows - 1) * 512 );
+		Commands.Record( RenderOp.UploadPalBG, Num, start: start, count: BGPaletteRows * 128 );
 	}
 
-	private static Texture MakeUavArray( int w, int h, int count )
+	private void UploadOBJPalette()
 	{
-		return Texture.CreateArray( w, h, count, ImageFormat.RGBA8888 )
-			.WithUAVBinding()
-			.Finish();
+		byte[] extPal = Num == 0 ? GPU.VRAMFlat_AOBJExtPal : GPU.VRAMFlat_BOBJExtPal;
+		int start = Commands.AddWords( GPU.Palette, Num == 0 ? 0x200 : 0x600, 512 );
+		Commands.AddWords( extPal, 0, (OBJPaletteRows - 1) * 512 );
+		Commands.Record( RenderOp.UploadPalOBJ, Num, start: start, count: OBJPaletteRows * 128 );
 	}
 
-	private static int[] BuildMosaicTable()
+	private bool HasPrerenderedSprites()
 	{
-		int[] tab = new int[256 * 16];
-		for ( int m = 0; m < 16; m++ )
+		for ( int i = 0; i < NumSprites; i++ )
 		{
-			int mosx = 0;
-			for ( int x = 0; x < 256; x++ )
+			if ( SpriteConfig[i].Type < 3 )
+				return true;
+		}
+
+		return false;
+	}
+
+	public void DrawSprites( int line )
+	{
+		uint oammask = 1u << Num;
+		bool dirty = false;
+
+		MosaicLine[line] = (int)GPU2D.OBJMosaicLine;
+
+		uint dispcntDiff = GPU2D.DispCnt ^ SpriteDispCnt;
+		SpriteDispCnt = GPU2D.DispCnt;
+		if ( (dispcntDiff & 0x80F000F0) != 0 )
+			dirty = true;
+
+		if ( IsScreenOn() )
+		{
+			VRAMBitField objDirty;
+			if ( Num == 0 )
 			{
-				tab[(m * 256) + x] = mosx;
-				if ( mosx == m )
-					mosx = 0;
-				else
-					mosx++;
+				objDirty = GPU.VRAMDirty_AOBJ.DeriveState( GPU.VRAMMap_AOBJ, GPU );
+				GPU.MakeVRAMFlat_AOBJCoherent( objDirty );
 			}
+			else
+			{
+				objDirty = GPU.VRAMDirty_BOBJ.DeriveState( GPU.VRAMMap_BOBJ, GPU );
+				GPU.MakeVRAMFlat_BOBJCoherent( objDirty );
+			}
+
+			if ( UploadVRAM( RenderOp.UploadVramOBJ, OBJVRAM, objDirty ) )
+				dirty = true;
 		}
-		return tab;
+
+		if ( (GPU.OAMDirty & oammask) != 0 || SpriteConfigDirty )
+		{
+			Array.Copy( GPU.OAM, Num == 0 ? 0 : 0x400, OAM, 0, 0x400 );
+			GPU.OAMDirty &= ~oammask;
+			SpriteConfigDirty = false;
+			dirty = true;
+		}
+
+		if ( dirty )
+			SpriteDirty = true;
 	}
 
-	public void DisposeGpu()
+	public void VBlank()
 	{
-		GpuReady = false;
+		DoRenderSprites( ScreenHeight );
+		RenderScreen( LastLine, ScreenHeight );
 
-		_vramBG?.Dispose();
-		_vramOBJ?.Dispose();
-		_palBG?.Dispose();
-		_palOBJ?.Dispose();
-		_bgConfigBuf?.Dispose();
-		_oamConfigBuf?.Dispose();
-		_rotscaleBuf?.Dispose();
-		_scanlineBuf?.Dispose();
-		_mosaicBuf?.Dispose();
-		_vramDisplay?.Dispose();
-		_vramBG = null;
-		_vramOBJ = null;
-		_palBG = null;
-		_palOBJ = null;
-		_bgConfigBuf = null;
-		_oamConfigBuf = null;
-		_rotscaleBuf = null;
-		_scanlineBuf = null;
-		_mosaicBuf = null;
-		_vramDisplay = null;
+		LastSpriteLine = 0;
+		LastLine = 0;
+	}
 
-		for ( int l = 0; l < 4; l++ )
+	private void DoRenderSprites( int line )
+	{
+		if ( LastSpriteLine >= line )
+			return;
+
+		SpriteSection section = new()
 		{
-			_bgLayer[l]?.Dispose();
-			_bgLayer[l] = null;
+			YStart = LastSpriteLine,
+			YEnd = line,
+			NumSprites = NumSprites,
+			Window = (GPU2D.DispCnt & (1 << 15)) != 0,
+			Mosaic = SpriteUseMosaic,
+			MosaicLines = Commands.Ints.Add( MosaicLine, LastSpriteLine, line - LastSpriteLine )
+		};
+
+		Commands.Record( RenderOp.RenderSprites, Num, Commands.SpriteSections.Add( section ) );
+	}
+
+	private void RenderScreen( int ystart, int yend )
+	{
+		if ( ForcedBlank != 0 || !UnitEnabled )
+		{
+			bool white = UnitEnabled || Num != 0;
+			Commands.Record( RenderOp.FillLayers, Num, white ? 1 : 0, start: ystart, count: yend - ystart );
+			return;
 		}
-		_spriteAtlas?.Dispose();
-		_objColor?.Dispose();
-		_objFlags?.Dispose();
-		_output?.Dispose();
-		_spriteAtlas = null;
-		_objColor = null;
-		_objFlags = null;
-		_output = null;
 
-		_captureSrcA?.Dispose();
-		CaptureOutput128Tex?.Dispose();
-		CaptureOutput256Tex?.Dispose();
-		_captureSrcB?.Dispose();
-		_captureSrcA = null;
-		CaptureOutput128Tex = null;
-		CaptureOutput256Tex = null;
-		_captureSrcB = null;
+		LayerSection section = new()
+		{
+			YStart = ystart,
+			YEnd = yend,
+			Scanlines = Commands.Scanlines.Add( ScanlineConfig, ystart, yend - ystart ),
+			Compositor = GetCompositorConfig()
+		};
 
-		DisposeShaders();
-		RenderCommandList = null;
+		Commands.Record( RenderOp.RenderLayers, Num, Commands.LayerSections.Add( section ) );
 	}
 }

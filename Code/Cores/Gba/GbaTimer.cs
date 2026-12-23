@@ -4,230 +4,123 @@ public class GbaTimerController
 {
 	public Gba Gba { get; }
 	public GbaTimer[] Channels = new GbaTimer[4];
-	public long NextGlobalEvent = long.MaxValue;
 
 	private static readonly int[] PrescaleBits = [0, 6, 8, 10];
-
-	private readonly GbaTimingEvent _event;
 
 	public GbaTimerController( Gba gba )
 	{
 		Gba = gba;
 		for ( int i = 0; i < 4; i++ )
-			Channels[i] = new GbaTimer( i );
-		_event = new GbaTimingEvent( late => Tick( Gba.Cpu.Cycles - late ), 1, "timer" );
+		{
+			int index = i;
+			Channels[i] = new GbaTimer( new GbaTimingEvent( late => Update( index, late ), 0x20 + i, "timer" ) );
+		}
 	}
 
 	public void Reset()
 	{
 		for ( int i = 0; i < 4; i++ )
 			Channels[i].Reset();
-		NextGlobalEvent = long.MaxValue;
 	}
 
-	public void WriteControl( int idx, ushort value )
+	private void Update( int index, long cyclesLate )
 	{
-		value &= 0x00C7;
-		var c = Channels[idx];
-		bool wasEnabled = c.Enabled;
-		bool wasCountUp = c.CountUp;
-		int oldPrescaleBits = c.PrescaleBits;
+		var timer = Channels[index];
+		if ( timer.CountUp )
+			timer.Counter = timer.Reload;
+		else
+			UpdateRegister( index, cyclesLate );
 
-		if ( wasEnabled && !wasCountUp )
+		if ( timer.DoIrq )
+			Gba.Io.RaiseIrq( (GbaIrq)((int)GbaIrq.Timer0 << index), cyclesLate );
+
+		if ( index < 2 )
+			Gba.Audio.OnTimerOverflow( index, cyclesLate );
+
+		if ( index < 3 )
 		{
-			SyncCounter( idx );
+			var next = Channels[index + 1];
+			if ( next.CountUp && next.Enabled )
+			{
+				next.Counter++;
+				if ( next.Counter == 0 )
+					Update( index + 1, cyclesLate );
+			}
 		}
+	}
 
-		c.Control = value;
-		c.Enabled = (value & 0x80) != 0;
-		c.CountUp = idx > 0 && (value & 0x04) != 0;
-		c.DoIrq = (value & 0x40) != 0;
-		c.PrescaleBits = value & 3;
+	private void UpdateRegister( int index, long cyclesLate )
+	{
+		var timer = Channels[index];
+		if ( !timer.Enabled || timer.CountUp )
+			return;
+
+		int prescaleBits = PrescaleBits[timer.PrescaleBits];
+		long tickMask = (1L << prescaleBits) - 1;
+		long currentTime = (Gba.Timing.Now - cyclesLate) & ~tickMask;
+
+		long tickIncrement = (currentTime - timer.LastEvent) >> prescaleBits;
+		timer.LastEvent = currentTime;
+		tickIncrement += timer.Counter;
+		while ( tickIncrement >= 0x10000 )
+			tickIncrement -= 0x10000 - timer.Reload;
+		timer.Counter = (ushort)tickIncrement;
+
+		tickIncrement = (0x10000 - tickIncrement) << prescaleBits;
+		Gba.Timing.Schedule( timer.Event, (currentTime + tickIncrement) & ~tickMask );
+	}
+
+	public ushort ReadCounter( int index )
+	{
+		UpdateRegister( index, 2 );
+		return Channels[index].Counter;
+	}
+
+	public void WriteControl( int index, ushort value )
+	{
+		var timer = Channels[index];
+		UpdateRegister( index, 0 );
+
+		bool wasEnabled = timer.Enabled;
+		bool wasCountUp = timer.CountUp;
+		int oldPrescaleBits = timer.PrescaleBits;
+
+		value &= 0x00C7;
+		timer.Control = value;
+		timer.PrescaleBits = value & 3;
+		timer.CountUp = index > 0 && (value & 0x04) != 0;
+		timer.DoIrq = (value & 0x40) != 0;
+		timer.Enabled = (value & 0x80) != 0;
 
 		bool reschedule = false;
-
-		if ( wasEnabled != c.Enabled )
+		if ( wasEnabled != timer.Enabled )
 		{
 			reschedule = true;
-			if ( c.Enabled )
-			{
-				c.Counter = c.Reload;
-			}
+			if ( timer.Enabled )
+				timer.Counter = timer.Reload;
 		}
-		else if ( wasCountUp != c.CountUp )
-		{
-			reschedule = true;
-		}
-		else if ( c.PrescaleBits != oldPrescaleBits )
+		else if ( wasCountUp != timer.CountUp || oldPrescaleBits != timer.PrescaleBits )
 		{
 			reschedule = true;
 		}
 
-		if ( reschedule )
+		if ( !reschedule )
+			return;
+
+		Gba.Timing.Deschedule( timer.Event );
+		if ( timer.Enabled && !timer.CountUp )
 		{
-			c.NextOverflowCycle = long.MaxValue;
-			if ( c.Enabled && !c.CountUp )
-			{
-				int bits = PrescaleBits[c.PrescaleBits];
-				long tickMask = (1L << bits) - 1;
-				c.LastEvent = Gba.Cpu.InstructionStartCycles & ~tickMask;
-				ScheduleOverflow( c );
-			}
-			RecalcGlobalEvent();
-		}
-	}
-
-	public void RecalcGlobalEvent()
-	{
-		long min = long.MaxValue;
-		for ( int i = 0; i < 4; i++ )
-		{
-			var ch = Channels[i];
-			if ( ch.Enabled && !ch.CountUp && ch.NextOverflowCycle < min )
-				min = ch.NextOverflowCycle;
-		}
-		NextGlobalEvent = min;
-
-		if ( min == long.MaxValue )
-			Gba.Timing.Deschedule( _event );
-		else
-			Gba.Timing.Schedule( _event, min );
-	}
-
-	private void ScheduleOverflow( GbaTimer c )
-	{
-		int bits = PrescaleBits[c.PrescaleBits];
-		long tickMask = (1L << bits) - 1;
-		long ticksToOverflow = (long)(0x10000 - c.Counter) << bits;
-		c.NextOverflowCycle = (c.LastEvent & ~tickMask) + ticksToOverflow;
-	}
-
-	private void SyncCounter( int idx )
-	{
-		var c = Channels[idx];
-		if ( !c.Enabled || c.CountUp ) return;
-
-		int bits = PrescaleBits[c.PrescaleBits];
-		long tickMask = (1L << bits) - 1;
-		long currentCycle = Gba.Cpu.InstructionStartCycles & ~tickMask;
-		long ticks = (currentCycle - c.LastEvent) >> bits;
-		c.LastEvent = currentCycle;
-
-		long total = c.Counter + ticks;
-		int reload = c.Reload;
-		int range = 0x10000 - reload;
-
-		while ( total >= 0x10000 )
-		{
-			if ( range <= 0 ) { total = reload; break; }
-			total -= range;
-		}
-
-		c.Counter = (ushort)total;
-	}
-
-	public ushort GetCounter( int idx )
-	{
-		var c = Channels[idx];
-		if ( !c.Enabled || c.CountUp ) return c.Counter;
-
-		int bits = PrescaleBits[c.PrescaleBits];
-		long tickMask = (1L << bits) - 1;
-		long adjustedCycle = (Gba.Cpu.InstructionStartCycles - 2) & ~tickMask;
-		long ticks = (adjustedCycle - c.LastEvent) >> bits;
-
-		int result = c.Counter + (int)ticks;
-
-		int reload = c.Reload;
-		int range = 0x10000 - reload;
-		while ( result >= 0x10000 )
-		{
-			if ( range <= 0 ) { result = reload; break; }
-			result -= range;
-		}
-
-		return (ushort)(result & 0xFFFF);
-	}
-
-	public void Tick( long eventWhen )
-	{
-		long now = Gba.Cpu.Cycles;
-
-		for ( int i = 0; i < 4; i++ )
-		{
-			var c = Channels[i];
-			if ( !c.Enabled || c.CountUp ) continue;
-
-			while ( eventWhen >= c.NextOverflowCycle )
-			{
-				long overflowCycle = c.NextOverflowCycle;
-				c.Counter = c.Reload;
-				c.LastEvent = overflowCycle;
-
-				int bits = PrescaleBits[c.PrescaleBits];
-				long ticksToOverflow = (long)(0x10000 - c.Counter) << bits;
-				if ( ticksToOverflow <= 0 ) ticksToOverflow = 1;
-				c.NextOverflowCycle = overflowCycle + ticksToOverflow;
-
-				if ( c.DoIrq )
-				{
-					int late = (int)(now - overflowCycle);
-					Gba.Io.RaiseIrq( (GbaIrq)(1 << (3 + i)), late );
-				}
-
-				if ( i <= 1 )
-				{
-					Gba.Audio.OnTimerOverflow( i );
-				}
-
-				if ( i < 3 )
-				{
-					var next = Channels[i + 1];
-					if ( next.Enabled && next.CountUp )
-					{
-						int cascadeLate = (int)(now - overflowCycle);
-						IncrementCascade( i + 1, cascadeLate );
-					}
-				}
-			}
-		}
-
-		RecalcGlobalEvent();
-	}
-
-	private void IncrementCascade( int idx, int late )
-	{
-		var c = Channels[idx];
-		c.Counter++;
-		if ( c.Counter == 0 )
-		{
-			c.Counter = c.Reload;
-
-			if ( c.DoIrq )
-			{
-				Gba.Io.RaiseIrq( (GbaIrq)(1 << (3 + idx)), late );
-			}
-
-			if ( idx <= 1 )
-			{
-				Gba.Audio.OnTimerOverflow( idx );
-			}
-
-			if ( idx < 3 )
-			{
-				var next = Channels[idx + 1];
-				if ( next.Enabled && next.CountUp )
-				{
-					IncrementCascade( idx + 1, late );
-				}
-			}
+			long tickMask = (1L << PrescaleBits[timer.PrescaleBits]) - 1;
+			timer.LastEvent = Gba.Timing.Now & ~tickMask;
+			UpdateRegister( index, 0 );
 		}
 	}
 }
 
 public class GbaTimer
 {
-	public int Index;
+	public GbaTimingEvent Event { get; }
+
 	public ushort Reload;
 	public ushort Counter;
 	public ushort Control;
@@ -238,11 +131,10 @@ public class GbaTimer
 	public int PrescaleBits;
 
 	public long LastEvent;
-	public long NextOverflowCycle = long.MaxValue;
 
-	public GbaTimer( int index )
+	public GbaTimer( GbaTimingEvent timingEvent )
 	{
-		Index = index;
+		Event = timingEvent;
 	}
 
 	public void Reset()
@@ -251,6 +143,5 @@ public class GbaTimer
 		Enabled = CountUp = DoIrq = false;
 		PrescaleBits = 0;
 		LastEvent = 0;
-		NextOverflowCycle = long.MaxValue;
 	}
 }

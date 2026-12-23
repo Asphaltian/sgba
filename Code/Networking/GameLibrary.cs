@@ -1,57 +1,42 @@
+using System.Threading.Tasks;
+
 namespace Emulotl;
 
 public static class GameLibrary
 {
-	private static readonly HashSet<string> WirelessAdapterGameCodes =
-	[
-		"BPR", // Pokémon FireRed
-		"BPG", // Pokémon LeafGreen
-		"BPE", // Pokémon Emerald
-		// You can add more as needed through a PR, I'm too lazy to research any further
-	];
+	[SkipHotload]
+	private static readonly string[] WirelessAdapterGameCodes = ["BPR", "BPG", "BPE"];
 
 	public static bool UsesWirelessAdapter( string gameCode )
 	{
-		if ( string.IsNullOrEmpty( gameCode ) || gameCode.Length < 3 )
+		if ( string.IsNullOrEmpty( gameCode ) )
 			return false;
 
-		return WirelessAdapterGameCodes.Contains( gameCode[..3] );
+		foreach ( string code in WirelessAdapterGameCodes )
+		{
+			if ( gameCode.StartsWith( code, StringComparison.OrdinalIgnoreCase ) )
+				return true;
+		}
+
+		return false;
 	}
 
 	public static SessionMode DetectMode( string gameCode ) =>
 		UsesWirelessAdapter( gameCode ) ? SessionMode.WirelessAdapter : SessionMode.LinkCable;
 
-	public static GameEntry FindMatch( string sha1, string gameCode )
+	public static async Task<GameEntry> FindMatchAsync( string sha1, string gameCode )
 	{
-		List<GameEntry> games;
-		try { games = GameEntry.Discover(); }
-		catch ( Exception e ) { Log.Warning( $"[Emulotl] GameEntry.Discover failed: {e.Message}" ); return null; }
+		var candidates = GameEntry.Discover()
+			.Where( game => string.Equals( game.GameCode, gameCode ?? string.Empty, StringComparison.OrdinalIgnoreCase ) )
+			.ToList();
 
-		if ( !string.IsNullOrEmpty( sha1 ) )
+		foreach ( GameEntry game in candidates )
 		{
-			foreach ( var game in games )
-			{
-				if ( string.Equals( ComputeSha1( game ), sha1, StringComparison.OrdinalIgnoreCase ) )
-					return game;
-			}
+			GameHashes hashes = await GameHasher.ComputeAsync( game );
+			if ( string.Equals( hashes?.Sha1, sha1, StringComparison.OrdinalIgnoreCase ) )
+				return game;
 		}
 
-		if ( !string.IsNullOrEmpty( gameCode ) )
-			return games.FirstOrDefault( game => string.Equals( game.GameCode, gameCode, StringComparison.OrdinalIgnoreCase ) );
-
-		return null;
-	}
-
-	public static string ComputeSha1( GameEntry game )
-	{
-		try
-		{
-			var bytes = game.FileSystem.ReadAllBytes( game.Path ).ToArray();
-			return Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( bytes ) );
-		}
-		catch
-		{
-			return string.Empty;
-		}
+		return string.IsNullOrEmpty( gameCode ) ? null : candidates.FirstOrDefault();
 	}
 }

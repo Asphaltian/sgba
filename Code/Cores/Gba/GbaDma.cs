@@ -2,8 +2,7 @@ namespace Emulotl.Gba;
 
 public class GbaDmaController
 {
-	private static readonly uint[] SrcMask = [0x07FFFFFEu, 0x0FFFFFFEu, 0x0FFFFFFEu, 0x0FFFFFFEu];
-	private static readonly uint[] DstMask = [0x07FFFFFEu, 0x07FFFFFEu, 0x07FFFFFEu, 0x0FFFFFFEu];
+	private const int CompletePending = unchecked((int)0x80000000);
 	private static readonly int[] OffsetDir = [1, -1, 0, 1];
 
 	public Gba Gba { get; }
@@ -12,6 +11,7 @@ public class GbaDmaController
 	public int ActiveDma = -1;
 	public bool CpuBlocked;
 	public int PerformingDma;
+	public uint BlockPc;
 
 	private readonly GbaTimingEvent _event;
 
@@ -20,13 +20,7 @@ public class GbaDmaController
 		Gba = gba;
 		for ( int i = 0; i < 4; i++ )
 			Channels[i] = new GbaDma( i );
-		_event = new GbaTimingEvent( OnDmaEvent, 7, "dma" );
-	}
-
-	private void OnDmaEvent( long late )
-	{
-		if ( ActiveDma >= 0 )
-			Gba.Cpu.Cycles += ServiceUnit();
+		_event = new GbaTimingEvent( OnDmaEvent, 0x40, "dma" );
 	}
 
 	public void Reset()
@@ -36,324 +30,301 @@ public class GbaDmaController
 		ActiveDma = -1;
 		CpuBlocked = false;
 		PerformingDma = 0;
+		BlockPc = 0;
 	}
 
-	public void WriteControl( int ch, ushort value )
+	public void WriteControl( int channel, ushort value )
 	{
-		var c = Channels[ch];
-		bool wasEnabled = (c.Reg & 0x8000) != 0;
+		var dma = Channels[channel];
+		bool wasEnabled = dma.Enabled;
 
-		value &= ch < 3 ? unchecked((ushort)0xF7E0) : unchecked((ushort)0xFFE0);
-		c.Reg = value;
+		dma.Reg = (ushort)(value & (channel < 3 ? 0xF7E0 : 0xFFE0));
 
-		uint width = (uint)(2 << ((value >> 10) & 1));
-		RecalculateOffsets( c, ch, width, value );
+		uint width = dma.Width;
+		if ( dma.Source >= GbaConstants.RomBase && dma.Source < GbaConstants.SramBase )
+			dma.SourceOffset = (int)width;
+		else
+			dma.SourceOffset = OffsetDir[dma.SourceControl] * (int)width;
+		dma.DestOffset = OffsetDir[dma.DestControl] * (int)width;
 
-		if ( (value & 0x0800) != 0 )
+		if ( (dma.Reg & 0x0800) != 0 )
 			EmuLog.Write( LogCategory.Dma, LogLevel.Stub, "DRQ not implemented" );
 
-		if ( wasEnabled || (value & 0x8000) == 0 )
+		if ( wasEnabled || !dma.Enabled )
 			return;
 
-		c.NextSource = c.Source & SrcMask[ch];
-		c.NextDest = c.Dest & DstMask[ch];
-		c.DestInvalid = ch < 3 && c.Dest >= 0x08000000;
+		dma.NextSource = dma.Source;
+		dma.NextDest = dma.Dest;
+		dma.ReloadCount();
 
-		c.Reload();
+		if ( (dma.NextSource & (width - 1)) != 0 )
+			EmuLog.Write( LogCategory.Dma, LogLevel.GameError, "Misaligned DMA source address: 0x{0:X8}", dma.NextSource );
+		if ( (dma.NextDest & (width - 1)) != 0 )
+			EmuLog.Write( LogCategory.Dma, LogLevel.GameError, "Misaligned DMA destination address: 0x{0:X8}", dma.NextDest );
 
-		if ( (c.NextSource & (width - 1)) != 0 && EmuLog.FilterTest( LogCategory.Dma, LogLevel.GameError ) )
-			EmuLog.Write( LogCategory.Dma, LogLevel.GameError, $"Misaligned DMA source address: 0x{c.NextSource:X8}" );
-		if ( (c.NextDest & (width - 1)) != 0 && EmuLog.FilterTest( LogCategory.Dma, LogLevel.GameError ) )
-			EmuLog.Write( LogCategory.Dma, LogLevel.GameError, $"Misaligned DMA destination address: 0x{c.NextDest:X8}" );
+		if ( EmuLog.FilterTest( LogLevel.Info ) )
+			EmuLog.Write( LogCategory.Dma, LogLevel.Info, $"Starting DMA {channel} 0x{dma.NextSource:X8} -> 0x{dma.NextDest:X8} ({dma.Reg:X4}:{dma.Count & 0xFFFF:X4})" );
 
-		if ( EmuLog.FilterTest( LogCategory.Dma, LogLevel.Info ) )
-			EmuLog.Write( LogCategory.Dma, LogLevel.Info,
-				$"Starting DMA {ch} 0x{c.NextSource:X8} -> 0x{c.NextDest:X8} ({c.Reg:X4}:{c.Count:X4})" );
+		dma.NextSource &= ~(width - 1);
+		dma.NextDest &= ~(width - 1);
 
-		c.NextSource &= ~(width - 1);
-		c.NextDest &= ~(width - 1);
-
-		int timing = (value >> 12) & 3;
-		if ( timing == 0 )
+		if ( dma.Timing == GbaDmaTiming.Now )
 		{
-			c.NextCount = c.Count;
-			c.When = Gba.Cpu.InstructionStartCycles + 3;
-			c.IsFirstUnit = true;
+			dma.NextCount = dma.Count;
+			dma.When = Gba.Timing.Now + 3;
 			Update();
 		}
-		else if ( timing == 3 && ch == 0 )
-		{
-			EmuLog.Write( LogCategory.Dma, LogLevel.Warn, "Discarding invalid DMA0 scheduling" );
-		}
 	}
 
-	private void RecalculateOffsets( GbaDma c, int ch, uint width, ushort control )
-	{
-		uint src = c.Source & SrcMask[ch];
-		if ( src >= 0x08000000 && src < 0x0E000000 )
-			c.SourceOffset = (int)width;
-		else
-			c.SourceOffset = OffsetDir[(control >> 7) & 3] * (int)width;
+	public void RunHblank( long cycles ) => RunTiming( GbaDmaTiming.Hblank, cycles );
+	public void RunVblank( long cycles ) => RunTiming( GbaDmaTiming.Vblank, cycles );
 
-		c.DestOffset = OffsetDir[(control >> 5) & 3] * (int)width;
-	}
-
-	public void OnHBlank( long cyclesLate = 0 ) => TriggerByTiming( 2, cyclesLate );
-	public void OnVBlank( long cyclesLate = 0 ) => TriggerByTiming( 1, cyclesLate );
-
-	private void TriggerByTiming( int timing, long cyclesLate )
+	private void RunTiming( GbaDmaTiming timing, long cycles )
 	{
 		bool found = false;
 		for ( int i = 0; i < 4; i++ )
 		{
-			var c = Channels[i];
-			if ( (c.Reg & 0x8000) == 0 ) continue;
-			if ( ((c.Reg >> 12) & 3) != timing ) continue;
+			var dma = Channels[i];
+			if ( !dma.Enabled || dma.Timing != timing )
+				continue;
 
-			c.When = Gba.Cpu.Cycles + 3 - cyclesLate;
-			if ( c.NextCount == 0 )
-			{
-				c.NextCount = c.Count;
-				c.IsFirstUnit = true;
-			}
+			dma.When = Gba.Timing.Now + 3 + cycles;
+			if ( dma.NextCount == 0 )
+				dma.NextCount = dma.Count;
 			found = true;
 		}
 
-		if ( found ) Update();
+		if ( found )
+			Update();
 	}
 
-	public void OnDisplayStart( long cyclesLate = 0 )
+	public void RunDisplayStart( long cycles )
 	{
-		var c = Channels[3];
-		if ( (c.Reg & 0x8000) == 0 ) return;
-		if ( ((c.Reg >> 12) & 3) != 3 ) return;
+		var dma = Channels[3];
+		if ( !dma.Enabled || dma.Timing != GbaDmaTiming.Custom )
+			return;
 
-		c.When = Gba.Cpu.Cycles + 3 - cyclesLate;
-		if ( c.NextCount == 0 )
-		{
-			c.NextCount = c.Count;
-			c.IsFirstUnit = true;
-		}
+		dma.When = Gba.Timing.Now + 3 + cycles;
+		if ( dma.NextCount == 0 )
+			dma.NextCount = dma.Count;
 		Update();
 	}
 
-	public void OnFifo( int channel )
+	public void RunFifo( int channel, long cyclesLate )
 	{
-		if ( channel != 1 && channel != 2 ) return;
-		var c = Channels[channel];
-		if ( (c.Reg & 0x8000) == 0 ) return;
-		if ( ((c.Reg >> 12) & 3) != 3 ) return;
+		var dma = Channels[channel];
+		if ( dma.Timing != GbaDmaTiming.Custom )
+			return;
 
-		c.When = Gba.Cpu.Cycles;
-		c.NextCount = 4;
-		c.IsFirstUnit = true;
-		c.Reg = (ushort)((c.Reg & ~0x0060) | 0x0040 | 0x0400);
-		c.DestOffset = 0;
+		dma.When = Gba.Timing.Now - cyclesLate;
+		dma.NextCount = 4;
+		RecalculateCycles();
+
+		dma.Reg = (ushort)((dma.Reg & ~0x0060) | 0x0040 | 0x0400);
+		dma.DestOffset = 0;
+		if ( dma.SourceOffset > 0 )
+			dma.SourceOffset = 4;
+		else if ( dma.SourceOffset < 0 )
+			dma.SourceOffset = -4;
+
+		Gba.Audio.SetFifoDmaSource( dma.Dest, channel );
+		Update();
+	}
+
+	private void OnDmaEvent( long cyclesLate )
+	{
+		int number = ActiveDma;
+		var dma = Channels[number];
+
+		if ( dma.NextCount == dma.Count )
+			dma.When = Gba.Timing.Now;
+
+		if ( (dma.NextCount & 0xFFFFF) != 0 )
+		{
+			Service( number, dma );
+			return;
+		}
+
+		dma.NextCount = 0;
+		bool noRepeat = (dma.Reg & 0x0200) == 0;
+		noRepeat |= dma.Timing == GbaDmaTiming.Now;
+		noRepeat |= number == 3 && dma.Timing == GbaDmaTiming.Custom && Gba.Video.VCount == GbaConstants.VisibleLines + 1;
+		if ( noRepeat )
+		{
+			dma.Reg &= 0x7FFF;
+			Gba.Memory.Io[(0xBA + number * 12) >> 1] &= 0x7FE0;
+		}
+		else
+			dma.ReloadCount();
+
+		if ( dma.DestControl == 3 )
+			dma.NextDest = dma.Dest;
+
+		if ( (dma.Reg & 0x4000) != 0 )
+			Gba.Io.RaiseIrq( (GbaIrq)((int)GbaIrq.Dma0 << number), cyclesLate );
+
 		Update();
 	}
 
 	public void Update()
 	{
-		int best = -1;
-		long bestTime = long.MaxValue;
+		long leastTime = long.MaxValue;
+		ActiveDma = -1;
 
 		for ( int i = 0; i < 4; i++ )
 		{
-			var c = Channels[i];
-			if ( (c.Reg & 0x8000) != 0 && c.NextCount > 0 && c.When < bestTime )
+			var dma = Channels[i];
+			if ( dma.Enabled && dma.NextCount != 0 && (ActiveDma == -1 || dma.When < leastTime) )
 			{
-				bestTime = c.When;
-				best = i;
+				leastTime = dma.When;
+				ActiveDma = i;
 			}
 		}
 
-		ActiveDma = best;
-		if ( best < 0 )
+		if ( ActiveDma >= 0 )
 		{
-			CpuBlocked = false;
-			Gba.Timing.Deschedule( _event );
+			BlockPc = Gba.Cpu.FetchPc;
+			Gba.Timing.Schedule( _event, leastTime );
 		}
 		else
 		{
-			Gba.Timing.Schedule( _event, bestTime );
+			CpuBlocked = false;
 		}
 	}
 
-	public int ServiceUnit()
+	private void Service( int number, GbaDma dma )
 	{
-		int number = ActiveDma;
-		var ch = Channels[number];
-
-		uint width = (uint)(2 << ((ch.Reg >> 10) & 1));
-		uint source = ch.NextSource;
-		uint dest = ch.NextDest;
-		int srcRegion = (int)(source >> 24) & 0xF;
-		int dstRegion = (int)(dest >> 24) & 0xF;
+		uint width = dma.Width;
+		uint source = dma.NextSource;
+		uint dest = dma.NextDest;
+		int sourceRegion = (int)(source >> 24);
+		int destRegion = (int)(dest >> 24);
+		int cycles = 2;
 
 		CpuBlocked = true;
 		PerformingDma = 1 | (number << 1);
-		Gba.Cpu.InstructionStartCycles = Gba.Cpu.Cycles;
 
-		int cycles = 2 + CalculateAccessCycles( ch, width, srcRegion, dstRegion, source );
-		ch.When = Gba.Cpu.Cycles + cycles;
+		var memory = Gba.Memory;
+		if ( dma.Count == dma.NextCount )
+		{
+			if ( width == 4 )
+			{
+				cycles += memory.WaitstatesNonseq32[sourceRegion] + memory.WaitstatesNonseq32[destRegion];
+				dma.Cycles = memory.WaitstatesSeq32[sourceRegion] + memory.WaitstatesSeq32[destRegion];
+			}
+			else
+			{
+				if ( source >= GbaConstants.EwramBase )
+					dma.Latch = memory.Load32( source );
+				cycles += memory.WaitstatesNonseq16[sourceRegion] + memory.WaitstatesNonseq16[destRegion];
+				dma.Cycles = memory.WaitstatesSeq16[sourceRegion] + memory.WaitstatesSeq16[destRegion];
+			}
+		}
+		else
+		{
+			cycles += dma.Cycles;
+		}
+		dma.When += cycles;
 
-		TransferUnit( ch, width, source, dest, srcRegion, dstRegion );
-		AdvanceAddresses( ch, width, source, dest, srcRegion, dstRegion );
+		if ( width == 4 )
+		{
+			if ( source >= GbaConstants.EwramBase )
+				dma.Latch = memory.Load32( source );
+			memory.Store32( dest, dma.Latch );
+			Gba.Cpu.OpenBusPrefetch = dma.Latch;
+		}
+		else
+		{
+			if ( sourceRegion == 0xD && Gba.Savedata.IsEeprom )
+			{
+				dma.Latch = Gba.Savedata.ReadEEPROM();
+				dma.Latch |= dma.Latch << 16;
+			}
+			else if ( source >= GbaConstants.EwramBase )
+			{
+				dma.Latch = memory.Load16( source );
+				dma.Latch |= dma.Latch << 16;
+			}
 
-		ch.NextCount--;
+			if ( destRegion == 0xD )
+			{
+				Gba.Savedata.WriteEEPROM( (ushort)dma.Latch, dma.NextCount );
+			}
+			else
+			{
+				memory.Store16( dest, (ushort)(dma.Latch >> (int)(8 * (dest & 2))) );
+			}
+
+			Gba.Cpu.OpenBusPrefetch = (dma.Latch & 0xFFFF) | (dma.Latch << 16);
+		}
+
+		dma.NextSource += (uint)dma.SourceOffset;
+		dma.NextDest += (uint)dma.DestOffset;
+
+		int nextSourceRegion = (int)(dma.NextSource >> 24);
+		int nextDestRegion = (int)(dma.NextDest >> 24);
+		if ( sourceRegion != nextSourceRegion || destRegion != nextDestRegion )
+		{
+			if ( dma.NextSource >= GbaConstants.RomBase && dma.NextSource < GbaConstants.SramBase )
+				dma.SourceOffset = (int)width;
+			else
+				dma.SourceOffset = OffsetDir[dma.SourceControl] * (int)width;
+
+			UpdateSequentialCycles( dma );
+		}
+		dma.NextCount--;
+
 		PerformingDma = 0;
 
 		for ( int i = 0; i < 4; i++ )
 		{
-			if ( i == number ) continue;
 			var other = Channels[i];
-			if ( (other.Reg & 0x8000) != 0 && other.NextCount > 0 && other.When < ch.When )
-				other.When = ch.When;
+			if ( other.Enabled && other.NextCount != 0 && other.When < dma.When )
+				other.When = dma.When;
 		}
 
-		if ( ch.NextCount == 0 )
-			cycles += CompleteTransfer( ch, number, width, srcRegion, dstRegion );
+		if ( dma.NextCount == 0 )
+		{
+			dma.NextCount = CompletePending;
+			if ( sourceRegion < 8 || destRegion < 8 )
+				dma.When += 2;
+		}
 
 		Update();
-		return cycles;
 	}
 
-	private int CalculateAccessCycles( GbaDma ch, uint width, int srcRegion, int dstRegion, uint source )
+	public void RecalculateCycles()
 	{
-		if ( ch.IsFirstUnit )
+		for ( int i = 0; i < 4; i++ )
 		{
-			ch.When = Gba.Cpu.Cycles;
-			ch.IsFirstUnit = false;
-
-			if ( width == 4 )
-			{
-				ch.Cycles = Gba.Memory.WaitstatesSeq32[srcRegion] + Gba.Memory.WaitstatesSeq32[dstRegion];
-				return Gba.Memory.WaitstatesNonseq32[srcRegion] + Gba.Memory.WaitstatesNonseq32[dstRegion];
-			}
-
-			if ( source >= 0x02000000 )
-				ch.Latch = Gba.Memory.Load32( source );
-
-			ch.Cycles = Gba.Memory.WaitstatesSeq16[srcRegion] + Gba.Memory.WaitstatesSeq16[dstRegion];
-			return Gba.Memory.WaitstatesNonseq16[srcRegion] + Gba.Memory.WaitstatesNonseq16[dstRegion];
+			if ( Channels[i].Enabled )
+				UpdateSequentialCycles( Channels[i] );
 		}
-
-		return ch.Cycles;
 	}
 
-	private void TransferUnit( GbaDma ch, uint width, uint source, uint dest, int srcRegion, int dstRegion )
+	private void UpdateSequentialCycles( GbaDma dma )
 	{
-		if ( width == 4 )
-		{
-			if ( source >= 0x02000000 )
-				ch.Latch = Gba.Memory.Load32( source );
-			if ( !ch.DestInvalid )
-				Gba.Memory.Store32( dest, ch.Latch );
-			Gba.Cpu.OpenBusPrefetch = ch.Latch;
-		}
-		else
-		{
-			ReadHalfword( ch, source, srcRegion );
-
-			if ( dstRegion == 0xD && Gba.Savedata.Type == SavedataType.Eeprom )
-				Gba.Savedata.WriteEEPROM( (ushort)(ch.Latch >> (8 * (int)(dest & 2))), ch.NextCount );
-			else if ( !ch.DestInvalid )
-				Gba.Memory.Store16( dest, (ushort)(ch.Latch >> (8 * (int)(dest & 2))) );
-
-			Gba.Cpu.OpenBusPrefetch = (ch.Latch & 0xFFFF) | (ch.Latch << 16);
-		}
+		int sourceRegion = (int)(dma.NextSource >> 24) & 0xF;
+		int destRegion = (int)(dma.NextDest >> 24) & 0xF;
+		int[] waitstates = dma.Width == 4 ? Gba.Memory.WaitstatesSeq32 : Gba.Memory.WaitstatesSeq16;
+		dma.Cycles = waitstates[sourceRegion] + waitstates[destRegion];
 	}
+}
 
-	private void ReadHalfword( GbaDma ch, uint source, int srcRegion )
-	{
-		if ( srcRegion == 0xD && Gba.Savedata.Type == SavedataType.Eeprom )
-		{
-			uint hw = Gba.Savedata.ReadEEPROM();
-			ch.Latch = hw | (hw << 16);
-		}
-		else if ( source >= 0x02000000 )
-		{
-			uint hw = Gba.Memory.Load16( source );
-			ch.Latch = hw | (hw << 16);
-		}
-	}
-
-	private void AdvanceAddresses( GbaDma ch, uint width, uint source, uint dest, int srcRegion, int dstRegion )
-	{
-		ch.NextSource += (uint)ch.SourceOffset;
-		ch.NextDest += (uint)ch.DestOffset;
-
-		int newSrcRegion = (int)(ch.NextSource >> 24) & 0xF;
-		int newDstRegion = (int)(ch.NextDest >> 24) & 0xF;
-		if ( newSrcRegion == srcRegion && newDstRegion == dstRegion )
-			return;
-
-		if ( ch.NextSource >= 0x08000000 && ch.NextSource < 0x0E000000 )
-			ch.SourceOffset = (int)width;
-		else
-			ch.SourceOffset = OffsetDir[(ch.Reg >> 7) & 3] * (int)width;
-
-		if ( width == 4 )
-			ch.Cycles = Gba.Memory.WaitstatesSeq32[newSrcRegion] + Gba.Memory.WaitstatesSeq32[newDstRegion];
-		else
-			ch.Cycles = Gba.Memory.WaitstatesSeq16[newSrcRegion] + Gba.Memory.WaitstatesSeq16[newDstRegion];
-	}
-
-	private int CompleteTransfer( GbaDma ch, int number, uint width, int srcRegion, int dstRegion )
-	{
-		int extraCycles = 0;
-
-		if ( srcRegion < 8 || dstRegion < 8 )
-		{
-			ch.When += 2;
-
-			bool otherPending = false;
-			for ( int i = 0; i < 4; i++ )
-			{
-				if ( i == number ) continue;
-				if ( (Channels[i].Reg & 0x8000) != 0 && Channels[i].NextCount > 0 )
-				{
-					otherPending = true;
-					break;
-				}
-			}
-
-			if ( !otherPending )
-				extraCycles = 2;
-		}
-
-		bool repeat = (ch.Reg & 0x0200) != 0;
-		int timing = (ch.Reg >> 12) & 3;
-		bool noRepeat = !repeat || timing == 0;
-
-		if ( !noRepeat && number == 3 && timing == 3 &&
-			 Gba.Video.VCount == GbaConstants.VisibleLines + 1 )
-			noRepeat = true;
-
-		if ( noRepeat )
-		{
-			ch.Reg &= unchecked((ushort)~0x8000);
-		}
-		else
-		{
-			ch.Reload();
-		}
-
-		if ( ((ch.Reg >> 5) & 3) == 3 )
-		{
-			ch.NextDest = ch.Dest & DstMask[number];
-		}
-
-		if ( (ch.Reg & 0x4000) != 0 )
-			Gba.Io.RaiseIrq( (GbaIrq)(1 << (8 + number)) );
-
-		return extraCycles;
-	}
+public enum GbaDmaTiming
+{
+	Now,
+	Vblank,
+	Hblank,
+	Custom
 }
 
 public class GbaDma
 {
-	public int Index;
+	private static readonly uint[] SourceMask = [0x07FFFFFEu, 0x0FFFFFFEu, 0x0FFFFFFEu, 0x0FFFFFFEu];
+	private static readonly uint[] DestMask = [0x07FFFFFEu, 0x07FFFFFEu, 0x07FFFFFEu, 0x0FFFFFFEu];
+
+	public int Index { get; }
 	public ushort SrcLow, SrcHigh;
 	public ushort DstLow, DstHigh;
 	public ushort CntLo;
@@ -367,34 +338,29 @@ public class GbaDma
 
 	public long When;
 	public int Cycles;
-	public bool IsFirstUnit;
 
 	public int SourceOffset;
 	public int DestOffset;
-	public bool DestInvalid;
 
-	public uint Source => (uint)(SrcLow | (SrcHigh << 16));
-	public uint Dest => (uint)(DstLow | (DstHigh << 16));
-
-	public void Reload()
-	{
-		int count = CntLo;
-		if ( Index == 3 )
-		{
-			if ( count == 0 ) count = 0x10000;
-		}
-		else
-		{
-			count &= 0x3FFF;
-			if ( count == 0 ) count = 0x4000;
-		}
-		Count = count;
-	}
+	public uint Source => (uint)(SrcLow | (SrcHigh << 16)) & SourceMask[Index];
+	public uint Dest => (uint)(DstLow | (DstHigh << 16)) & DestMask[Index];
+	public bool Enabled => (Reg & 0x8000) != 0;
+	public uint Width => (Reg & 0x0400) != 0 ? 4u : 2u;
+	public int SourceControl => (Reg >> 7) & 3;
+	public int DestControl => (Reg >> 5) & 3;
+	public GbaDmaTiming Timing => (GbaDmaTiming)((Reg >> 12) & 3);
 
 	public GbaDma( int index )
 	{
 		Index = index;
-		Count = index == 3 ? 0x10000 : 0x4000;
+		Reset();
+	}
+
+	public void ReloadCount()
+	{
+		Count = Index == 3 ? CntLo : CntLo & 0x3FFF;
+		if ( Count == 0 )
+			Count = Index == 3 ? 0x10000 : 0x4000;
 	}
 
 	public void Reset()
@@ -406,8 +372,6 @@ public class GbaDma
 		Latch = 0;
 		When = 0;
 		Cycles = 0;
-		IsFirstUnit = false;
 		SourceOffset = DestOffset = 0;
-		DestInvalid = false;
 	}
 }

@@ -1,0 +1,13 @@
+.home-clock
+{
+	position: absolute;
+	top: 52px;
+	right: 56px;
+	height: 40px;
+	align-items: center;
+	font-size: 30px;
+	font-weight: 500;
+	color: rgba( 255, 255, 255, 0.94 );
+	white-space: nowrap;
+	z-index: 6;
+}

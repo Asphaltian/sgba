@@ -23,12 +23,7 @@ public partial class ArmCore
 	public long Cycles;
 	public long InstructionStartCycles;
 	public bool Halted;
-	public bool IrqPending;
 	public uint OpenBusPrefetch;
-
-	public uint[] PcTrace = new uint[128];
-	public bool[] PcTraceThumb = new bool[64];
-	public int PcTraceIndex;
 
 	public bool CrashDetected;
 	public uint CrashPc;
@@ -41,7 +36,8 @@ public partial class ArmCore
 	private uint _prefetch0;
 	private uint _prefetch1;
 	private bool _prefetchFlushed = true;
-	private bool _pipelineCyclesPrecharged;
+
+	public int ActiveRegion { get; internal set; }
 
 	public Gba Gba { get; }
 	private readonly GbaMemory Memory;
@@ -63,10 +59,8 @@ public partial class ArmCore
 		ThumbMode = false;
 		PrivilegeMode = PrivilegeMode.System;
 		Halted = false;
-		IrqPending = false;
-		_prefetchFlushed = true;
-		_pipelineCyclesPrecharged = false;
-		Cycles = 0;
+		_prefetchFlushed = false;
+		AdvanceTo( 0 );
 
 		for ( int i = 0; i < 6; i++ )
 		{
@@ -92,90 +86,80 @@ public partial class ArmCore
 
 		IrqDisable = false;
 		FiqDisable = false;
-		Gprs[15] = 0x08000000;
-
-		Gprs[15] &= ~3u;
-		_prefetch0 = Memory.Load32( Gprs[15] );
-		Gprs[15] += 4;
-		_prefetch1 = Memory.Load32( Gprs[15] );
-		Gprs[15] += 4;
-		Memory.LastPrefetchedPc = 0;
-		_prefetchFlushed = false;
+		ActiveRegion = 0;
+		_prefetch1 = Memory.Load32( 4 );
+		Gprs[15] = GbaConstants.RomBase;
+		FlushPipeline();
+		AdvanceTo( 0 );
 	}
 
-	public void Run( long targetCycles )
+	public uint FetchPc
 	{
-		if ( CrashDetected )
+		get
 		{
-			Cycles = targetCycles;
-			return;
+			if ( InstructionStartCycles != Cycles )
+				return Gprs[15];
+
+			return Gprs[15] - (ThumbMode ? 2u : 4u);
 		}
+	}
 
-		if ( Halted )
-			return;
+	public void AdvanceTo( long cycles )
+	{
+		Cycles = cycles;
+		InstructionStartCycles = cycles;
+	}
 
-		while ( Cycles < targetCycles && Cycles < Gba.Timing.NextEvent )
+	public void Run()
+	{
+		var timing = Gba.Timing;
+		while ( Cycles < timing.NextEvent && !Halted && !Gba.Io.LockstepBlocked )
 		{
-			if ( Gba.Io.LockstepBlocked )
+			uint instrAddr = ThumbMode ? Gprs[15] - 4 : Gprs[15] - 8;
+			if ( !IsExecutableAddress( instrAddr ) )
+			{
+				if ( !CrashDetected )
+				{
+					CrashDetected = true;
+					CrashPc = instrAddr;
+					CrashCpsr = GetCpsrRaw();
+					CrashRegs = [.. Gprs];
+					CrashThumb = ThumbMode;
+				}
+				AdvanceTo( timing.NextEvent );
 				return;
+			}
+
+			InstructionStartCycles = Cycles;
+
+			if ( ThumbMode )
+				ExecuteThumb();
+			else
+				ExecuteArm();
 
 			if ( _prefetchFlushed )
-			{
 				FlushPipeline();
-				_prefetchFlushed = false;
-			}
-			else if ( IrqPending && !IrqDisable )
-			{
-				RaiseIrq();
-				IrqPending = false;
-				FlushPipeline();
-				_prefetchFlushed = false;
-			}
-			else
-			{
-				uint instrAddr = ThumbMode ? Gprs[15] - 4 : Gprs[15] - 8;
-
-				if ( !IsExecutableAddress( instrAddr ) )
-				{
-					if ( !CrashDetected )
-					{
-						CrashDetected = true;
-						CrashPc = instrAddr;
-						CrashCpsr = GetCpsrRaw();
-						CrashRegs = new uint[16];
-						Array.Copy( Gprs, CrashRegs, 16 );
-						CrashThumb = ThumbMode;
-					}
-					Cycles = targetCycles;
-					return;
-				}
-
-				InstructionStartCycles = Cycles;
-
-				if ( ThumbMode )
-					ExecuteThumb();
-				else
-					ExecuteArm();
-
-				if ( _prefetchFlushed )
-					PrechargePipelineCycles();
-			}
-
-			if ( Halted || CrashDetected )
-				return;
 		}
+
+		InstructionStartCycles = Cycles;
 	}
 
 	private static bool IsExecutableAddress( uint addr )
 	{
 		int region = (int)(addr >> 24);
 		return region == 0x00 || region == 0x02 || region == 0x03 ||
-			   (region >= 0x08 && region <= 0x0D);
+			   (region >= 0x05 && region <= 0x0D);
 	}
 
 	public void FlushPipeline()
 	{
+		_prefetchFlushed = false;
 		Memory.LastPrefetchedPc = 0;
+
+		int region = (int)(Gprs[15] >> 24);
+		if ( ActiveRegion == 0 && region != 0 )
+			Memory.BiosPrefetch = _prefetch1;
+		ActiveRegion = region & 0xF;
 
 		if ( ThumbMode )
 		{
@@ -184,45 +168,30 @@ public partial class ArmCore
 			Gprs[15] += 2;
 			_prefetch1 = Memory.Load16( Gprs[15] );
 			Gprs[15] += 2;
+			Cycles += 2 + Memory.WaitstatesNonseq16[ActiveRegion] + Memory.WaitstatesSeq16[ActiveRegion];
 		}
 		else
 		{
-			Gprs[15] &= ~3u;
+			Gprs[15] &= ~1u;
 			_prefetch0 = Memory.Load32( Gprs[15] );
 			Gprs[15] += 4;
 			_prefetch1 = Memory.Load32( Gprs[15] );
 			Gprs[15] += 4;
+			Cycles += 2 + Memory.WaitstatesNonseq32[ActiveRegion] + Memory.WaitstatesSeq32[ActiveRegion];
 		}
-
-		if ( !_pipelineCyclesPrecharged )
-		{
-			int region = (int)((Gprs[15] >> 24) & 0xF);
-			if ( ThumbMode )
-				Cycles += 2 + Memory.WaitstatesNonseq16[region] + Memory.WaitstatesSeq16[region];
-			else
-				Cycles += 2 + Memory.WaitstatesNonseq32[region] + Memory.WaitstatesSeq32[region];
-		}
-
-		_pipelineCyclesPrecharged = false;
 	}
 
-	public void PrechargePipelineCycles()
+	public void UpdateOpenBus()
 	{
-		if ( _pipelineCyclesPrecharged )
-			return;
-
-		int region = (int)((Gprs[15] >> 24) & 0xF);
-		if ( ThumbMode )
-			Cycles += 2 + Memory.WaitstatesNonseq16[region] + Memory.WaitstatesSeq16[region];
-		else
-			Cycles += 2 + Memory.WaitstatesNonseq32[region] + Memory.WaitstatesSeq32[region];
-
-		_pipelineCyclesPrecharged = true;
+		OpenBusPrefetch = ThumbMode ? _prefetch1 | (_prefetch1 << 16) : _prefetch1;
 	}
 
 	public uint LoadBadValue()
 	{
-		uint value = OpenBusPrefetch;
+		if ( Gba.Dma.PerformingDma != 0 || Gprs[15] - Gba.Dma.BlockPc == (ThumbMode ? 2u : 4u) )
+			return OpenBusPrefetch;
+
+		uint value = _prefetch1;
 
 		if ( ThumbMode )
 		{
@@ -259,18 +228,24 @@ public partial class ArmCore
 
 	public void SerializePipeline( BinaryWriter w )
 	{
-		w.Write( _prefetchFlushed );
-		w.Write( _pipelineCyclesPrecharged );
+		w.Write( false );
+		w.Write( false );
 		w.Write( _prefetch0 );
 		w.Write( _prefetch1 );
 	}
 
 	public void DeserializePipeline( BinaryReader r )
 	{
-		_prefetchFlushed = r.ReadBoolean();
-		_pipelineCyclesPrecharged = r.ReadBoolean();
+		bool flushed = r.ReadBoolean();
+		bool precharged = r.ReadBoolean();
 		_prefetch0 = r.ReadUInt32();
 		_prefetch1 = r.ReadUInt32();
+		ActiveRegion = (int)((Gprs[15] - (ThumbMode ? 2u : 4u)) >> 24) & 0xF;
+
+		long cycles = Cycles;
+		if ( flushed )
+			FlushPipeline();
+		AdvanceTo( precharged ? cycles : Cycles );
 	}
 
 	public void RaiseIrq()
@@ -282,8 +257,73 @@ public partial class ArmCore
 		IrqDisable = true;
 		ThumbMode = false;
 		Gprs[15] = GbaConstants.BaseIrq;
-		_prefetchFlushed = true;
+		FlushPipeline();
+		AdvanceTo( Cycles );
 		Halted = false;
+	}
+
+	private void RaiseUndefined( uint opcode )
+	{
+		if ( ThumbMode && (opcode & 0xFFC0) == 0xE800 )
+		{
+			EmuLog.Write( LogCategory.Core, LogLevel.Info, "Hit Wii U VC opcode: {0:x8}", opcode );
+			return;
+		}
+
+		EmuLog.Write( LogCategory.Core, LogLevel.Warn, "Illegal opcode: {0:x8}", opcode );
+
+		uint savedCpsr = GetCpsrRaw();
+		SetPrivilegeMode( PrivilegeMode.Undefined );
+		SetSpsr( savedCpsr );
+		Gprs[14] = Gprs[15] - (ThumbMode ? 2u : 4u);
+		IrqDisable = true;
+		ThumbMode = false;
+		Gprs[15] = GbaConstants.BaseUndef;
+		_prefetchFlushed = true;
+	}
+
+	public void RaiseSwi()
+	{
+		uint savedCpsr = GetCpsrRaw();
+		SetPrivilegeMode( PrivilegeMode.Supervisor );
+		SetSpsr( savedCpsr );
+		Gprs[14] = Gprs[15] - (ThumbMode ? 2u : 4u);
+		IrqDisable = true;
+		ThumbMode = false;
+		Gprs[15] = GbaConstants.BaseSwi;
+		_prefetchFlushed = true;
+	}
+
+	public void JumpToEwramSwi()
+	{
+		RaiseSwi();
+		FlushPipeline();
+
+		Push( Gprs[14] );
+		Push( Gprs[12] );
+		Push( Gprs[11] );
+
+		Gprs[11] = GetSpsr();
+		Push( Gprs[11] );
+
+		Gprs[11] = (Gprs[11] & 0x80) | (uint)PrivilegeMode.System;
+		SetCpsr( Gprs[11] );
+
+		Push( Gprs[14] );
+		Push( Gprs[2] );
+
+		Gprs[14] = 0xA4;
+		Gprs[12] = 0x02002040;
+		Gprs[15] = 0x02002040;
+		long cycles = Cycles;
+		FlushPipeline();
+		Cycles = cycles;
+	}
+
+	private void Push( uint value )
+	{
+		Gprs[13] -= 4;
+		Memory.Store32( Gprs[13], value );
 	}
 
 	public uint GetCpsrRaw()
@@ -306,7 +346,6 @@ public partial class ArmCore
 		FlagZ = (cpsr & 0x40000000) != 0;
 		FlagC = (cpsr & 0x20000000) != 0;
 		FlagV = (cpsr & 0x10000000) != 0;
-		bool wasIrqDisabled = IrqDisable;
 		IrqDisable = (cpsr & 0x80) != 0;
 		FiqDisable = (cpsr & 0x40) != 0;
 		ThumbMode = (cpsr & 0x20) != 0;
@@ -391,43 +430,6 @@ public partial class ArmCore
 	public void SetSpsr( uint value )
 	{
 		_bankedSPSRs[(int)SelectBank( PrivilegeMode )] = value;
-	}
-
-	private uint GetUserReg( int reg )
-	{
-		if ( PrivilegeMode == PrivilegeMode.User || PrivilegeMode == PrivilegeMode.System )
-			return Gprs[reg];
-
-		if ( reg >= 8 && reg <= 12 && PrivilegeMode == PrivilegeMode.FIQ )
-			return _bankedRegisters[(int)RegisterBank.None][reg - 6];
-
-		if ( reg == 13 || reg == 14 )
-			return _bankedRegisters[(int)RegisterBank.None][reg - 13];
-
-		return Gprs[reg];
-	}
-
-	private void SetUserReg( int reg, uint value )
-	{
-		if ( PrivilegeMode == PrivilegeMode.User || PrivilegeMode == PrivilegeMode.System )
-		{
-			Gprs[reg] = value;
-			return;
-		}
-
-		if ( reg >= 8 && reg <= 12 && PrivilegeMode == PrivilegeMode.FIQ )
-		{
-			_bankedRegisters[(int)RegisterBank.None][reg - 6] = value;
-			return;
-		}
-
-		if ( reg == 13 || reg == 14 )
-		{
-			_bankedRegisters[(int)RegisterBank.None][reg - 13] = value;
-			return;
-		}
-
-		Gprs[reg] = value;
 	}
 
 	private void SetLogicFlags( uint result, bool carry )

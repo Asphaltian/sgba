@@ -5,21 +5,11 @@
 	height: 260px;
 	flex-shrink: 0;
 	flex-grow: 0;
+	border-radius: 14px;
 	overflow: visible;
 	cursor: pointer;
 
-	.all-card-ring
-	{
-		position: absolute;
-		left: 0;
-		top: 0;
-		width: 260px;
-		height: 260px;
-		border-radius: 14px;
-		z-index: 1;
-		overflow: visible;
-		pointer-events: none;
-	}
+	&.selected { z-index: 1000; }
 
 	.all-card-face
 	{
@@ -29,31 +19,8 @@
 		width: 260px;
 		height: 260px;
 		border-radius: 14px;
-		background-color: #d9dde3;
-		background-size: 100% 100%;
-		background-position: center;
-		background-repeat: no-repeat;
-		overflow: hidden;
 		box-shadow: 0 4px 10px rgba( 0, 0, 0, 0.18 );
 		z-index: 2;
-
-		&.is-missing
-		{
-			align-items: center;
-			justify-content: center;
-			background-image: linear-gradient( to bottom, #9c9da2 0%, #38393d 100% );
-
-			.missing-icon-disc
-			{
-				width: 129px;
-				height: 129px;
-			}
-
-			.missing-icon
-			{
-				font-size: 73px;
-			}
-		}
 	}
 
 	&.selected .all-card-face
@@ -73,7 +40,7 @@
 		border-radius: 14px;
 		align-items: center;
 		justify-content: center;
-		background-color: rgba( 255, 255, 255, 0.98 );
+		background-color: #ffffff;
 		box-shadow: 0 4px 12px rgba( 0, 0, 0, 0.14 );
 		z-index: 3;
 		overflow: visible;
@@ -124,7 +91,6 @@
 		font-family: Poppins;
 		font-size: 30px;
 		font-weight: 400;
-		line-height: 38px;
 		color: #1f76ad;
 		white-space: nowrap;
 		text-align: center;

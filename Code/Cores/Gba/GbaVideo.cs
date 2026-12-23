@@ -79,33 +79,39 @@ public partial class GbaVideo : IVideoOutput
 	public GbaVideo( Gba gba )
 	{
 		Gba = gba;
-		_event = new GbaTimingEvent( OnVideoEvent, 4, "video" );
+		_event = new GbaTimingEvent( OnVideoEvent, 8, "video" );
 	}
 
 	private void OnVideoEvent( long late )
 	{
-		long when = Gba.Cpu.Cycles - late;
-
 		if ( _nextIsHBlank )
 		{
-			StartHBlank( late );
 			_nextIsHBlank = false;
-			Gba.Timing.Schedule( _event, when + GbaConstants.VideoHBlankLength );
+			Gba.Timing.ScheduleIn( _event, GbaConstants.VideoHBlankLength - late );
+			StartHBlank( late );
 		}
 		else
 		{
-			StartHDraw( late );
 			_nextIsHBlank = true;
-			Gba.Timing.Schedule( _event, when + GbaConstants.VideoHDrawLength );
+			Gba.Timing.ScheduleIn( _event, GbaConstants.VideoHDrawLength - late );
+			StartHDraw( late );
 		}
 	}
 
-	internal void ScheduleEventForLoad()
+	internal long NextEvent => _event.When;
+
+	internal void ScheduleEventForLoad( long? when = null )
 	{
-		bool inHBlank = (DispStat & 0x0002) != 0;
-		_nextIsHBlank = !inHBlank;
-		long phaseLength = inHBlank ? GbaConstants.VideoHBlankLength : GbaConstants.VideoHDrawLength;
-		Gba.Timing.Schedule( _event, Gba.Cpu.Cycles + phaseLength );
+		_nextIsHBlank = (DispStat & 0x0002) == 0;
+		StallMask = _nextIsHBlank && VCount < GbaConstants.VisibleLines ? CalculateStallMask() : 0;
+		long phaseLength = _nextIsHBlank ? GbaConstants.VideoHDrawLength : GbaConstants.VideoHBlankLength;
+		Gba.Timing.Schedule( _event, when ?? Gba.Timing.Now + phaseLength );
+	}
+
+	public void SkipBios()
+	{
+		VCount = 0x7E;
+		Gba.Timing.ScheduleIn( _event, 117 );
 	}
 
 	private static ushort CleanWindowRange( ushort value, int limit )
@@ -131,6 +137,7 @@ public partial class GbaVideo : IVideoOutput
 		VCount = 0;
 		Dot = 0;
 		DispCnt = 0;
+		StallMask = 0;
 		DispStat = 0;
 		Array.Clear( BgCnt );
 		Array.Clear( BgHOfs );
@@ -160,7 +167,7 @@ public partial class GbaVideo : IVideoOutput
 		_oamMax = 0;
 
 		_nextIsHBlank = true;
-		Gba.Timing.Schedule( _event, Gba.Cpu.Cycles + GbaConstants.VideoHDrawLength );
+		Gba.Timing.ScheduleIn( _event, GbaConstants.VideoHDrawLength );
 	}
 
 	public void WriteDispCnt( ushort value )
@@ -240,13 +247,13 @@ public partial class GbaVideo : IVideoOutput
 		DispStat |= 0x0002;
 
 		if ( VCount < GbaConstants.VisibleLines )
-			Gba.Dma.OnHBlank( cyclesLate );
+			Gba.Dma.RunHblank( -cyclesLate );
 
 		if ( VCount >= 2 && VCount < GbaConstants.VisibleLines + 2 )
-			Gba.Dma.OnDisplayStart( cyclesLate );
+			Gba.Dma.RunDisplayStart( -cyclesLate );
 
 		if ( (DispStat & 0x0010) != 0 )
-			Gba.Io.RaiseIrq( GbaIrq.HBlank, (int)cyclesLate - 6 );
+			Gba.Io.RaiseIrq( GbaIrq.HBlank, cyclesLate - 6 );
 
 		if ( VCount < GbaConstants.VisibleLines )
 		{
@@ -265,67 +272,100 @@ public partial class GbaVideo : IVideoOutput
 				}
 			}
 		}
+
+		StallMask = 0;
 	}
 
 	public void StartHDraw( long cyclesLate )
 	{
-		DispStat &= unchecked((ushort)~0x0002);
 		VCount++;
-
-		if ( VCount == GbaConstants.VisibleLines )
-		{
-			DispStat |= 0x0001;
-			if ( (DispStat & 0x0008) != 0 )
-				Gba.Io.RaiseIrq( GbaIrq.VBlank, (int)cyclesLate );
-			Gba.Dma.OnVBlank( cyclesLate );
-			Gba.Io.WirelessAdapter.FrameUpdate();
-
-			SnapshotVram();
-			CommitFrame();
-
-			_oamDirty = true;
-			_oamBatchOffset = 0;
-			_oamMax = 0;
-
-			BgX[0] = BgRefX[0];
-			BgY[0] = BgRefY[0];
-			BgX[1] = BgRefX[1];
-			BgY[1] = BgRefY[1];
-
-			_firstAffine = -1;
-			_lastDrawnY = -1;
-			for ( int i = 0; i < 4; i++ )
-			{
-				if ( _enabledAtY[i] < int.MaxValue )
-					_enabledAtY[i] = 0;
-			}
-			_oldCharBase[0] = (uint)((BgCnt[2] >> 2) & 3) * 0x4000u;
-			_oldCharBase[1] = (uint)((BgCnt[3] >> 2) & 3) * 0x4000u;
-			_oldCharBaseFirstY[0] = 0;
-			_oldCharBaseFirstY[1] = 0;
-		}
-		else if ( VCount == GbaConstants.VideoVerticalTotalPixels )
-		{
+		if ( VCount == GbaConstants.VideoVerticalTotalPixels )
 			VCount = 0;
-			Gba.FrameCounter++;
-			Gba.TotalCycles += GbaConstants.VideoTotalLength;
-		}
 
-		if ( VCount == GbaConstants.VideoVerticalTotalPixels - 1 )
-		{
-			DispStat &= unchecked((ushort)~0x0001);
-		}
+		if ( VCount < GbaConstants.VisibleLines )
+			StallMask = CalculateStallMask();
 
-		int lyc = (DispStat >> 8) & 0xFF;
-		if ( VCount == lyc )
+		DispStat &= 0xFFFD;
+		if ( VCount == DispStat >> 8 )
 		{
 			DispStat |= 0x0004;
 			if ( (DispStat & 0x0020) != 0 )
-				Gba.Io.RaiseIrq( GbaIrq.VCounter, (int)cyclesLate );
+				Gba.Io.RaiseIrq( GbaIrq.VCounter, cyclesLate );
 		}
 		else
 		{
-			DispStat &= unchecked((ushort)~0x0004);
+			DispStat &= 0xFFFB;
 		}
+
+		switch ( VCount )
+		{
+			case GbaConstants.VisibleLines:
+				DispStat |= 0x0001;
+				FinishFrame();
+				Gba.Dma.RunVblank( -cyclesLate );
+				if ( (DispStat & 0x0008) != 0 )
+					Gba.Io.RaiseIrq( GbaIrq.VBlank, cyclesLate );
+				Gba.Io.WirelessAdapter.FrameUpdate();
+				Gba.FrameCounter++;
+				Gba.TotalCycles += GbaConstants.VideoTotalLength;
+				Gba.Interrupt();
+				break;
+			case GbaConstants.VideoVerticalTotalPixels - 1:
+				DispStat &= 0xFFFE;
+				break;
+		}
+	}
+
+	public int StallMask { get; private set; }
+
+	private int CalculateStallMask()
+	{
+		if ( (DispCnt & 0x0080) != 0 )
+			return 0;
+
+		int mode = DispCnt & 7;
+		int mask = 0;
+		int textLayers = mode switch { 0 => 4, 1 => 2, _ => 0 };
+		for ( int i = 0; i < textLayers; i++ )
+		{
+			if ( (DispCnt & (0x0100 << i)) != 0 )
+				mask |= ((BgCnt[i] & 0x0080) != 0 ? 0x010 : 0x011) << i;
+		}
+
+		bool bg2 = (DispCnt & 0x0400) != 0;
+		if ( mode is 1 or 2 && bg2 )
+			mask |= GbaMemory.VideoStallA2;
+		if ( mode == 2 && (DispCnt & 0x0800) != 0 )
+			mask |= GbaMemory.VideoStallA3;
+		if ( mode is 3 or 4 or 5 && bg2 )
+			mask |= GbaMemory.VideoStallB;
+		return mask;
+	}
+
+	private void FinishFrame()
+	{
+		SnapshotVram();
+		CommitFrame();
+
+		_oamDirty = true;
+		_oamBatchOffset = 0;
+		_oamMax = 0;
+
+		BgX[0] = BgRefX[0];
+		BgY[0] = BgRefY[0];
+		BgX[1] = BgRefX[1];
+		BgY[1] = BgRefY[1];
+
+		_firstAffine = -1;
+		_lastDrawnY = -1;
+		for ( int i = 0; i < 4; i++ )
+		{
+			if ( _enabledAtY[i] < int.MaxValue )
+				_enabledAtY[i] = 0;
+		}
+		_oldCharBase[0] = (uint)((BgCnt[2] >> 2) & 3) * 0x4000u;
+		_oldCharBase[1] = (uint)((BgCnt[3] >> 2) & 3) * 0x4000u;
+		_oldCharBaseFirstY[0] = 0;
+		_oldCharBaseFirstY[1] = 0;
 	}
 }

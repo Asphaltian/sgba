@@ -109,13 +109,13 @@ public sealed partial class GPU
 			if ( oldstart == dstoff && oldsize == size )
 				continue;
 
-			NDS.Render2DA.SyncVRAMCapture( dstbank, oldstart, oldsize, (oldflags & CBFlag_Complete) != 0 );
+			NDS.Renderer.SyncVRAMCapture( dstbank, oldstart, oldsize, (oldflags & CBFlag_Complete) != 0 );
 			VRAMCBFlagsClear( dstbank, oldstart );
 		}
 
 		ushort newval = (ushort)(CBFlag_IsCapture | dstoff | (dstbank << 2) | (len << 4) | (size << 6));
 		VRAMCBFlagsSet( dstbank, dstoff, newval );
-		NDS.Render2DA.AllocCapture( dstbank, dstoff, size );
+		NDS.Renderer.AllocCapture( dstbank, dstoff, size );
 	}
 
 	public void CheckCaptureEnd()
@@ -136,6 +136,47 @@ public sealed partial class GPU
 		VRAMCBFlagsOr( dstbank, dstoff, CBFlag_Complete );
 	}
 
+	public void SyncVRAM_LCDC( uint addr, bool write )
+	{
+		uint bank = (addr >> 17) & 0x7;
+		if ( bank >= 4 ) return;
+
+		if ( (VRAMMap_LCDC & (1u << (int)bank)) != 0 )
+			SyncVRAMCaptureBlock( (addr >> 15) & 0xF, write );
+	}
+
+	public void SyncVRAM_ABG( uint addr, bool write )
+	{
+		uint mask = VRAMMap_ABG[(addr >> 14) & 0x1F];
+		addr = (addr >> 15) & 0x3;
+		if ( (mask & (1 << 0)) != 0 ) SyncVRAMCaptureBlock( (0 << 2) | addr, write );
+		if ( (mask & (1 << 1)) != 0 ) SyncVRAMCaptureBlock( (1 << 2) | addr, write );
+		if ( (mask & (1 << 2)) != 0 ) SyncVRAMCaptureBlock( (2 << 2) | addr, write );
+		if ( (mask & (1 << 3)) != 0 ) SyncVRAMCaptureBlock( (3 << 2) | addr, write );
+	}
+
+	public void SyncVRAM_AOBJ( uint addr, bool write )
+	{
+		uint mask = VRAMMap_AOBJ[(addr >> 14) & 0xF];
+		addr = (addr >> 15) & 0x3;
+		if ( (mask & (1 << 0)) != 0 ) SyncVRAMCaptureBlock( (0 << 2) | addr, write );
+		if ( (mask & (1 << 1)) != 0 ) SyncVRAMCaptureBlock( (1 << 2) | addr, write );
+	}
+
+	public void SyncVRAM_BBG( uint addr, bool write )
+	{
+		uint mask = VRAMMap_BBG[(addr >> 14) & 0x7];
+		addr = (addr >> 15) & 0x3;
+		if ( (mask & (1 << 2)) != 0 ) SyncVRAMCaptureBlock( (2 << 2) | addr, write );
+	}
+
+	public void SyncVRAM_BOBJ( uint addr, bool write )
+	{
+		uint mask = VRAMMap_BOBJ[(addr >> 14) & 0x7];
+		addr = (addr >> 15) & 0x3;
+		if ( (mask & (1 << 3)) != 0 ) SyncVRAMCaptureBlock( (3 << 2) | addr, write );
+	}
+
 	public void SyncVRAMCaptureBlock( uint block, bool write )
 	{
 		ushort flags = VRAMCaptureBlockFlags[(int)block];
@@ -152,7 +193,7 @@ public sealed partial class GPU
 			return;
 		}
 
-		NDS.Render2DA.SyncVRAMCapture( bank, start, len, (flags & CBFlag_Complete) != 0 );
+		NDS.Renderer.SyncVRAMCapture( bank, start, len, (flags & CBFlag_Complete) != 0 );
 
 		if ( write )
 			VRAMCBFlagsClear( bank, start );
@@ -174,7 +215,7 @@ public sealed partial class GPU
 			uint start = (uint)(flags & 0x3);
 			uint len = (uint)((flags >> 6) & 0x3);
 
-			NDS.Render2DA.SyncVRAMCapture( bank, start, len, (flags & CBFlag_Complete) != 0 );
+			NDS.Renderer.SyncVRAMCapture( bank, start, len, (flags & CBFlag_Complete) != 0 );
 			VRAMCBFlagsClear( bank, start );
 		}
 	}

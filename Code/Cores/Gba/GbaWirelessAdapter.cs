@@ -79,7 +79,8 @@ public sealed class GbaWirelessAdapter
 	private const uint ConnFailed = 0x02000000;
 	private const uint ConnCompleteFail = 0x01000000;
 
-	private const uint NetHeaderMagic = 0x52465531; // "RFU1"
+	private const uint NetHeaderMagic = 0x52465531;
+	private const uint HandshakeStart = 0x494E;
 
 	private const int BroadcastAnnounceFrames = 30;
 	private const int MaxPeers = 32;
@@ -95,14 +96,14 @@ public sealed class GbaWirelessAdapter
 
 	private struct TxBuffer
 	{
-		public uint[] Data; // [23]
+		public uint[] Data;
 		public byte Length;
 	}
 
 	private struct HostInboxSlot
 	{
 		public uint Length;
-		public byte[] Data; // [HostPacketSize]
+		public byte[] Data;
 	}
 
 	private struct HostClientSlot
@@ -117,14 +118,14 @@ public sealed class GbaWirelessAdapter
 	{
 		public ushort DeviceId;
 		public byte BroadcastTtl;
-		public uint[] BroadcastData; // [6]
-		public HostClientSlot[] Clients; // [MaxClients]
+		public uint[] BroadcastData;
+		public HostClientSlot[] Clients;
 	}
 
 	private struct ClientInboxSlot
 	{
 		public ushort Length;
-		public byte[] Data; // [ClientPacketSize]
+		public byte[] Data;
 	}
 
 	private struct ClientState
@@ -132,7 +133,7 @@ public sealed class GbaWirelessAdapter
 		public ushort DeviceId;
 		public ushort SlotNumber;
 		public ushort HostId;
-		public ClientInboxSlot[] Queue; // [ClientQueueSize]
+		public ClientInboxSlot[] Queue;
 	}
 
 	private struct PeerBroadcast
@@ -140,7 +141,7 @@ public sealed class GbaWirelessAdapter
 		public bool Valid;
 		public byte Ttl;
 		public ushort DeviceId;
-		public uint[] Data; // [6]
+		public uint[] Data;
 	}
 
 	public Gba Gba { get; }
@@ -272,7 +273,7 @@ public sealed class GbaWirelessAdapter
 		{
 			case ComState.Reset:
 				reply = 0;
-				if ( (sentValue & 0xFFFF) == 0x494E ) // "NI"
+				if ( (sentValue & 0xFFFF) == HandshakeStart )
 					SpiState = ComState.Handshake;
 				break;
 

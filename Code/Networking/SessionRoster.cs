@@ -5,7 +5,6 @@ public sealed class SessionRoster
 	private readonly Connection[] _slots;
 	private readonly Dictionary<Guid, int> _slotByConn = [];
 	private readonly List<SessionPlayer> _players;
-	private readonly Dictionary<Guid, bool> _ready = [];
 	private int _localSlot = -1;
 
 	public SessionRoster( int capacity )
@@ -16,15 +15,11 @@ public sealed class SessionRoster
 
 	public int SlotCount => _slots.Length;
 	public int PlayerCount => _players.Count;
-	public int LocalSlot => _localSlot;
 	public IReadOnlyList<SessionPlayer> Players => _players;
 	public SessionPlayer LocalPlayer => _localSlot >= 0 ? _players.FirstOrDefault( p => p.Slot == _localSlot ) : null;
 
 	public Connection ConnectionAt( int slot ) => slot >= 0 && slot < _slots.Length ? _slots[slot] : null;
 	public bool TryGetSlot( Guid connId, out int slot ) => _slotByConn.TryGetValue( connId, out slot );
-
-	public void SetReady( Guid connId, bool ready ) => _ready[connId] = ready;
-	public void RemoveReady( Guid connId ) => _ready.Remove( connId );
 
 	public int AssignSlot( Connection conn, int cap )
 	{
@@ -105,8 +100,7 @@ public sealed class SessionRoster
 				continue;
 
 			_slotByConn[conn.Id] = i;
-			var ready = conn.IsHost || _ready.GetValueOrDefault( conn.Id );
-			_players.Add( new SessionPlayer( conn, i ) { Ready = ready } );
+			_players.Add( new SessionPlayer( conn, i ) );
 			if ( conn.Id == localId )
 				_localSlot = i;
 		}
@@ -180,7 +174,6 @@ public sealed class SessionRoster
 			w.Write( conn.Id.ToByteArray() );
 			w.Write( conn.SteamId );
 			w.Write( conn.IsHost );
-			w.Write( conn.IsHost || _ready.GetValueOrDefault( conn.Id ) );
 			w.Write( conn.DisplayName ?? string.Empty );
 		}
 		return ms.ToArray();
@@ -206,13 +199,12 @@ public sealed class SessionRoster
 				var id = new Guid( r.ReadBytes( 16 ) );
 				ulong steamId = r.ReadUInt64();
 				bool isHost = r.ReadBoolean();
-				bool ready = r.ReadBoolean();
 				string name = r.ReadString();
 
 				if ( slot < 0 || slot >= _slots.Length )
 					continue;
 
-				var player = new SessionPlayer( slot, id, steamId, name, isHost, ready );
+				var player = new SessionPlayer( slot, id, steamId, name, isHost );
 				_slots[slot] = player.Connection;
 				_slotByConn[id] = slot;
 				_players.Add( player );
@@ -231,7 +223,6 @@ public sealed class SessionRoster
 		Array.Clear( _slots, 0, _slots.Length );
 		_slotByConn.Clear();
 		_players.Clear();
-		_ready.Clear();
 		_localSlot = -1;
 	}
 }

@@ -1,1081 +1,308 @@
-@using System.Threading.Tasks
-
 @namespace Emulotl
 
 @inherits PanelComponent
 
-<root class="@RootClass">
-	<div class="home-screen">
-		<HomeBackdrop Current=@_currentBackdrop Previous=@_previousBackdrop PreviousOpacity=@PreviousBackdropOpacity />
+<root>
+	@if ( _allSoftwareOpen )
+	{
+		<div class="all-software-screen">
+			<div class="page-title">#allsoftware.title</div>
+			<div class="page-rule top" />
+			<div class="page-rule bottom" />
 
-		@if (ToastVisible)
-		{
-			<HomeToast Title=@_toast.Title Message=@_toast.Message Icon=@_toast.Icon ColorClass=@_toast.ColorClass InlineStyle=@ToastStyle />
-		}
-
-		@if (_allSoftwareOpen)
-		{
-			<div class="all-software-screen">
-				<div class="all-software-rule top" />
-				<div class="all-software-rule bottom" />
-
-				<div class="all-software-scroll" @ref=AllSoftwareScroll>
-					<div class="all-software-grid" style="@AllSoftwareGridStyle">
-					@foreach (var gridItem in AllSoftwareGridItems)
+			<div class="all-software-scroll" @ref=AllSoftwareScroll>
+				<div class="all-software-grid" style="@AllSoftwareGridStyle">
+					@foreach ( var item in AllSoftwareVisibleItems )
 					{
-						Texture gridCover = null;
-						if (gridItem.Game != null)
-							_boxArt.TryGetValue(gridItem.Game.Path, out gridCover);
-
-						<AllSoftwareCard @key="gridItem.Key"
-							Game=@gridItem.Game
-							Cover=@gridCover
-							Selected=@IsAllSoftwareSelected(gridItem.Index)
-							PositionStyle=@AllSoftwareGridItemStyle(gridItem.Row, gridItem.Column)
-							CardLeft=@(gridItem.Column * (AllSoftwareCardWidth + AllSoftwareColumnGap))
+						int index = item.Index;
+						<AllSoftwareCard @key=@item.Game.Path
+							Game=@item.Game
+							Selected=@(ShowSelection && _allSoftwareSelection == index)
+							PositionStyle=@AllSoftwareGridItemStyle( item.Row, item.Column )
+							CardLeft=@(item.Column * (AllSoftwareCardWidth + AllSoftwareColumnGap))
 							CardWidth=@AllSoftwareCardWidth
 							GridWidth=@AllSoftwareGridWidth
-							ShowTitleOnTop=@ShouldShowAllSoftwareTitleOnTop(gridItem.Index)
-							OnActivate=@(() => ActivateAllSoftwareItemWithMouse(gridItem.Index)) />
+							ShowTitleOnTop=@ShouldShowAllSoftwareTitleOnTop( index )
+							OnActivate=@(() => ActivateAllSoftwareItemWithMouse( index )) />
 					}
 
 					<div class="all-add-row" style="@AllSoftwareAddRowStyle">
-						<div class="@AllSoftwareAddButtonClass" onmouseenter=@UseMouseInAllSoftware onclick=@ActivateAllSoftwareAdd>
-							<SelectionRing Active=@IsAllSoftwareAddSelected StrokeWidth=@(8f) CornerRadius=@(10f) Gap=@(0f) class="all-add-button-ring" />
-							<div class="all-add-button-fill" />
-							<div class="all-add-button-label">#addgames.card.label</div>
-						</div>
-					</div>
+						<PageButton Label="#addgames.card.label" Focused=@IsAllSoftwareAddSelected Hovered=@UseMouseInAllSoftware Clicked=@OpenAddGames />
 					</div>
 				</div>
-
-				@if (AllSoftwareShowsScrollbar)
-				{
-					<div class="all-scrollbar" @ref=AllSoftwareScrollbar onmousedown=@OnAllSoftwareScrollbarMouseDown>
-						<div class="all-scrollbar-thumb" @ref=AllSoftwareScrollbarThumb style="@AllSoftwareScrollbarThumbStyle" />
-					</div>
-				}
 			</div>
-		}
-		else
-		{
-			<div class="profile-avatar" style="background-image: url( avatar:@LocalSteamId )" />
 
-			@if (!IsHomeViewMoreSelected)
+			@if ( AllSoftwareShowsScrollbar )
 			{
-				<HomeLogo Logo=@SelectedLogo Title=@SelectedTitle />
+				<div class="all-scrollbar" @ref=AllSoftwareScrollbar onmousedown=@OnAllSoftwareScrollbarMouseDown>
+					<div class="all-scrollbar-thumb" @ref=AllSoftwareScrollbarThumb style="@AllSoftwareScrollbarThumbStyle" />
+				</div>
 			}
+		</div>
+	}
+	else
+	{
+		<HomeBackdrop Game=@SelectedGame />
 
-			<HomeCarousel Items=@CarouselItems SelectedIndex=@_selectedIndex NavFocused=@_navFocused ShowSelection=@ShowHomeSelection RenderVersion=@_homeCarouselRenderVersion ArtworkVersion=@_artworkVersion MountedRange=@CarouselMountedRange Suppress=@_suppressHomeCarouselTransitions CoverFor=@((GameEntry g) => _boxArt.GetValueOrDefault(g.Path)) OnActivate=@((int index) => ActivateCarouselItem(index)) />
+		<div class="profile-avatar" style="background-image: url( avatar:@Connection.Local.SteamId )" />
+		<HomeClock />
 
-			<HomeNavPill Items=@NavItems SelectedIndex=@_navSelection Focused=@_navFocused ShowSelection=@(ShowHomeSelection && _input.UseGamepad && _navFocused) OnHover=@((int i) => SelectNavItem(i, useGamepad: false)) OnActivate=@((int i) => ActivateNavItem(i, useGamepad: false)) />
-		}
+		<HomeCarousel Items=@_carouselItems Title=@SelectedTitle SelectedIndex=@_selectedIndex NavFocused=@_navFocused ShowSelection=@(ShowSelection && !_navFocused) OnActivate=@((int index) => ActivateCarouselItem( index )) />
 
-	</div>
+		<HomeNavPill Items=@NavItems SelectedIndex=@(_navFocused && !ModalOpen ? _navSelection : -1) OnHover=@((int index) => HoverNavItem( index )) OnActivate=@((int index) => ActivateNavItemWithMouse( index )) />
+	}
 </root>
 
 @code
 {
-	public static HomeScreen Current { get; private set; }
-
-	private List<GameEntry> _games = new();
-	private List<GameEntry> _allGames = new();
-	private List<GameEntry> _homeItems = new();
-	private HashSet<string> _knownPaths = new();
-	private float _pollTimer;
-	private const float PollInterval = 3f;
-	private Dictionary<string, Texture> _boxArt = new();
-	private Dictionary<string, Texture> _logos = new();
-	private Dictionary<string, Texture> _snaps = new();
-	private Dictionary<string, Texture> _titles = new();
-	private int _artworkVersion;
-	private int _artworkRequestId;
-	private int _selectedIndex;
-	private int _allSoftwareSelection;
-	private bool _homeOrderDirty;
-	private bool _suppressHomeCarouselTransitions;
-	private int _homeCarouselTransitionSuppressionFrames;
-	private int _homeCarouselRenderVersion;
-	private float _homeCarouselSettleRemaining;
-	private GameEntry _queuedHomeLaunchGame;
-	private string _pendingFrozenHomeLaunchPath;
-	private int _pendingFrozenHomeLaunchFrames;
-	private string _pendingHomeSelectionPath;
-	private int _navSelection = 2;
-	private bool _navFocused;
-	private bool _isVisible = true;
-	private bool _allSoftwareOpen;
-	private bool _addGamesModalOpen;
-	private readonly HomeToastState _toast = new();
 	private const int HomeGameLimit = 12;
-	private const int CarouselMountedRange = 9;
-	private const float BackdropRetainDuration = 0.32f;
-	private Texture _currentBackdrop;
-	private Texture _previousBackdrop;
-	private float _previousBackdropAge;
-	private bool _previousBackdropFading;
-	private int _backdropVersion;
-	private readonly List<PendingTextureDispose> _pendingTextureDisposals = new();
-	private const float HomeCarouselSettleDuration = 0.2f;
+	private const float LibraryPollInterval = 3f;
 
-	private sealed record ArtworkRequest(GameEntry Game, ThumbType Kind, Dictionary<string, Texture> Target);
-	private sealed record ArtworkLoad(ArtworkRequest Request, Texture Texture);
-	private readonly record struct PendingTextureDispose(string Key, Texture Texture, float Age);
+	private const int NavNetplay = 0;
+	private const int NavControls = 1;
+	private const int NavSettings = 2;
 
-	private readonly NavItem[] NavItems =
+	private static readonly NavItem[] NavItems =
 	[
-		new("group", "orange", "#nav.netplay"),
-		new("newspaper", "green", "#nav.news"),
-		new("cloud", "blue", "#nav.cloud"),
-		new("settings", "gray", "#nav.settings"),
-		new("power_settings_new", "gray", "#nav.quit")
+		new( "group", "orange", "#nav.netplay" ),
+		new( "sports_esports", "blue", "#nav.controls" ),
+		new( "settings", "gray", "#nav.settings" )
 	];
 
+	public static HomeScreen Current { get; private set; }
+
+	public static bool ModalOpen =>
+		SettingsModal.Current?.IsVisible == true
+		|| DetailsModal.Current?.IsVisible == true
+		|| AddGamesModal.Current?.IsVisible == true
+		|| NetplayModal.Current?.IsVisible == true;
+
+	public static bool PageOpen =>
+		SettingsModal.Current?.IsVisible == true
+		|| (NetplayModal.Current?.IsVisible == true && !NetplayModal.Current.ChoosingOption);
+
 	private readonly FocusInput _input = new();
+	private List<GameEntry> _allGames = [];
+	private List<GameEntry> _homeGames = [];
+	private List<HomeCarouselEntry> _carouselItems = [];
+	private HashSet<string> _knownPaths = [];
+	private RealTimeUntil _nextLibraryPoll;
+	private int _selectedIndex;
+	private int _allSoftwareSelection;
+	private int _navSelection = NavControls;
+	private bool _navFocused;
+	private bool _allSoftwareOpen;
+	private bool _wasBlocked;
 
-	public bool IsVisible => _isVisible;
-	private string RootClass => (IsVisible ? "visible" : "") + (_suppressHomeCarouselTransitions ? " suppress-home-carousel-transitions" : "");
 	public bool AllSoftwareOpen => _allSoftwareOpen;
-	public bool NavigationFocused => _navFocused;
-	public bool HasSelectedGame => SelectedGame != null;
 	public bool CanOpenDetails => !_navFocused && SelectedGame != null;
-	public bool HasHomeAction => IsHomeViewMoreSelected;
-	public string PrimaryActionLabel => _allSoftwareOpen || IsHomeViewMoreSelected ? "#prompt.ok" : "#prompt.start";
-	private long LocalSteamId => Connection.Local is null ? 0L : Connection.Local.SteamId;
-	private int HomeGameCount => Math.Min(_homeItems.Count, HomeGameLimit);
-	private int HomeEntryCount => HomeGameCount + 1;
-	private int HomeViewMoreIndex => HomeGameCount;
-	private bool IsHomeViewMoreSelected => _selectedIndex == HomeViewMoreIndex;
-	private bool AddGamesModalOpen => _addGamesModalOpen || AddGamesModal.Current?.IsVisible == true;
-	private bool SettingsModalOpen => SettingsModal.Current?.IsVisible == true;
-	private bool ShowHomeSelection => !AddGamesModalOpen && !SettingsModalOpen;
-	private bool ToastBlocked => AddGamesModalOpen || SettingsModalOpen || DetailsModal.Current?.IsVisible == true;
-	private bool ToastVisible => _toast.IsVisible(ToastBlocked);
-	private string ToastStyle => _toast.GetStyle(ToastVisible);
-	private GameEntry SelectedGame => _allSoftwareOpen
-		? _allSoftwareSelection >= 0 && _allSoftwareSelection < _allGames.Count ? _allGames[_allSoftwareSelection] : null
-		: !IsHomeViewMoreSelected && _selectedIndex >= 0 && _selectedIndex < _homeItems.Count ? _homeItems[_selectedIndex] : null;
-	private string SelectedTitle => SelectedGame?.DisplayTitle ?? "Emulotl";
-	private Texture SelectedLogo => SelectedGame != null && _logos.TryGetValue(SelectedGame.Path, out var logo) ? logo : null;
-	private Texture SelectedBackdrop => SelectedGame != null && _snaps.TryGetValue(SelectedGame.Path, out var snap) ? snap : SelectedGame != null && _boxArt.TryGetValue(SelectedGame.Path, out var cover) ? cover : null;
-	private float PreviousBackdropOpacity => _previousBackdrop == null ? 0f : _previousBackdropFading ? 0f : 1f;
 
-	private IEnumerable<HomeCarouselEntry> CarouselItems
+	private static bool ShowSelection => !ModalOpen;
+	private int ViewMoreIndex => _homeGames.Count;
+	private string SelectedTitle => _navFocused ? null : SelectedGame?.DisplayTitle ?? "#home.viewmore";
+
+	private GameEntry SelectedGame
 	{
 		get
 		{
-			if (HomeEntryCount == 0)
-				yield break;
-
-			int selected = _selectedIndex.Clamp(0, HomeEntryCount - 1);
-			int first = Math.Max(0, selected - CarouselMountedRange);
-			int last = Math.Min(HomeEntryCount - 1, selected + CarouselMountedRange);
-			for (int i = first; i <= last; i++)
-			{
-				bool isViewMore = i == HomeViewMoreIndex;
-				yield return new HomeCarouselEntry(isViewMore ? null : _homeItems[i], i, i - selected, isViewMore, isViewMore ? "view-more" : _homeItems[i].Path);
-			}
+			var games = _allSoftwareOpen ? _allGames : _homeGames;
+			int index = _allSoftwareOpen ? _allSoftwareSelection : _selectedIndex;
+			return index >= 0 && index < games.Count ? games[index] : null;
 		}
 	}
 
-	protected override void OnTreeFirstBuilt()
+	protected override void OnEnabled()
 	{
+		base.OnEnabled();
 		Current = this;
-		if (NetworkManager.Current != null)
-			NetworkManager.Current.JoinRejected += OnJoinRejected;
-		EnsureInputHintsPanel();
-		_games = GameEntry.Discover();
-		_knownPaths = GameEntry.GetInstalledPaths();
-		RebuildGameLists(preserveSelection: false);
-		SyncBackdropTexture();
-		QueueArtworkRefresh();
-	}
-
-	private void QueueArtworkRefresh()
-	{
-		var requestId = ++_artworkRequestId;
-		_ = LoadArtworkAsync(requestId);
-	}
-
-	private async Task LoadArtworkAsync(int requestId)
-	{
-		var visibleTask = LoadVisibleCarouselThumbnailsAsync();
-		var selectedTask = LoadSelectedFeatureArtAsync();
-
-		await visibleTask;
-		await selectedTask;
-
-		if (requestId != _artworkRequestId)
-			return;
-
-		var artworkVersion = _artworkVersion;
-		PruneArtworkTextures();
-		if (_artworkVersion != artworkVersion)
-			StateHasChanged();
-	}
-
-	private Task<bool> LoadSelectedFeatureArtAsync()
-	{
-		var game = SelectedGame;
-		if (game == null)
-			return Task.FromResult(false);
-
-		return LoadArtworkBatchAsync([
-			new ArtworkRequest(game, ThumbType.Snap, _snaps),
-			new ArtworkRequest(game, ThumbType.Logo, _logos),
-			new ArtworkRequest(game, ThumbType.Title, _titles)
-		]);
-	}
-
-	private Task<bool> LoadVisibleCarouselThumbnailsAsync()
-	{
-		var homeRequests = CarouselItems
-			.Where(item => item.Game != null)
-			.Select(item => new ArtworkRequest(item.Game, ThumbType.BoxArt, _boxArt));
-
-		var allSoftwareRequests = _allSoftwareOpen
-			? AllSoftwareVisibleItems.Select(item => new ArtworkRequest(item.Game, ThumbType.BoxArt, _boxArt))
-			: [];
-
-		var requests = homeRequests
-			.Concat(allSoftwareRequests)
-			.ToList();
-
-		return LoadArtworkBatchAsync(requests);
-	}
-
-	private async Task<bool> LoadArtworkBatchAsync(IReadOnlyList<ArtworkRequest> requests)
-	{
-		var pending = requests
-			.Where(request => request.Game != null && !request.Target.ContainsKey(request.Game.Path))
-			.ToList();
-
-		if (pending.Count == 0)
-			return false;
-
-		foreach (var request in pending)
-			CancelPendingTextureDispose(GetArtworkKey(request.Kind, request.Game.Path));
-
-		var changed = false;
-		var loadTasks = pending.Select(LoadArtworkAsync).ToList();
-		while (loadTasks.Count > 0)
-		{
-			var completedTask = await Task.WhenAny(loadTasks);
-			loadTasks.Remove(completedTask);
-
-			if (!ApplyArtworkLoad(await completedTask))
-				continue;
-
-			changed = true;
-			_artworkVersion++;
-			StateHasChanged();
-		}
-
-		return changed;
-	}
-
-	private static async Task<ArtworkLoad> LoadArtworkAsync(ArtworkRequest request)
-	{
-		var texture = await Thumbnails.LoadAsync(request.Game, request.Kind);
-		return new ArtworkLoad(request, texture);
-	}
-
-	private bool ApplyArtworkLoad(ArtworkLoad load)
-	{
-		var game = load.Request.Game;
-		var kind = load.Request.Kind;
-		var target = load.Request.Target;
-		var texture = load.Texture;
-
-		if (texture == null || game == null)
-			return false;
-
-		CancelPendingTextureDispose(GetArtworkKey(kind, game.Path));
-
-		if (target.ContainsKey(game.Path))
-		{
-			return false;
-		}
-
-		if (!ShouldRetainArtwork(game, kind))
-		{
-			ScheduleTextureDispose(GetArtworkKey(kind, game.Path), texture);
-			return false;
-		}
-
-		target[game.Path] = texture;
-		if (game == SelectedGame)
-			SyncBackdropTexture();
-
-		return true;
-	}
-
-	private bool ShouldRetainArtwork(GameEntry game, ThumbType kind)
-	{
-		if (game == null)
-			return false;
-
-		if (game == SelectedGame)
-			return true;
-
-		return kind == ThumbType.BoxArt && RetainedBoxArtPaths().Contains(game.Path);
-	}
-
-	private HashSet<string> RetainedBoxArtPaths()
-	{
-		var retained = CarouselItems
-			.Where(item => IsCarouselOffsetMounted(item.Offset))
-			.Where(item => item.Game != null)
-			.Select(item => item.Game.Path)
-			.ToHashSet();
-
-		if (_allSoftwareOpen)
-		{
-			foreach (var item in AllSoftwareVisibleItems)
-			{
-				if (item.Game != null)
-					retained.Add(item.Game.Path);
-			}
-		}
-
-		return retained;
-	}
-
-	private HashSet<string> RetainedFeatureArtworkPaths()
-	{
-		var retained = new HashSet<string>();
-		if (SelectedGame != null)
-			retained.Add(SelectedGame.Path);
-		return retained;
-	}
-
-	private void PruneArtworkTextures()
-	{
-		PruneArtworkDictionary(_boxArt, ThumbType.BoxArt, RetainedBoxArtPaths());
-		var retainedFeatureArtwork = RetainedFeatureArtworkPaths();
-		PruneArtworkDictionary(_logos, ThumbType.Logo, retainedFeatureArtwork);
-		PruneArtworkDictionary(_snaps, ThumbType.Snap, retainedFeatureArtwork);
-		PruneArtworkDictionary(_titles, ThumbType.Title, retainedFeatureArtwork);
-	}
-
-	private void PruneArtworkDictionary(Dictionary<string, Texture> textures, ThumbType kind, HashSet<string> retainedPaths)
-	{
-		foreach (var (path, texture) in textures.ToList())
-		{
-			if (retainedPaths.Contains(path))
-				continue;
-
-			if (texture == _currentBackdrop || texture == _previousBackdrop)
-				continue;
-
-			textures.Remove(path);
-			ScheduleTextureDispose(GetArtworkKey(kind, path), texture);
-			_artworkVersion++;
-		}
-	}
-
-	private static string GetArtworkKey(ThumbType kind, string path)
-	{
-		return $"{kind}:{path}";
-	}
-
-	private void ScheduleTextureDispose(string key, Texture texture)
-	{
-		if (texture == null)
-			return;
-
-		_pendingTextureDisposals.RemoveAll(item => item.Key == key || item.Texture == texture);
-		_pendingTextureDisposals.Add(new PendingTextureDispose(key, texture, 0f));
-	}
-
-	private void CancelPendingTextureDispose(string key)
-	{
-		_pendingTextureDisposals.RemoveAll(item => item.Key == key);
-	}
-
-	private void UpdatePendingTextureDisposals()
-	{
-		if (_pendingTextureDisposals.Count == 0)
-			return;
-
-		for (int i = _pendingTextureDisposals.Count - 1; i >= 0; i--)
-		{
-			var pending = _pendingTextureDisposals[i];
-			var age = pending.Age + Time.Delta;
-			if (age < 0.5f)
-			{
-				_pendingTextureDisposals[i] = pending with { Age = age };
-				continue;
-			}
-
-			if (!IsArtworkTextureStillReferenced(pending.Texture))
-				Thumbnails.ReleaseTexture(pending.Texture);
-
-			_pendingTextureDisposals.RemoveAt(i);
-		}
-	}
-
-	private bool IsArtworkTextureStillReferenced(Texture texture)
-	{
-		if (texture == null)
-			return false;
-
-		if (texture == _currentBackdrop || texture == _previousBackdrop)
-			return true;
-
-		return _boxArt.ContainsValue(texture) || _logos.ContainsValue(texture) || _snaps.ContainsValue(texture);
-	}
-
-	public void Show()
-	{
-		if (_homeOrderDirty)
-		{
-			RebuildGameLists(preserveSelection: false);
-			SelectPendingHomeGame();
-			_homeOrderDirty = false;
-			_pendingHomeSelectionPath = null;
-			_suppressHomeCarouselTransitions = true;
-			_homeCarouselTransitionSuppressionFrames = 2;
-			Panel?.SkipTransitions();
-			SyncBackdropTexture();
-			QueueArtworkRefresh();
-		}
-
-		_isVisible = true;
-		_navFocused = false;
-		_input.Begin(useGamepad: false);
-		Sound.Play("ui.popup.message.open");
-		EmulatorComponent.Current?.Unload();
-		StateHasChanged();
-	}
-
-	public void Hide(bool update = true)
-	{
-		_isVisible = false;
-		Mouse.Visibility = MouseVisibility.Hidden;
-		if (update)
-			StateHasChanged();
-	}
-
-	private void ActivateCarouselItem(int index)
-	{
-		if (IsHomeViewMoreIndex(index))
-		{
-			SelectCarouselItem(index, _input.UseGamepad);
-			OpenAllSoftware();
-			return;
-		}
-
-		bool shouldLaunch = !_navFocused && index == _selectedIndex;
-		SelectCarouselItem(index, _input.UseGamepad);
-
-		if (shouldLaunch && SelectedGame != null)
-		{
-			if (_homeCarouselSettleRemaining > 0f)
-			{
-				_queuedHomeLaunchGame = SelectedGame;
-				return;
-			}
-
-			LaunchGame(SelectedGame);
-		}
-	}
-
-	private void OpenAddGamesModal(bool useGamepad = false)
-	{
-		Sound.Play("ui.button.press");
-		AddGamesModal addGamesPanel = EnsureAddGamesPanel();
-		if (addGamesPanel == null)
-			return;
-
-		_addGamesModalOpen = true;
-		StateHasChanged();
-		addGamesPanel.Open(useGamepad);
-	}
-
-	public void OnAddGamesModalClosed(bool useGamepad)
-	{
-		_addGamesModalOpen = false;
-		if (useGamepad)
-			_input.ForceGamepadMode();
-		else
-			_input.ForceMouseMode();
-
-		EnsureAllSoftwareSelectionVisible();
-		StateHasChanged();
-	}
-
-	private AddGamesModal EnsureAddGamesPanel()
-	{
-		if (AddGamesModal.Current != null && AddGamesModal.Current.IsValid())
-			return AddGamesModal.Current;
-
-		AddGamesModal addGamesPanel = Scene.GetAllComponents<AddGamesModal>().FirstOrDefault(panel => panel.IsValid());
-		if (addGamesPanel != null)
-			return addGamesPanel;
-
-		return AddComponent<AddGamesModal>();
-	}
-
-	private void LaunchGame(GameEntry game)
-	{
-		var emulator = EmulatorComponent.Current;
-		if (!emulator.IsValid())
-			return;
-
-		GamePlayHistory.MarkPlayed(game.Path);
-		AchievementManager.OnGameLaunched(game.Path);
-		_homeOrderDirty = true;
-		_suppressHomeCarouselTransitions = true;
-		_pendingHomeSelectionPath = game.Path;
-
-		if (_allSoftwareOpen)
-		{
-			_allSoftwareOpen = false;
-			Sound.Play("ui.button.press");
-			Hide();
-			emulator.Restart(game.Path);
-			return;
-		}
-
-		Sound.Play("ui.button.press");
-		_suppressHomeCarouselTransitions = true;
-		_homeCarouselTransitionSuppressionFrames = 4;
-		Panel?.SkipTransitions();
-		_homeCarouselRenderVersion++;
-		_pendingFrozenHomeLaunchPath = game.Path;
-		_pendingFrozenHomeLaunchFrames = 1;
-		StateHasChanged();
-	}
-
-	private void CompleteFrozenHomeLaunch()
-	{
-		if (string.IsNullOrWhiteSpace(_pendingFrozenHomeLaunchPath))
-			return;
-
-		var path = _pendingFrozenHomeLaunchPath;
-		_pendingFrozenHomeLaunchPath = null;
-		_pendingFrozenHomeLaunchFrames = 0;
-
-		var emulator = EmulatorComponent.Current;
-		if (!emulator.IsValid())
-			return;
-
-		Hide(update: false);
-		emulator.Restart(path);
-	}
-
-	private void RebuildGameLists(bool preserveSelection = true)
-	{
-		bool hadHomeGames = _homeItems.Count > 0;
-		var selectedGame = preserveSelection ? SelectedGame : null;
-		bool selectedViewMore = preserveSelection && hadHomeGames && IsHomeViewMoreSelected;
-
-		_allGames = [.._games];
-		_homeItems = [.._games
-			.OrderByDescending(game => GamePlayHistory.LastPlayedAt(game.Path))
-			.ThenBy(game => game.DisplayTitle, StringComparer.OrdinalIgnoreCase)];
-
-		if (!preserveSelection)
-		{
-			_selectedIndex = 0;
-		}
-		else if (selectedGame != null && !selectedViewMore)
-		{
-			int homeIndex = _homeItems.IndexOf(selectedGame);
-			if (homeIndex >= 0)
-				_selectedIndex = homeIndex;
-		}
-		else if (selectedViewMore)
-		{
-			_selectedIndex = HomeViewMoreIndex;
-		}
-
-		ClampSelectedIndex();
-	}
-
-	private void SelectPendingHomeGame()
-	{
-		if (string.IsNullOrWhiteSpace(_pendingHomeSelectionPath))
-			return;
-
-		int homeIndex = _homeItems.FindIndex(game => string.Equals(game.Path, _pendingHomeSelectionPath, StringComparison.OrdinalIgnoreCase));
-		_selectedIndex = homeIndex >= 0 && homeIndex < HomeGameCount ? homeIndex : HomeViewMoreIndex;
-	}
-
-	private void ClampSelectedIndex()
-	{
-		if (HomeEntryCount == 0)
-		{
-			_selectedIndex = 0;
-		}
-		else
-		{
-			_selectedIndex = _selectedIndex.Clamp(0, HomeEntryCount - 1);
-		}
-
-		_allSoftwareSelection = _allSoftwareSelection.Clamp(0, AllSoftwareAddIndex);
-		EnsureAllSoftwareSelectionVisible();
-	}
-
-	private void SetGamepadMode()
-	{
-		_input.ForceGamepadMode();
-	}
-
-	private void SyncVisibilityWithEmulator()
-	{
-		var emu = EmulatorComponent.Current;
-		var net = NetworkManager.Current;
-		bool linkClient = net != null && net.IsClient && net.Mode == SessionMode.LinkCable;
-		bool running = emu.IsValid() && (emu.IsLinked || linkClient || (emu.IsReady && !string.IsNullOrEmpty(emu.RomPath)));
-		if (running && _isVisible) Hide();
-		else if (!running && !_isVisible) Show();
-	}
-
-	private SettingsModal EnsureSettingsPanel()
-	{
-		if (SettingsModal.Current != null && SettingsModal.Current.IsValid())
-			return SettingsModal.Current;
-
-		SettingsModal settingsPanel = Scene.GetAllComponents<SettingsModal>().FirstOrDefault(panel => panel.IsValid());
-		if (settingsPanel != null)
-			return settingsPanel;
-
-		return AddComponent<SettingsModal>();
-	}
-
-	private NetplayModal EnsureNetplayPanel()
-	{
-		if (NetplayModal.Current != null && NetplayModal.Current.IsValid())
-			return NetplayModal.Current;
-
-		NetplayModal netplayPanel = Scene.GetAllComponents<NetplayModal>().FirstOrDefault(panel => panel.IsValid());
-		if (netplayPanel != null)
-			return netplayPanel;
-
-		return AddComponent<NetplayModal>();
-	}
-
-	private InputHints EnsureInputHintsPanel()
-	{
-		if (InputHints.Current != null && InputHints.Current.IsValid())
-			return InputHints.Current;
-
-		InputHints inputHintsPanel = Scene.GetAllComponents<InputHints>().FirstOrDefault(panel => panel.IsValid());
-		if (inputHintsPanel != null)
-			return inputHintsPanel;
-
-		return AddComponent<InputHints>();
-	}
-
-	private void OpenSettings(bool useGamepad = false)
-	{
-		if (useGamepad)
-			SetGamepadMode();
-		else
-			_input.End();
-
-		_navFocused = true;
-		_navSelection = 3;
-		Sound.Play("ui.button.press");
-		SettingsModal settingsPanel = EnsureSettingsPanel();
-		settingsPanel?.Show(useGamepad);
-	}
-
-	public void FocusHeaderAction(int headerSelection, bool useGamepad)
-	{
-		_navFocused = true;
-		_navSelection = headerSelection.Clamp(0, NavItems.Length - 1);
-		if (useGamepad) _input.ForceGamepadMode();
-		else _input.End();
-		StateHasChanged();
-	}
-
-	public void RestoreInputMode(bool useGamepad)
-	{
-		if (useGamepad) _input.ForceGamepadMode();
-		else _input.ForceMouseMode();
-		StateHasChanged();
-	}
-
-	public void FocusSettingsAction(bool useGamepad)
-	{
-		FocusHeaderAction(3, useGamepad);
-	}
-
-	protected override void OnUpdate()
-	{
-		SyncVisibilityWithEmulator();
-		if (!string.IsNullOrWhiteSpace(_pendingFrozenHomeLaunchPath))
-		{
-			if (_pendingFrozenHomeLaunchFrames > 0)
-			{
-				_pendingFrozenHomeLaunchFrames--;
-				return;
-			}
-
-			CompleteFrozenHomeLaunch();
-			return;
-		}
-
-		if (_homeCarouselSettleRemaining > 0f)
-		{
-			_homeCarouselSettleRemaining = MathF.Max(0f, _homeCarouselSettleRemaining - Time.Delta);
-			if (_homeCarouselSettleRemaining <= 0f && _queuedHomeLaunchGame != null)
-			{
-				var queuedLaunch = _queuedHomeLaunchGame;
-				_queuedHomeLaunchGame = null;
-				LaunchGame(queuedLaunch);
-				return;
-			}
-		}
-
-		if (_isVisible && _suppressHomeCarouselTransitions)
-		{
-			if (_homeCarouselTransitionSuppressionFrames > 0)
-			{
-				_homeCarouselTransitionSuppressionFrames--;
-			}
-			else
-			{
-				_suppressHomeCarouselTransitions = false;
-				StateHasChanged();
-			}
-		}
-
-		UpdateBackdropTransition();
-		UpdatePendingTextureDisposals();
-		UpdateToast();
-
-		_pollTimer += Time.Delta;
-		if (_pollTimer >= PollInterval)
-		{
-			_pollTimer = 0f;
-			var current = GameEntry.GetInstalledPaths();
-			if (!current.SetEquals(_knownPaths))
-			{
-				_knownPaths = current;
-				_games = GameEntry.Discover();
-				RebuildGameLists();
-				QueueArtworkRefresh();
-				StateHasChanged();
-			}
-		}
-
-		if (!_isVisible) return;
-		if (SettingsModal.Current?.IsVisible == true) return;
-		if (DetailsModal.Current?.IsVisible == true) return;
-		if (AddGamesModal.Current?.IsVisible == true) return;
-		if (NetplayModal.Current?.IsVisible == true) return;
-		if (new Game.Overlay().IsOpen) return;
-
-		UpdateAllSoftwareScrollState();
-
-		var nav = _input.TickRepeating();
-		if (nav.Up) { SetGamepadMode(); NavigateUp(); }
-		if (nav.Down) { SetGamepadMode(); NavigateDown(); }
-		if (nav.Left) { SetGamepadMode(); NavigateLeft(); }
-		if (nav.Right) { SetGamepadMode(); NavigateRight(); }
-
-		if (Input.Pressed("UI_Accept") || Input.Pressed("UI_Start"))
-		{
-			SetGamepadMode();
-			if (_allSoftwareOpen) ActivateAllSoftwareItem(_allSoftwareSelection);
-			else if (_navFocused) ActivateNavItem(_navSelection, useGamepad: true);
-			else ActivateCarouselItem(_selectedIndex);
-		}
-
-		if (Input.Pressed("UI_Back") && _allSoftwareOpen)
-		{
-			SetGamepadMode();
-			CloseAllSoftware();
-		}
-
-		if (Input.Pressed("UI_Back") && _navFocused)
-		{
-			SetGamepadMode();
-			_navFocused = false;
-			Sound.Play("ui.button.over");
-		}
-
-		if (Input.Pressed("UI_Details") && CanOpenDetails)
-		{
-			SetGamepadMode();
-			OpenSelectedDetails();
-		}
-	}
-
-	private void NavigateUp()
-	{
-		if (_allSoftwareOpen)
-		{
-			NavigateAllSoftwareVertical(-1);
-			return;
-		}
-
-		if (_navFocused)
-		{
-			_navFocused = false;
-			Sound.Play("ui.button.over");
-		}
-	}
-
-	private void NavigateDown()
-	{
-		if (_allSoftwareOpen)
-		{
-			NavigateAllSoftwareVertical(1);
-			return;
-		}
-
-		if (!_navFocused)
-		{
-			_navFocused = true;
-			Sound.Play("ui.button.over");
-		}
-	}
-
-	private void NavigateLeft()
-	{
-		if (_allSoftwareOpen)
-		{
-			NavigateAllSoftwareHorizontal(-1);
-			return;
-		}
-
-		if (_navFocused)
-		{
-			if (_navSelection > 0)
-			{
-				_navSelection--;
-				Sound.Play("ui.button.over");
-			}
-			return;
-		}
-
-		SelectCarouselItem(_selectedIndex - 1, useGamepad: true);
-	}
-
-	private void NavigateRight()
-	{
-		if (_allSoftwareOpen)
-		{
-			NavigateAllSoftwareHorizontal(1);
-			return;
-		}
-
-		if (_navFocused)
-		{
-			if (_navSelection < NavItems.Length - 1)
-			{
-				_navSelection++;
-				Sound.Play("ui.button.over");
-			}
-			return;
-		}
-
-		SelectCarouselItem(_selectedIndex + 1, useGamepad: true);
-	}
-
-	private void SelectCarouselItem(int index, bool useGamepad)
-	{
-		if (HomeEntryCount == 0)
-			return;
-
-		var next = index.Clamp(0, HomeEntryCount - 1);
-		if (_selectedIndex == next && !_navFocused)
-			return;
-
-		_selectedIndex = next;
-		_navFocused = false;
-		_queuedHomeLaunchGame = null;
-		_homeCarouselSettleRemaining = HomeCarouselSettleDuration;
-		if (useGamepad)
-			SetGamepadMode();
-
-		Sound.Play("ui.button.over");
-		QueueArtworkRefresh();
-		SyncBackdropTexture();
-		StateHasChanged();
-	}
-
-	private bool IsHomeViewMoreIndex(int index)
-	{
-		return index == HomeViewMoreIndex;
-	}
-
-	private void UpdateBackdropTransition()
-	{
-		SyncBackdropTexture();
-
-		if (_previousBackdrop == null)
-			return;
-
-		if (_currentBackdrop == null && !_previousBackdropFading)
-		{
-			_previousBackdropFading = true;
-			_backdropVersion++;
-			StateHasChanged();
-			return;
-		}
-
-		_previousBackdropAge += Time.Delta;
-		if (_previousBackdropAge < BackdropRetainDuration)
-			return;
-
-		_previousBackdrop = null;
-		PruneArtworkTextures();
-		_backdropVersion++;
-		StateHasChanged();
-	}
-
-	private void SyncBackdropTexture()
-	{
-		var next = SelectedBackdrop;
-		if (next == _currentBackdrop)
-			return;
-
-		if (_currentBackdrop != null)
-			_previousBackdrop = _currentBackdrop;
-
-		_currentBackdrop = next;
-		_previousBackdropAge = 0f;
-		_previousBackdropFading = false;
-		_backdropVersion++;
-	}
-
-	private void SelectNavItem(int index, bool useGamepad)
-	{
-		_navSelection = index.Clamp(0, NavItems.Length - 1);
-		_navFocused = true;
-		if (useGamepad)
-			SetGamepadMode();
-		else
-			_input.ForceMouseMode();
-		StateHasChanged();
-	}
-
-	private void ActivateNavItem(int index, bool useGamepad)
-	{
-		SelectNavItem(index, useGamepad);
-
-		switch (index)
-		{
-			case 0:
-				Sound.Play("ui.button.press");
-				EnsureNetplayPanel()?.Show(useGamepad);
-				break;
-			case 1:
-				ShowUnavailableToast("#toast.news.title", "#toast.news.message", "newspaper", NavItems[index].ColorClass);
-				break;
-			case 2:
-				ShowUnavailableToast("#toast.cloud.title", "#toast.cloud.message", "cloud", NavItems[index].ColorClass);
-				break;
-			case 3:
-				OpenSettings(useGamepad);
-				break;
-			case 4:
-				Sound.Play("ui.button.press");
-				Game.Close();
-				break;
-		}
-	}
-
-	private void ShowUnavailableToast(string title, string message, string icon, string colorClass)
-	{
-		_toast.Show(title, message, icon, colorClass);
-		Sound.Play("ui.button.press");
-		StateHasChanged();
-	}
-
-	public void ShowToast(string title, string message, string icon = "info", string colorClass = "blue")
-	{
-		_toast.Show(title, message, icon, colorClass);
-		StateHasChanged();
-	}
-
-	private void UpdateToast()
-	{
-		if (!_toast.IsRunning)
-			return;
-
-		_toast.Tick(Time.Delta);
-		StateHasChanged();
-	}
-
-	private void OpenSelectedDetails()
-	{
-		if (!CanOpenDetails)
-			return;
-
-		DetailsModal detailsPanel = EnsureDetailsPanel();
-		detailsPanel?.Open(SelectedGame, _input.UseGamepad);
-		StateHasChanged();
-	}
-
-	public void RefreshControllerHints()
-	{
-		InputHints.Current?.Refresh();
-	}
-
-	private DetailsModal EnsureDetailsPanel()
-	{
-		if (DetailsModal.Current != null && DetailsModal.Current.IsValid())
-			return DetailsModal.Current;
-
-		DetailsModal detailsPanel = Scene.GetAllComponents<DetailsModal>().FirstOrDefault(panel => panel.IsValid());
-		if (detailsPanel != null)
-			return detailsPanel;
-
-		return AddComponent<DetailsModal>();
-	}
-
-	private static bool IsCarouselOffsetMounted(int offset)
-	{
-		return offset >= -CarouselMountedRange && offset <= CarouselMountedRange;
-	}
-
-	protected override int BuildHash()
-	{
-		if (_isVisible)
-			return HashCode.Combine(
-				HashCode.Combine(_selectedIndex, _allSoftwareSelection, (int)AllSoftwareScrollY, _allSoftwareOpen),
-				HashCode.Combine(AddGamesModalOpen, SettingsModalOpen, _allGames.Count, _homeItems.Count, _suppressHomeCarouselTransitions),
-				HashCode.Combine(_homeCarouselRenderVersion, _input.UseGamepad, _artworkVersion, _backdropVersion),
-				_allSoftwareTitleDirection,
-				HashCode.Combine(_navFocused, _navSelection, _toast.RenderHash));
-
-		return HashCode.Combine(_isVisible);
-	}
-
-	private void OnJoinRejected()
-	{
-		Show();
-		ShowToast("#toast.missingrom.title", "#toast.missingrom.message", "warning", "orange");
+		_input.Begin();
+		LoadLibrary();
 	}
 
 	protected override void OnDestroy()
 	{
-		if (NetworkManager.Current != null)
-			NetworkManager.Current.JoinRejected -= OnJoinRejected;
-		if (Current == this)
+		if ( Current == this )
 			Current = null;
-		DisposeArtworkTextures();
-		_currentBackdrop = null;
-		_previousBackdrop = null;
 	}
 
-	private void DisposeArtworkTextures()
+	private void LoadLibrary()
 	{
-		var textures = _boxArt.Values.Concat(_logos.Values).Concat(_snaps.Values).Concat(_titles.Values).Concat(_pendingTextureDisposals.Select(item => item.Texture)).Where(texture => texture != null).ToHashSet();
-		foreach (var texture in textures)
-			Thumbnails.ReleaseTexture(texture);
+		string selectedPath = SelectedGame?.Path;
 
-		_boxArt.Clear();
-		_logos.Clear();
-		_snaps.Clear();
-		_titles.Clear();
-		_pendingTextureDisposals.Clear();
+		_knownPaths = GameEntry.GetInstalledPaths();
+		_allGames = GameEntry.Discover();
+		_homeGames = [.. _allGames
+			.OrderByDescending( game => GamePlayHistory.LastPlayedAt( game.Path ) )
+			.ThenBy( game => game.DisplayTitle, StringComparer.OrdinalIgnoreCase )
+			.Take( HomeGameLimit )];
+
+		_selectedIndex = Math.Max( 0, _homeGames.FindIndex( game => game.Path == selectedPath ) );
+		_allSoftwareSelection = _allSoftwareSelection.Clamp( -1, AllSoftwareAddIndex );
+		RebuildCarousel();
 	}
+
+	private void RebuildCarousel()
+	{
+		_carouselItems = new List<HomeCarouselEntry>( _homeGames.Count + 1 );
+		for ( int i = 0; i <= _homeGames.Count; i++ )
+			_carouselItems.Add( new HomeCarouselEntry( i < _homeGames.Count ? _homeGames[i] : null, i, i - _selectedIndex ) );
+	}
+
+	protected override void OnUpdate()
+	{
+		if ( _nextLibraryPoll )
+		{
+			_nextLibraryPoll = LibraryPollInterval;
+			if ( !GameEntry.GetInstalledPaths().SetEquals( _knownPaths ) )
+				LoadLibrary();
+		}
+
+		bool blocked = ModalOpen || FocusInput.OverlayOpen;
+		bool wasBlocked = _wasBlocked;
+		_wasBlocked = blocked;
+		if ( blocked || wasBlocked )
+			return;
+
+		UpdateAllSoftwareScrollState();
+
+		var nav = _input.Tick();
+		if ( nav.Up ) NavigateVertical( -1 );
+		if ( nav.Down ) NavigateVertical( 1 );
+		if ( nav.Left ) NavigateHorizontal( -1 );
+		if ( nav.Right ) NavigateHorizontal( 1 );
+
+		if ( Input.Pressed( "UI_Accept" ) || Input.Pressed( "UI_Start" ) )
+		{
+			FocusInput.SetGamepad();
+			if ( _allSoftwareOpen ) ActivateAllSoftwareItem( _allSoftwareSelection );
+			else if ( _navFocused ) ActivateNavItem( _navSelection );
+			else ActivateSelectedCarouselItem();
+		}
+		else if ( Input.Pressed( "UI_Back" ) )
+		{
+			FocusInput.SetGamepad();
+			if ( _allSoftwareOpen ) CloseAllSoftware();
+			else if ( _navFocused ) SetNavFocused( false );
+		}
+		else if ( Input.Pressed( "UI_Details" ) && CanOpenDetails )
+		{
+			FocusInput.SetGamepad();
+			DetailsModal.Current?.Open( SelectedGame );
+		}
+	}
+
+	private void NavigateVertical( int direction )
+	{
+		if ( _allSoftwareOpen )
+			NavigateAllSoftwareVertical( direction );
+		else
+			SetNavFocused( direction > 0 );
+	}
+
+	private void NavigateHorizontal( int direction )
+	{
+		if ( _allSoftwareOpen )
+		{
+			NavigateAllSoftwareHorizontal( direction );
+			return;
+		}
+
+		if ( !_navFocused )
+		{
+			SelectCarouselItem( _selectedIndex + direction );
+			return;
+		}
+
+		int next = (_navSelection + direction).Clamp( 0, NavItems.Length - 1 );
+		if ( next == _navSelection )
+			return;
+
+		_navSelection = next;
+		Sound.Play( "ui.button.over" );
+	}
+
+	private void SetNavFocused( bool focused )
+	{
+		if ( _navFocused == focused )
+			return;
+
+		_navFocused = focused;
+		Sound.Play( "ui.button.over" );
+	}
+
+	private void SelectCarouselItem( int index )
+	{
+		int next = index.Clamp( 0, ViewMoreIndex );
+		if ( next == _selectedIndex && !_navFocused )
+			return;
+
+		_selectedIndex = next;
+		_navFocused = false;
+		RebuildCarousel();
+		Sound.Play( "ui.button.over" );
+	}
+
+	private void ActivateCarouselItem( int index )
+	{
+		FocusInput.SetMouse();
+		if ( index != _selectedIndex || _navFocused )
+			SelectCarouselItem( index );
+		else
+			ActivateSelectedCarouselItem();
+	}
+
+	private void ActivateSelectedCarouselItem()
+	{
+		if ( _selectedIndex == ViewMoreIndex )
+			OpenAllSoftware();
+		else
+			Launch( SelectedGame );
+	}
+
+	private void Launch( GameEntry game )
+	{
+		Sound.Play( "ui.button.press" );
+		GameLaunch.Start( game );
+	}
+
+	private void HoverNavItem( int index )
+	{
+		FocusInput.SetMouse();
+		_navSelection = index;
+		_navFocused = true;
+	}
+
+	private void ActivateNavItemWithMouse( int index )
+	{
+		HoverNavItem( index );
+		ActivateNavItem( index );
+	}
+
+	private void ActivateNavItem( int index )
+	{
+		Sound.Play( "ui.button.press" );
+		switch ( index )
+		{
+			case NavNetplay:
+				NetplayModal.Current?.Show();
+				break;
+			case NavControls:
+				Game.Overlay.ShowBinds();
+				break;
+			case NavSettings:
+				SettingsModal.Current?.Show();
+				break;
+		}
+	}
+
+	private void OpenAddGames()
+	{
+		Sound.Play( "ui.button.press" );
+		AddGamesModal.Current?.Show();
+	}
+
+	protected override int BuildHash() => HashCode.Combine(
+		HashCode.Combine( _selectedIndex, _navFocused, _navSelection, _carouselItems, FocusInput.UseGamepad ),
+		HashCode.Combine( _allSoftwareOpen, _allSoftwareSelection, _allSoftwareTitleDirection, (int)AllSoftwareScrollY, _allGames ),
+		ModalOpen );
 }

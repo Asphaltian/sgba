@@ -1,0 +1,17 @@
+@using System.Globalization
+@using Sandbox.UI
+
+@namespace Emulotl
+
+@inherits Panel
+
+<root class="home-clock">@DateTime.Now.ToString( "t", CultureInfo.CurrentCulture )</root>
+
+@code
+{
+	protected override int BuildHash()
+	{
+		DateTime now = DateTime.Now;
+		return HashCode.Combine( now.Hour, now.Minute );
+	}
+}

@@ -1,4 +1,6 @@
 using Emulotl.Gba;
+using System.Numerics;
+
 namespace Emulotl;
 
 public sealed class LinkCableMode : INetMode
@@ -10,7 +12,6 @@ public sealed class LinkCableMode : INetMode
 	public LinkCableSession Session { get; private set; }
 	public Action<LinkCableAvPacket> OnRemoteAv;
 	public Action<LinkCableStatePacket> OnRemoteState;
-	public bool ExternalAvDriver { get; set; }
 
 	private bool _active;
 	private int _linkedMask;
@@ -26,15 +27,22 @@ public sealed class LinkCableMode : INetMode
 	public void OnPeerJoined( Connection conn ) => ApplyRoster();
 	public void OnPeerLeft( int slot, Connection conn ) => ApplyRoster();
 	public void OnGameStarted() => BeginLinkedPlay();
-	public void Tick() => Pump();
+	public void Tick() { }
 
-	public void OnHostLeft()
+	public void OnBecameHost()
 	{
-		var emu = _net.Emulator;
+		_active = false;
+		_linkedMask = 0;
+		_net.Emulator?.ContinueSoloFromLinkedClient();
+	}
+
+	public void OnHostChanged()
+	{
+		EmulatorComponent emu = _net.Emulator;
 		if ( emu?.IsLinked == true )
 			emu.ResumeSoloAfterHostLost();
 		else
-			_net.ClearSessionAfterHostLost();
+			_net.Leave();
 	}
 
 	public void Exit()
@@ -69,7 +77,7 @@ public sealed class LinkCableMode : INetMode
 		if ( mask == _linkedMask )
 			return;
 
-		int count = CountBits( mask );
+		int count = BitOperations.PopCount( (uint)mask );
 
 		if ( !_active )
 		{
@@ -79,7 +87,7 @@ public sealed class LinkCableMode : INetMode
 			_active = true;
 			_linkedMask = mask;
 			_net.SetState( SessionState.InGame );
-			_net.BroadcastBeginGame();
+			_net.BeginGame();
 			return;
 		}
 
@@ -103,7 +111,7 @@ public sealed class LinkCableMode : INetMode
 
 			var conn = _net.Roster.ConnectionAt( slot );
 			if ( conn is not null && conn != Connection.Local )
-				_net.SendJoinLinkedGame( conn );
+				_net.BeginGame( conn );
 		}
 	}
 
@@ -112,17 +120,6 @@ public sealed class LinkCableMode : INetMode
 		_net.Roster.ReleaseRemoteSlots();
 		_net.CommitRoster();
 		_net.SetState( SessionState.Hosting );
-	}
-
-	private static int CountBits( int mask )
-	{
-		int n = 0;
-		while ( mask != 0 )
-		{
-			n += mask & 1;
-			mask >>= 1;
-		}
-		return n;
 	}
 
 	public void SendLocalInput( long frame, ushort keys )
@@ -136,7 +133,7 @@ public sealed class LinkCableMode : INetMode
 
 	public void SendLocalSave( byte[] saveData )
 	{
-		if ( !_net.IsClient || saveData == null || saveData.Length == 0 )
+		if ( saveData == null || saveData.Length == 0 )
 			return;
 
 		var packet = new LinkCableSaveUploadPacket
@@ -161,24 +158,6 @@ public sealed class LinkCableMode : INetMode
 			return;
 
 		_net.SendRaw( slot, new LinkCableStatePacket { PlayerId = slot, State = state }.Serialize() );
-	}
-
-	private void Pump()
-	{
-		var session = Session;
-		if ( session is null || !_net.IsHost || ExternalAvDriver )
-			return;
-
-		var instances = session.Host.Instances;
-		for ( int i = 0; i < instances.Count; i++ )
-		{
-			var inst = instances[i];
-			if ( inst.Slot < 0 )
-				continue;
-
-			while ( session.TryDequeueAv( inst, out var packet ) )
-				_net.SendRaw( inst.Slot, packet.Serialize() );
-		}
 	}
 
 	public void OnPacket( int senderSlot, byte[] payload )

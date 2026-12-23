@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -86,7 +87,7 @@ public sealed partial class EmulatorComponent
 			}
 		}
 
-		public bool WaitFrameStart()
+		public bool WaitFrameStart( MainThreadQueue mainThread )
 		{
 			Monitor.Enter( _videoFrameLock );
 			try
@@ -102,7 +103,7 @@ public sealed partial class EmulatorComponent
 					Monitor.Exit( _videoFrameLock );
 					try
 					{
-						if ( !_videoFrameAvailable.Wait( SyncWaitMilliseconds ) )
+						if ( !WaitVideoFrameAvailable( mainThread ) )
 							return false;
 					}
 					finally
@@ -121,6 +122,26 @@ public sealed partial class EmulatorComponent
 			finally
 			{
 				Monitor.Exit( _videoFrameLock );
+			}
+		}
+
+		private bool WaitVideoFrameAvailable( MainThreadQueue mainThread )
+		{
+			long start = Stopwatch.GetTimestamp();
+
+			while ( true )
+			{
+				mainThread?.RunPending();
+
+				int remaining = SyncWaitMilliseconds - (int)Stopwatch.GetElapsedTime( start ).TotalMilliseconds;
+				if ( remaining <= 0 || !_videoFrameAvailable.Wait( remaining ) )
+					return false;
+
+				lock ( _videoFrameLock )
+				{
+					if ( VideoFramePending > 0 || !VideoFrameWait )
+						return true;
+				}
 			}
 		}
 

@@ -14,7 +14,7 @@ public class GbaIo
 	public ushort Rcnt = 0x8000;
 	public byte PostFlg;
 
-	private const int IrqDelayBase = 7;
+	private const int IrqDelay = 7;
 	private GbaTimingEvent _irqEvent;
 	private long IrqFireCycle
 	{
@@ -27,10 +27,7 @@ public class GbaIo
 				Gba.Timing.Schedule( _irqEvent, value );
 		}
 	}
-	private int _irqRearmDelay;
 
-	private ushort _fifoALatch;
-	private ushort _fifoBLatch;
 	private ushort _sioCnt;
 	private readonly ushort[] _sioRegs = new ushort[30];
 	private int _sioMode = SioModeGpio;
@@ -64,8 +61,6 @@ public class GbaIo
 
 	private const int WirelessPollCycles = 4096;
 
-	public long NextSioEvent => SioCompletionCycle;
-
 	public GbaWirelessAdapter WirelessAdapter { get; }
 
 	public IGbaSioDriver SioDriver { get; private set; }
@@ -80,6 +75,7 @@ public class GbaIo
 	{
 		SioCompletionCycle = absoluteCycle;
 		_sioPollingWireless = false;
+		_sioWirelessTransfer = false;
 	}
 
 	private GbaTimingEvent _driverEvent;
@@ -98,13 +94,12 @@ public class GbaIo
 
 	public bool LockstepBlocked { get; set; }
 
-	public long NextDriverEvent => DriverEventCycle;
 	public bool IsDriverEventScheduled => DriverEventCycle != long.MaxValue;
 
 	public void ScheduleDriverEventIn( long relativeCycles )
 	{
 		if ( relativeCycles < 0 ) relativeCycles = 0;
-		DriverEventCycle = Gba.Cpu.Cycles + relativeCycles;
+		Gba.Timing.ScheduleIn( _driverEvent, relativeCycles );
 	}
 
 	public void DescheduleDriverEvent()
@@ -112,25 +107,16 @@ public class GbaIo
 		DriverEventCycle = long.MaxValue;
 	}
 
-	public void ProcessDriverEvent()
-	{
-		if ( DriverEventCycle == long.MaxValue ) return;
-		if ( Gba.Cpu.Cycles < DriverEventCycle ) return;
-
-		int cyclesLate = (int)(Gba.Cpu.Cycles - DriverEventCycle);
-		DriverEventCycle = long.MaxValue;
-		DriverEventCallback?.Invoke( cyclesLate );
-	}
-
 	private bool _sioPollingWireless;
+	private bool _sioWirelessTransfer;
 
 	public GbaIo( Gba gba )
 	{
 		Gba = gba;
 		WirelessAdapter = new GbaWirelessAdapter( gba );
 		_irqEvent = new GbaTimingEvent( OnIrqEvent, 0, "irq" );
-		_sioEvent = new GbaTimingEvent( OnSioEvent, 2, "sio" );
-		_driverEvent = new GbaTimingEvent( OnDriverEvent, 3, "driver" );
+		_sioEvent = new GbaTimingEvent( OnSioEvent, 0x80, "sio" );
+		_driverEvent = new GbaTimingEvent( OnDriverEvent, 0x80, "driver" );
 	}
 
 	private void OnDriverEvent( long late )
@@ -142,10 +128,7 @@ public class GbaIo
 	{
 		Gba.Cpu.Halted = false;
 		if ( IME != 0 && (IE & IF) != 0 && !Gba.Cpu.IrqDisable )
-		{
-			Gba.Cpu.IrqPending = true;
-			_irqRearmDelay = 2;
-		}
+			Gba.Cpu.RaiseIrq();
 	}
 
 	public void SetSioDriver( IGbaSioDriver driver )
@@ -177,11 +160,11 @@ public class GbaIo
 		_sioMode = SioModeGpio;
 		SioCompletionCycle = long.MaxValue;
 		_sioPollingWireless = false;
+		_sioWirelessTransfer = false;
 		WirelessAdapter.Reset();
 		SioDriver?.Reset();
 		PostFlg = 0;
 		IrqFireCycle = long.MaxValue;
-		_irqRearmDelay = 0;
 		DriverEventCycle = long.MaxValue;
 		LockstepBlocked = false;
 		InitializeRegisters();
@@ -206,175 +189,111 @@ public class GbaIo
 	public void ApplySkipBiosState()
 	{
 		PostFlg = 1;
-		Gba.Video.VCount = 0x7E;
+		Gba.Video.SkipBios();
 
 		ushort[] io = Gba.Memory.Io;
 		io[0x006 >> 1] = 0x007E;
 		io[0x300 >> 1] = PostFlg;
 	}
 
-	public void RaiseIrq( GbaIrq irq, int cyclesLate = 0 )
+	public void RaiseIrq( GbaIrq irq, long cyclesLate = 0 )
 	{
 		IF |= (ushort)irq;
-
-		ushort matched = (ushort)(IE & (ushort)irq);
-		if ( matched != 0 )
-		{
-			ushort biosIF = Gba.Memory.Load16( 0x03007FF8 );
-			biosIF |= matched;
-			Gba.Memory.Store16( 0x03007FF8, biosIF );
-		}
-
-		if ( (IE & IF) != 0 && IrqFireCycle == long.MaxValue )
-		{
-			IrqFireCycle = Gba.Cpu.Cycles + _irqRearmDelay - cyclesLate + IrqDelayBase;
-		}
+		TestIrq( cyclesLate );
 	}
 
-	public long NextIrqEvent => IrqFireCycle;
-
-	public void BeginEventProcessing()
+	public void TestIrq( long cyclesLate = 0 )
 	{
-		_irqRearmDelay = 0;
-	}
-
-	public void EndEventProcessing()
-	{
-		_irqRearmDelay = 0;
-	}
-
-	public void TestIrq( int cyclesLate = 0 )
-	{
-		if ( (IE & IF) != 0 && IrqFireCycle == long.MaxValue )
-		{
-			IrqFireCycle = Gba.Cpu.InstructionStartCycles + IrqDelayBase - cyclesLate;
-		}
+		if ( (IE & IF) != 0 && !_irqEvent.Scheduled )
+			Gba.Timing.ScheduleIn( _irqEvent, IrqDelay - cyclesLate );
 	}
 
 	public int SioTransferCyclesForLockstep( int connected ) => SioTransferCycles( connected );
 
-	private int SioTransferCycles( int connected = 0 )
+	private int SioTransferCycles( int connected )
 	{
-		const int CpuFreq = 16777216;
-		if ( connected < 0 ) connected = 0;
-		if ( connected > 3 ) connected = 3;
+		if ( connected < 0 || connected > 3 )
+		{
+			EmuLog.Write( LogCategory.Sio, LogLevel.Error, "Invalid device count {0}", connected );
+			return 0;
+		}
+
 		switch ( _sioMode )
 		{
 			case SioModeMulti:
 				return SioCyclesPerTransferMulti[_sioCnt & 3, connected];
 			case SioModeNormal8:
-				return 8 * CpuFreq / (((_sioCnt & 0x0001) != 0 ? 2048 : 256) * 1024);
+				return 8 * GbaConstants.Arm7TdmiFrequency / (((_sioCnt & 0x0002) != 0 ? 2048 : 256) * 1024);
 			case SioModeNormal32:
-				return 32 * CpuFreq / (((_sioCnt & 0x0001) != 0 ? 2048 : 256) * 1024);
+				return 32 * GbaConstants.Arm7TdmiFrequency / (((_sioCnt & 0x0002) != 0 ? 2048 : 256) * 1024);
 			default:
 				return 0;
 		}
 	}
 
-	private void OnSioEvent( long late )
+	private void OnSioEvent( long cyclesLate )
 	{
-		int cyclesLate = (int)late;
-		long scheduled = Gba.Cpu.Cycles - late;
-
-		if ( SioDriver != null && !_sioPollingWireless )
-		{
-			FinishSioTransferDriver( cyclesLate );
-			return;
-		}
-
 		if ( _sioPollingWireless )
 		{
-			_sioPollingWireless = false;
-			long elapsed = Math.Max( WirelessPollCycles, Gba.Cpu.Cycles - (scheduled - WirelessPollCycles) );
-			bool raise = WirelessAdapter.Update( (uint)elapsed, _sioCnt, out bool wroteSio, out ushort newSioCnt, out ushort newDataLo, out ushort newDataHi );
-			if ( wroteSio )
-			{
-				_sioRegs[0] = newDataLo;
-				_sioRegs[1] = newDataHi;
-				_sioCnt = newSioCnt;
-			}
-			ScheduleWirelessPoll();
-			if ( raise )
-				RaiseIrq( GbaIrq.Sio, cyclesLate );
+			PollWireless( cyclesLate );
 			return;
 		}
 
 		switch ( _sioMode )
 		{
 			case SioModeMulti:
-				_sioRegs[0] = 0;
-				_sioRegs[1] = 0;
-				_sioRegs[2] = 0;
-				_sioRegs[3] = 0;
-				_sioCnt &= unchecked((ushort)~0x0080);
-				_sioCnt &= unchecked((ushort)~0x0030);
+				Array.Clear( _sioFinishMulti );
+				SioDriver?.FinishMultiplayer( _sioFinishMulti );
+				Array.Copy( _sioFinishMulti, _sioRegs, 4 );
+				_sioCnt = (ushort)((_sioCnt & ~0x00B0) | (((SioDriver?.DeviceId() ?? 0) & 3) << 4));
 				Rcnt |= 0x0001;
-				if ( (_sioCnt & 0x4000) != 0 )
-					RaiseIrq( GbaIrq.Sio, cyclesLate );
 				break;
 			case SioModeNormal8:
-				_sioCnt &= unchecked((ushort)~0x0080);
-				_sioRegs[5] = 0;
-				if ( (_sioCnt & 0x4000) != 0 )
-					RaiseIrq( GbaIrq.Sio, cyclesLate );
+				_sioCnt &= 0xFF7F;
+				_sioRegs[5] = SioDriver?.FinishNormal8() ?? 0;
 				break;
 			case SioModeNormal32:
-				_sioCnt &= unchecked((ushort)~0x0080);
-				if ( !WirelessAdapter.IsActive )
+				_sioCnt &= 0xFF7F;
+				if ( _sioWirelessTransfer )
 				{
-					_sioRegs[0] = 0;
-					_sioRegs[1] = 0;
+					_sioCnt |= 0x0004;
 				}
-				_sioCnt |= 0x0004;
-				if ( (_sioCnt & 0x4000) != 0 )
-					RaiseIrq( GbaIrq.Sio, cyclesLate );
-				ScheduleWirelessPoll();
+				else
+				{
+					uint data = SioDriver?.FinishNormal32() ?? 0;
+					_sioRegs[0] = (ushort)data;
+					_sioRegs[1] = (ushort)(data >> 16);
+				}
 				break;
+			default:
+				return;
+		}
+
+		if ( (_sioCnt & 0x4000) != 0 )
+			RaiseIrq( GbaIrq.Sio, cyclesLate );
+
+		if ( _sioWirelessTransfer )
+		{
+			_sioWirelessTransfer = false;
+			ScheduleWirelessPoll();
 		}
 	}
 
 	private readonly ushort[] _sioFinishMulti = new ushort[4];
 
-	private void FinishSioTransferDriver( int cyclesLate )
+	private void PollWireless( long cyclesLate )
 	{
-		switch ( _sioMode )
+		_sioPollingWireless = false;
+		bool raise = WirelessAdapter.Update( (uint)(WirelessPollCycles + cyclesLate), _sioCnt, out bool wroteSio, out ushort newSioCnt, out ushort newDataLo, out ushort newDataHi );
+		if ( wroteSio )
 		{
-			case SioModeMulti:
-				_sioFinishMulti[0] = 0xFFFF;
-				_sioFinishMulti[1] = 0xFFFF;
-				_sioFinishMulti[2] = 0xFFFF;
-				_sioFinishMulti[3] = 0xFFFF;
-				SioDriver.FinishMultiplayer( _sioFinishMulti );
-				_sioRegs[0] = _sioFinishMulti[0];
-				_sioRegs[1] = _sioFinishMulti[1];
-				_sioRegs[2] = _sioFinishMulti[2];
-				_sioRegs[3] = _sioFinishMulti[3];
-				_sioCnt &= unchecked((ushort)~0x0080);
-				_sioCnt = (ushort)((_sioCnt & ~0x0030) | ((SioDriver.DeviceId() & 3) << 4));
-				Rcnt |= 0x0001;
-				if ( (_sioCnt & 0x4000) != 0 )
-					RaiseIrq( GbaIrq.Sio, cyclesLate );
-				break;
-			case SioModeNormal8:
-				{
-					byte data = SioDriver.FinishNormal8();
-					_sioCnt &= unchecked((ushort)~0x0080);
-					_sioRegs[5] = data;
-					if ( (_sioCnt & 0x4000) != 0 )
-						RaiseIrq( GbaIrq.Sio, cyclesLate );
-				}
-				break;
-			case SioModeNormal32:
-				{
-					uint data = SioDriver.FinishNormal32();
-					_sioCnt &= unchecked((ushort)~0x0080);
-					_sioRegs[0] = (ushort)(data & 0xFFFF);
-					_sioRegs[1] = (ushort)(data >> 16);
-					if ( (_sioCnt & 0x4000) != 0 )
-						RaiseIrq( GbaIrq.Sio, cyclesLate );
-				}
-				break;
+			_sioRegs[0] = newDataLo;
+			_sioRegs[1] = newDataHi;
+			_sioCnt = newSioCnt;
 		}
+		ScheduleWirelessPoll();
+		if ( raise )
+			RaiseIrq( GbaIrq.Sio, cyclesLate );
 	}
 
 	private void ScheduleWirelessPoll()
@@ -386,7 +305,7 @@ public class GbaIo
 		if ( state != GbaWirelessAdapter.ComState.WaitEvent && state != GbaWirelessAdapter.ComState.WaitResponse )
 			return;
 
-		SioCompletionCycle = Gba.Cpu.Cycles + WirelessPollCycles;
+		SioCompletionCycle = Gba.Timing.Now + WirelessPollCycles;
 		_sioPollingWireless = true;
 	}
 
@@ -491,7 +410,6 @@ public class GbaIo
 
 	private void WriteSioCnt( ushort value )
 	{
-		ushort oldSioCnt = _sioCnt;
 		value &= 0x7FFF;
 		if ( ((value ^ _sioCnt) & 0x3000) != 0 )
 		{
@@ -499,68 +417,12 @@ public class GbaIo
 			SwitchSioMode();
 		}
 
-		if ( SioDriver != null )
-		{
-			WriteSioCntDriver( value );
+		if ( SioDriver == null && _sioMode == SioModeNormal32 && WriteSioCntWireless( value ) )
 			return;
-		}
 
-		switch ( _sioMode )
-		{
-			case SioModeMulti:
-				value &= 0xFF83;
-				value |= 0x0004;
-				value |= (ushort)(_sioCnt & 0x00FC);
-				Rcnt |= 0x0001;
-				if ( (value & 0x0080) != 0 && (_sioCnt & 0x0080) == 0 )
-				{
-					_sioRegs[0] = 0xFFFF;
-					_sioRegs[1] = 0xFFFF;
-					_sioRegs[2] = 0xFFFF;
-					_sioRegs[3] = 0xFFFF;
-					Rcnt &= unchecked((ushort)~0x0001);
-					SioCompletionCycle = Gba.Cpu.Cycles + SioTransferCycles();
-				}
-				value |= 0x0008;
-				break;
-			case SioModeNormal8:
-			case SioModeNormal32:
-				value = (ushort)((value & 0x7F8B) | (oldSioCnt & 0x0004));
-				if ( (value & 0x0081) == 0x0081 && SioCompletionCycle == long.MaxValue )
-				{
-					uint sent = _sioRegs[0] | ((uint)_sioRegs[1] << 16);
-					uint reply = WirelessAdapter.Transfer( sent );
-					_sioRegs[0] = (ushort)(reply & 0xFFFF);
-					_sioRegs[1] = (ushort)(reply >> 16);
-					SioCompletionCycle = Gba.Cpu.Cycles + SioTransferCycles();
-					_sioPollingWireless = false;
-				}
-
-				bool soRose = (value & 0x0008) != 0 && (oldSioCnt & 0x0008) == 0;
-				bool soFell = (value & 0x0008) == 0 && (oldSioCnt & 0x0008) != 0;
-				if ( (value & 0x1) != 0 )
-				{
-					if ( soRose ) value &= unchecked((ushort)~0x0004);
-				}
-				else
-				{
-					if ( soRose ) value |= 0x0004;
-					if ( soFell ) value &= unchecked((ushort)~0x0004);
-				}
-
-				if ( _sioMode == SioModeNormal32 )
-					ScheduleWirelessPoll();
-				break;
-		}
-
-		_sioCnt = value;
-	}
-
-	private void WriteSioCntDriver( ushort value )
-	{
 		int id = 0;
 		int connected = 0;
-		bool handled = SioDriver.HandlesMode( (GbaSioMode)_sioMode );
+		bool handled = SioDriver != null && SioDriver.HandlesMode( (GbaSioMode)_sioMode );
 		if ( handled )
 		{
 			id = SioDriver.DeviceId();
@@ -573,23 +435,15 @@ public class GbaIo
 				value &= 0xFF83;
 				if ( id != 0 || connected == 0 )
 					value |= 0x0004;
-				else
-					value &= unchecked((ushort)~0x0004);
-				value = (ushort)((value & ~0x0030) | ((id & 3) << 4));
+				value |= (ushort)((id & 3) << 4);
 				value |= (ushort)(_sioCnt & 0x00FC);
 				Rcnt |= 0x0001;
 
-				if ( (value & 0x0080) != 0 && (_sioCnt & 0x0080) == 0 )
+				if ( (value & 0x0080) != 0 && (_sioCnt & 0x0080) == 0 && id == 0 )
 				{
-					if ( id == 0 )
-					{
-						_sioRegs[0] = 0xFFFF;
-						_sioRegs[1] = 0xFFFF;
-						_sioRegs[2] = 0xFFFF;
-						_sioRegs[3] = 0xFFFF;
-						Rcnt &= unchecked((ushort)~0x0001);
-						StartTransfer( connected );
-					}
+					Array.Fill( _sioRegs, (ushort)0xFFFF, 0, 4 );
+					Rcnt &= 0xFFFE;
+					StartTransfer();
 				}
 				break;
 			case SioModeNormal8:
@@ -597,37 +451,70 @@ public class GbaIo
 				if ( (value & 0x0001) != 0 )
 					Rcnt |= 0x0001;
 				if ( (value & 0x0080) != 0 && (_sioCnt & 0x0080) == 0 )
-					StartTransfer( connected );
+					StartTransfer();
 				break;
 		}
 
 		if ( handled )
-		{
 			value = SioDriver.WriteSioCnt( value );
-		}
-		else
-		{
-			switch ( _sioMode )
-			{
-				case SioModeNormal8:
-				case SioModeNormal32:
-					value |= 0x0004;
-					break;
-				case SioModeMulti:
-					value |= 0x0008;
-					break;
-			}
-		}
+		else if ( _sioMode is SioModeNormal8 or SioModeNormal32 )
+			value |= 0x0004;
+		else if ( _sioMode == SioModeMulti )
+			value |= 0x0008;
 
 		_sioCnt = value;
 	}
 
-	private void StartTransfer( int connected )
+	private void StartTransfer()
 	{
 		if ( SioDriver != null && !SioDriver.Start() )
 			return;
-		SioCompletionCycle = Gba.Cpu.Cycles + SioTransferCycles( connected );
+
 		_sioPollingWireless = false;
+		_sioWirelessTransfer = false;
+		Gba.Timing.ScheduleIn( _sioEvent, SioTransferCycles( SioDriver?.ConnectedDevices() ?? 0 ) );
+	}
+
+	private bool WriteSioCntWireless( ushort value )
+	{
+		bool start = (value & 0x0081) == 0x0081 && !_sioEvent.Scheduled;
+		if ( !WirelessAdapter.IsActive )
+		{
+			if ( start )
+				WirelessAdapter.Transfer( _sioRegs[0] | ((uint)_sioRegs[1] << 16) );
+			return false;
+		}
+
+		ushort oldSioCnt = _sioCnt;
+		value = (ushort)((value & 0x7F8B) | (oldSioCnt & 0x0004));
+		if ( start )
+		{
+			uint reply = WirelessAdapter.Transfer( _sioRegs[0] | ((uint)_sioRegs[1] << 16) );
+			_sioRegs[0] = (ushort)reply;
+			_sioRegs[1] = (ushort)(reply >> 16);
+			_sioWirelessTransfer = true;
+			Gba.Timing.ScheduleIn( _sioEvent, SioTransferCycles( 0 ) );
+		}
+
+		bool soRose = (value & 0x0008) != 0 && (oldSioCnt & 0x0008) == 0;
+		bool soFell = (value & 0x0008) == 0 && (oldSioCnt & 0x0008) != 0;
+		if ( (value & 0x0001) != 0 )
+		{
+			if ( soRose )
+				value &= 0xFFFB;
+		}
+		else if ( soRose )
+		{
+			value |= 0x0004;
+		}
+		else if ( soFell )
+		{
+			value &= 0xFFFB;
+		}
+
+		_sioCnt = value;
+		ScheduleWirelessPoll();
+		return true;
 	}
 
 	private void WriteSioRegister( uint offset, ushort value )
@@ -727,7 +614,7 @@ public class GbaIo
 		switch ( offset )
 		{
 			case 0x000: return Gba.Video.DispCnt;
-			case 0x002: return 0;
+			case 0x002: return Gba.Memory.Io[1];
 			case 0x004: return Gba.Video.DispStat;
 			case 0x006: return (ushort)Gba.Video.VCount;
 			case 0x008: return (ushort)(Gba.Video.BgCnt[0] & 0xDFFF);
@@ -784,10 +671,12 @@ public class GbaIo
 			case 0x078:
 			case 0x07C:
 			case 0x080:
+				return Gba.Audio.Enable ? Gba.Memory.Io[offset >> 1] : (ushort)0;
 			case 0x082:
-			case 0x084:
 			case 0x088:
-				return Gba.Audio.ReadRegister( offset );
+				return Gba.Memory.Io[offset >> 1];
+			case 0x084:
+				return Gba.Audio.ReadSoundCntX();
 			case 0x066:
 			case 0x06A:
 			case 0x06E:
@@ -805,15 +694,7 @@ public class GbaIo
 			case 0x09A:
 			case 0x09C:
 			case 0x09E:
-				{
-					int readBank;
-					if ( (Gba.Audio.SoundCntX & 0x80) == 0 )
-						readBank = 1;
-					else
-						readBank = (Gba.Audio.Sound3CntL & 0x40) != 0 ? 0 : 1;
-					int waveOff = readBank * 16 + (int)(offset - 0x090);
-					return (ushort)(Gba.Audio.WaveRam[waveOff] | (Gba.Audio.WaveRam[waveOff + 1] << 8));
-				}
+				return (ushort)(Gba.Audio.ReadWaveRam( offset ) >> (int)((offset & 2) * 8));
 
 			case 0x0A0:
 			case 0x0A2:
@@ -837,22 +718,24 @@ public class GbaIo
 			case 0x0DA:
 				return ReadWriteOnlyRegister( offset );
 
-			case 0x0B8: return 0;
-			case 0x0BA: return (ushort)(Gba.Dma.Channels[0].Reg & 0xF7E0);
-			case 0x0C4: return 0;
-			case 0x0C6: return (ushort)(Gba.Dma.Channels[1].Reg & 0xF7E0);
-			case 0x0D0: return 0;
-			case 0x0D2: return (ushort)(Gba.Dma.Channels[2].Reg & 0xF7E0);
-			case 0x0DC: return 0;
-			case 0x0DE: return (ushort)(Gba.Dma.Channels[3].Reg & 0xFFE0);
+			case 0x0B8:
+			case 0x0C4:
+			case 0x0D0:
+			case 0x0DC:
+				return 0;
+			case 0x0BA:
+			case 0x0C6:
+			case 0x0D2:
+			case 0x0DE:
+				return Gba.Memory.Io[offset >> 1];
 
-			case 0x100: return Gba.Timers.GetCounter( 0 );
+			case 0x100: return Gba.Timers.ReadCounter( 0 );
 			case 0x102: return Gba.Timers.Channels[0].Control;
-			case 0x104: return Gba.Timers.GetCounter( 1 );
+			case 0x104: return Gba.Timers.ReadCounter( 1 );
 			case 0x106: return Gba.Timers.Channels[1].Control;
-			case 0x108: return Gba.Timers.GetCounter( 2 );
+			case 0x108: return Gba.Timers.ReadCounter( 2 );
 			case 0x10A: return Gba.Timers.Channels[2].Control;
-			case 0x10C: return Gba.Timers.GetCounter( 3 );
+			case 0x10C: return Gba.Timers.ReadCounter( 3 );
 			case 0x10E: return Gba.Timers.Channels[3].Control;
 
 			case 0x120:
@@ -863,19 +746,12 @@ public class GbaIo
 			case 0x128: return _sioCnt;
 			case 0x12A:
 				return _sioRegs[5];
-			case 0x12C:
-			case 0x12E:
-				return 0;
 			case 0x130:
 				return ReadKeyInputRegister();
 			case 0x132: return KeyCnt;
 			case 0x134:
 				return Rcnt;
 			case 0x136:
-			case 0x138:
-			case 0x13A:
-			case 0x13C:
-			case 0x13E:
 				return 0;
 			case 0x140:
 				return _sioRegs[16];
@@ -926,13 +802,8 @@ public class GbaIo
 			case 0x079:
 			case 0x07C:
 			case 0x07D:
-				{
-					uint halfOffset = offset & ~1u;
-					bool highByte = (offset & 1) != 0;
-					Gba.Audio.WriteRegisterByte( halfOffset, highByte, value );
-					Gba.Memory.Io[halfOffset >> 1] = Gba.Audio.ReadRegister( halfOffset );
-					return;
-				}
+				Gba.Memory.Io[offset >> 1] = Gba.Audio.WriteRegister8( offset, value, Gba.Memory.Io[offset >> 1] );
+				return;
 		}
 
 		uint halfOffset2 = offset & ~1u;
@@ -943,6 +814,30 @@ public class GbaIo
 		else
 			current = (ushort)((current & 0x00FF) | (value << 8));
 		Write16( halfOffset2, current );
+	}
+
+	public void Write32( uint offset, uint value )
+	{
+		switch ( offset )
+		{
+			case 0x090:
+			case 0x094:
+			case 0x098:
+			case 0x09C:
+				Gba.Audio.WriteWaveRam( offset, value );
+				break;
+			case 0x0A0:
+			case 0x0A4:
+				value = Gba.Audio.WriteFifo( offset, value );
+				break;
+			default:
+				Write16( offset, (ushort)value );
+				Write16( offset | 2, (ushort)(value >> 16) );
+				return;
+		}
+
+		Gba.Memory.Io[offset >> 1] = (ushort)value;
+		Gba.Memory.Io[(offset >> 1) + 1] = (ushort)(value >> 16);
 	}
 
 	public void Write16( uint offset, ushort value )
@@ -1082,42 +977,23 @@ public class GbaIo
 					writeIo = false;
 					break;
 				}
-				if ( offset == 0x088 )
-					value &= 0xC3FE;
-				Gba.Audio.WriteRegister( offset, value );
-				value = Gba.Audio.ReadRegister( offset );
+				value = Gba.Audio.WriteRegister( offset, value );
 				break;
 			case 0x090:
-			case 0x092:
 			case 0x094:
-			case 0x096:
 			case 0x098:
-			case 0x09A:
 			case 0x09C:
-			case 0x09E:
-				{
-					Gba.Audio.FlushSamples();
-					int writeBank;
-					if ( (Gba.Audio.SoundCntX & 0x80) == 0 )
-						writeBank = 1;
-					else
-						writeBank = (Gba.Audio.Sound3CntL & 0x40) != 0 ? 0 : 1;
-					int waveOff = writeBank * 16 + (int)(offset - 0x090);
-					Gba.Audio.WaveRam[waveOff] = (byte)value;
-					Gba.Audio.WaveRam[waveOff + 1] = (byte)(value >> 8);
-					break;
-				}
 			case 0x0A0:
-				_fifoALatch = value;
-				break;
-			case 0x0A2:
-				Gba.Audio.WriteFifo( true, (uint)(_fifoALatch | (value << 16)) );
-				break;
 			case 0x0A4:
-				_fifoBLatch = value;
+				Write32( offset, value | ((uint)io[ioIndex + 1] << 16) );
+				writeIo = false;
 				break;
-			case 0x0A6:
-				Gba.Audio.WriteFifo( false, (uint)(_fifoBLatch | (value << 16)) );
+			case 0x092:
+			case 0x096:
+			case 0x09A:
+			case 0x09E:
+				Write32( offset - 2, io[ioIndex - 1] | ((uint)value << 16) );
+				writeIo = false;
 				break;
 
 			case >= 0x0B0 and <= 0x0DE:
@@ -1130,7 +1006,10 @@ public class GbaIo
 						case 4: Gba.Dma.Channels[ch].DstLow = value; break;
 						case 6: Gba.Dma.Channels[ch].DstHigh = value; break;
 						case 8: Gba.Dma.Channels[ch].CntLo = value; break;
-						case 10: Gba.Dma.WriteControl( ch, value ); break;
+						case 10:
+							Gba.Dma.WriteControl( ch, value );
+							value = Gba.Dma.Channels[ch].Reg;
+							break;
 					}
 					break;
 				}
@@ -1237,14 +1116,11 @@ public class GbaIo
 					break;
 				}
 
-				if ( PostFlg != 0 )
-				{
+				if ( io[ioIndex] != 0 && (value & 0x8000) == 0 )
 					Gba.Cpu.Halted = true;
-					value &= 0x7FFF;
-				}
 
+				value &= 0x7FFF;
 				PostFlg = (byte)value;
-				value = PostFlg;
 				break;
 			default:
 				EmuLog.Write( LogCategory.Io, LogLevel.GameError, "Write to unused I/O register: {0:X3}", offset );
@@ -1259,8 +1135,7 @@ public class GbaIo
 	public void Serialize( BinaryWriter w )
 	{
 		w.Write( IrqFireCycle );
-		w.Write( _fifoALatch );
-		w.Write( _fifoBLatch );
+		w.Write( 0 );
 		w.Write( _sioCnt );
 		w.Write( _sioMode );
 		w.Write( SioCompletionCycle );
@@ -1272,8 +1147,7 @@ public class GbaIo
 	public void Deserialize( BinaryReader r )
 	{
 		IrqFireCycle = r.ReadInt64();
-		_fifoALatch = r.ReadUInt16();
-		_fifoBLatch = r.ReadUInt16();
+		r.ReadInt32();
 		_sioCnt = r.ReadUInt16();
 		_sioMode = r.ReadInt32();
 		SioCompletionCycle = r.ReadInt64();

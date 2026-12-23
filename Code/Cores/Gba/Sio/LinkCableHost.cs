@@ -9,10 +9,7 @@ public sealed class WakeLatch
 	public void Set()
 	{
 		if ( _sem.CurrentCount == 0 )
-		{
-			try { _sem.Release(); }
-			catch ( SemaphoreFullException ) { }
-		}
+			_sem.Release();
 	}
 
 	public void Wait( int timeoutMs )

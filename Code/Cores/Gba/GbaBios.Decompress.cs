@@ -11,7 +11,9 @@ public partial class GbaBios
 		uint dst = Gba.Cpu.Registers[1];
 		int cycles = 20;
 
+		var cpu = Gba.Cpu;
 		uint header = Gba.Memory.Load32( src );
+		cycles += cpu.LoadStall32( src );
 		int remaining = (int)((header & 0xFFFFFF00) >> 8);
 		src += 4;
 
@@ -30,6 +32,7 @@ public partial class GbaBios
 				if ( (blockHeader & 0x80) != 0 )
 				{
 					int block = Gba.Memory.Load8( src + 1 ) | (Gba.Memory.Load8( src ) << 8);
+					cycles += cpu.LoadStall8( src + 1 ) + cpu.LoadStall8( src );
 					src += 2;
 					uint disp = dst - (uint)(block & 0x0FFF) - 1;
 					int bytes = (block >> 12) + 3;
@@ -41,15 +44,23 @@ public partial class GbaBios
 						{
 							--remaining;
 						}
+						else
+						{
+							EmuLog.Write( LogCategory.Bios, LogLevel.GameError, "Improperly compressed LZ77 data at {0:X8}", cpu.Registers[0] );
+							if ( Gba.VbaBugCompat )
+								break;
+						}
 
 						if ( width == 2 )
 						{
 							int val = (short)Gba.Memory.Load16( disp & ~1u );
+							cycles += cpu.LoadStall16( disp & ~1u );
 							if ( (dst & 1) != 0 )
 							{
 								val >>= (int)(disp & 1) * 8;
 								halfword |= val << 8;
 								Gba.Memory.Store16( dst ^ 1, (ushort)halfword );
+								cycles += cpu.StoreStall16( dst ^ 1 );
 							}
 							else
 							{
@@ -61,7 +72,9 @@ public partial class GbaBios
 						else
 						{
 							int val = Gba.Memory.Load8( disp );
+							cycles += cpu.LoadStall8( disp );
 							Gba.Memory.Store8( dst, (byte)val );
+							cycles += cpu.StoreStall8( dst );
 						}
 
 						++disp;
@@ -71,6 +84,7 @@ public partial class GbaBios
 				else
 				{
 					int val = Gba.Memory.Load8( src );
+					cycles += cpu.LoadStall8( src );
 					++src;
 
 					if ( width == 2 )
@@ -79,6 +93,7 @@ public partial class GbaBios
 						{
 							halfword |= val << 8;
 							Gba.Memory.Store16( dst ^ 1, (ushort)halfword );
+							cycles += cpu.StoreStall16( dst ^ 1 );
 						}
 						else
 						{
@@ -88,6 +103,7 @@ public partial class GbaBios
 					else
 					{
 						Gba.Memory.Store8( dst, (byte)val );
+						cycles += cpu.StoreStall8( dst );
 					}
 
 					++dst;
@@ -100,6 +116,7 @@ public partial class GbaBios
 			else
 			{
 				blockHeader = Gba.Memory.Load8( src );
+				cycles += cpu.LoadStall8( src );
 				++src;
 				blocksRemaining = 8;
 			}
@@ -337,7 +354,10 @@ public partial class GbaBios
 	private void MidiKey2Freq()
 	{
 		uint waveDataPtr = Gba.Cpu.Registers[0];
+		int activeRegion = Gba.Cpu.ActiveRegion;
+		Gba.Cpu.ActiveRegion = 0;
 		uint key = Gba.Memory.Load32( waveDataPtr + 4 );
+		Gba.Cpu.ActiveRegion = activeRegion;
 		int midiKey = (int)Gba.Cpu.Registers[1];
 		int pitchAdj = (int)Gba.Cpu.Registers[2];
 		float exponent = (180f - midiKey - pitchAdj / 256f) / 12f;

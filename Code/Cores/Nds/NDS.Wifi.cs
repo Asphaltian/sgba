@@ -324,7 +324,7 @@ public sealed class Wifi
 		int delay = (int)((cycles + 999999) / 1000000);
 		TimerError = (int)((delay * 1000000L) - cycles);
 
-		_nds.ScheduleEvent( SysEvent.Wifi, !first, delay, USTimer );
+		_nds.ScheduleEvent( SysEvent.Wifi, !first, delay );
 	}
 
 	private void UpdatePowerOn()
@@ -1163,7 +1163,7 @@ public sealed class Wifi
 		}
 	}
 
-	private void USTimer( uint param )
+	public void USTimer( uint param )
 	{
 		USTimestamp += kTimerInterval;
 

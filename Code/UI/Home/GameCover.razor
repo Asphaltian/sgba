@@ -1,0 +1,34 @@
+@using Sandbox.UI
+
+@namespace Emulotl
+
+@inherits Panel
+
+<root>
+	@if ( _cover != null )
+	{
+		<TextureImage Texture=@_cover class="game-cover-image" />
+	}
+	else if ( !_loading )
+	{
+		<MissingCover class="game-cover-missing" />
+	}
+</root>
+
+@code
+{
+	[Parameter] public GameEntry Game { get; set; }
+
+	private bool _loading = true;
+	private Texture _cover;
+
+	public GameCover() => AddClass( "game-cover" );
+
+	public override void Tick()
+	{
+		base.Tick();
+		_cover = Thumbnails.Get( Game, ThumbType.BoxArt, out _loading );
+	}
+
+	protected override int BuildHash() => HashCode.Combine( _cover, _loading, Game );
+}

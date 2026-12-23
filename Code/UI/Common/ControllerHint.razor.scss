@@ -1,0 +1,22 @@
+.controller-hint
+{
+	flex-direction: row;
+	align-items: center;
+	gap: 14px;
+	font-family: Poppins;
+
+	.hint-label
+	{
+		font-size: 25px;
+		font-weight: 600;
+		color: rgba( 255, 255, 255, 0.94 );
+	}
+
+	.hint-glyph
+	{
+		height: 48px;
+		background-size: contain;
+		background-position: center;
+		background-repeat: no-repeat;
+	}
+}

@@ -20,12 +20,4 @@ public static class GamePreferences
 		ReproduceClassicFeel = value;
 		EmulatorComponent.Current?.ApplyDisplaySettings();
 	}
-
-	public static void SetDisplayWithSmallScreen( bool value )
-	{
-		if ( DisplayWithSmallScreen == value )
-			return;
-
-		DisplayWithSmallScreen = value;
-	}
 }

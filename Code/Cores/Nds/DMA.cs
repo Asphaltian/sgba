@@ -60,7 +60,7 @@ public sealed class DMA
 		Executing = false;
 		InProgress = false;
 
-		MRAMBurstTable = null;
+		MRAMBurstTable = DMATiming.MRAMDummy;
 		MRAMBurstCount = 0;
 	}
 
@@ -119,7 +119,7 @@ public sealed class DMA
 			if ( (StartMode & 0x7) == 0 )
 				Start();
 			else if ( StartMode == 0x05 || StartMode == 0x12 )
-				NDS.CartCheckDMA();
+				NDS.CartSlot.Interfaces[CPU].CheckDMA();
 			else if ( StartMode == 0x07 )
 				NDS.GPU3D.CheckFIFODMA();
 
@@ -159,6 +159,7 @@ public sealed class DMA
 		IsGXFIFODMA = CPU == 0 && (CurSrcAddr >> 24) == 0x02 && CurDstAddr == 0x04000400 && DstAddrInc == 0;
 
 		Running = 2;
+		MRAMBurstTable = DMATiming.MRAMDummy;
 
 		InProgress = true;
 		NDS.StopCPU( CPU, 1u << (int)Num );
@@ -503,7 +504,7 @@ public sealed class DMA
 		NDS.ResumeCPU( 0, 1u << (int)Num );
 
 		if ( StartMode == 0x05 )
-			NDS.CartCheckDMA();
+			NDS.CartSlot.Interfaces[CPU].CheckDMA();
 	}
 
 	private void Run7()
@@ -575,6 +576,6 @@ public sealed class DMA
 		NDS.ResumeCPU( 1, 1u << (int)Num );
 
 		if ( StartMode == 0x12 )
-			NDS.CartCheckDMA();
+			NDS.CartSlot.Interfaces[CPU].CheckDMA();
 	}
 }

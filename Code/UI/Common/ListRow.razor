@@ -1,0 +1,47 @@
+@using Sandbox.UI
+
+@namespace Emulotl
+
+@inherits Panel
+
+<root class="list-row" onmouseenter=@(() => Hovered?.Invoke()) onclick=@(() => Clicked?.Invoke())>
+	<SelectionRing Active=@(Focused && FocusInput.UseGamepad) Alpha=@RingAlpha />
+	<div class="list-row-text">
+		<div class="list-row-label">@Label</div>
+		@if ( !string.IsNullOrEmpty( Detail ) )
+		{
+			<div class="list-row-detail">@Detail</div>
+		}
+	</div>
+	@if ( !string.IsNullOrEmpty( Value ) )
+	{
+		<div class="list-row-value">@Value</div>
+	}
+	@if ( IsToggle )
+	{
+		<div class="@(On ? "list-row-switch on" : "list-row-switch")">
+			<div class="list-row-knob" />
+		</div>
+	}
+	else if ( On )
+	{
+		<IconPanel Text="check" class="list-row-check" />
+	}
+</root>
+
+@code
+{
+	[Parameter] public string Label { get; set; }
+	[Parameter] public string Detail { get; set; }
+	[Parameter] public string Value { get; set; }
+	[Parameter] public bool IsToggle { get; set; }
+	[Parameter] public bool On { get; set; }
+	[Parameter] public bool Focused { get; set; }
+	[Parameter] public float RingAlpha { get; set; } = 1f;
+	[Parameter] public Action Hovered { get; set; }
+	[Parameter] public Action Clicked { get; set; }
+
+	protected override int BuildHash() => HashCode.Combine(
+		HashCode.Combine( Label, Detail, Value, IsToggle, On ),
+		HashCode.Combine( Focused, RingAlpha, FocusInput.UseGamepad ) );
+}

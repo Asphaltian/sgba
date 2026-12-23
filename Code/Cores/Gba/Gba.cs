@@ -2,7 +2,7 @@ namespace Emulotl.Gba;
 
 public class Gba : IEmulatorCore
 {
-	public GbaTiming Timing { get; } = new();
+	public GbaTiming Timing { get; }
 	public ArmCore Cpu { get; private set; }
 	public GbaMemory Memory { get; private set; }
 	public GbaVideo Video { get; private set; }
@@ -22,11 +22,13 @@ public class Gba : IEmulatorCore
 	public ushort KeysLast { get; set; } = 0x400;
 	public bool AllowOpposingDirections { get; set; } = true;
 	public bool HaltPending { get; set; }
+	public bool VbaBugCompat { get; set; }
 
 	private readonly IVideoOutput[] _screens;
 
 	public Gba()
 	{
+		Timing = new GbaTiming( this );
 		Memory = new GbaMemory( this );
 		Cpu = new ArmCore( this );
 		Video = new GbaVideo( this );
@@ -53,6 +55,10 @@ public class Gba : IEmulatorCore
 		Io.TestKeypadIrq();
 	}
 
+	public void SetMotion( MotionState motion ) => Hardware.SetMotion( motion );
+
+	public float Rumble => Hardware.Rumble;
+
 	public byte[] SaveState( byte[] screenshot ) => GbaSerialize.Save( this, screenshot );
 
 	public void LoadState( byte[] data ) => GbaSerialize.Load( this, data );
@@ -60,8 +66,7 @@ public class Gba : IEmulatorCore
 	public void LoadRom( byte[] romData )
 	{
 		Memory.LoadRom( romData );
-		Savedata.ForceType( romData );
-		Hardware.InitRtc( romData );
+		GbaOverrides.Apply( this );
 	}
 
 	public void Reset()
@@ -89,6 +94,7 @@ public class Gba : IEmulatorCore
 		TotalCycles = 0;
 		IsRunning = true;
 		_frameInProgress = false;
+		_earlyExit = false;
 	}
 
 	public void RunFrame()
@@ -96,32 +102,10 @@ public class Gba : IEmulatorCore
 		if ( !IsRunning ) return;
 
 		Audio.BeginFrame();
-		Io.TestKeypadIrq();
 
 		long startCounter = FrameCounter;
-		while ( IsRunning && FrameCounter == startCounter )
-		{
-			long next = Timing.NextEvent;
-			if ( next == long.MaxValue )
-				break;
-
-			if ( next <= Cpu.Cycles )
-			{
-				DrainDueEvents();
-				continue;
-			}
-
-			RunCpuTo( next );
-			if ( Cpu.Cycles < next )
-				break;
-		}
-	}
-
-	private void DrainDueEvents()
-	{
-		Io.BeginEventProcessing();
-		Timing.Tick( Cpu.Cycles );
-		Io.EndEventProcessing();
+		while ( IsRunning && FrameCounter == startCounter && !Io.LockstepBlocked )
+			RunLoop();
 	}
 
 	private bool _frameInProgress;
@@ -139,7 +123,6 @@ public class Gba : IEmulatorCore
 		if ( !_frameInProgress )
 		{
 			Audio.BeginFrame();
-			Io.TestKeypadIrq();
 			_frameStartCounter = FrameCounter;
 			_frameInProgress = true;
 		}
@@ -147,79 +130,62 @@ public class Gba : IEmulatorCore
 		int budget = 0;
 		while ( FrameCounter == _frameStartCounter )
 		{
-			long next = Timing.NextEvent;
-			if ( next == long.MaxValue )
-				break;
-
-			if ( next <= Cpu.Cycles )
-			{
-				DrainDueEvents();
-				continue;
-			}
-
-			RunCpuTo( next );
-			if ( Io.LockstepBlocked || Cpu.Cycles < next )
-				return false;
-
-			if ( ++budget >= StepFrameEventBudget )
+			RunLoop();
+			if ( Io.LockstepBlocked || ++budget >= StepFrameEventBudget )
 				return false;
 		}
 
 		_frameInProgress = false;
+		Hardware.FinishRumbleFrame();
 		return true;
 	}
 
-	private void RunCpuTo( long target )
+	private void RunLoop()
 	{
-		while ( Cpu.Cycles < target )
-		{
-			if ( Io.LockstepBlocked )
-			{
-				if ( Io.NextDriverEvent <= Cpu.Cycles )
-					Io.ProcessDriverEvent();
-				if ( Io.LockstepBlocked )
-					return;
-			}
+		if ( !Dma.CpuBlocked )
+			Cpu.Run();
+		if ( !Io.LockstepBlocked || Timing.NextEvent <= Cpu.Cycles )
+			ProcessEvents();
+	}
 
-			if ( Timing.NextEvent <= Cpu.Cycles )
+	private bool _earlyExit;
+
+	public void Interrupt()
+	{
+		_earlyExit = true;
+		Timing.Interrupt();
+	}
+
+	private void ProcessEvents()
+	{
+		Cpu.UpdateOpenBus();
+
+		if ( Cpu.Halted && Cpu.Cycles < Timing.NextEvent )
+			Cpu.AdvanceTo( Timing.NextEvent );
+
+		while ( Timing.NextEvent <= Cpu.Cycles )
+		{
+			Timing.Tick( Cpu.Cycles );
+			while ( Dma.CpuBlocked && !_earlyExit )
 			{
-				DrainDueEvents();
-				continue;
+				Cpu.AdvanceTo( Math.Max( Cpu.Cycles, Timing.NextEvent ) );
+				Timing.Tick( Cpu.Cycles );
 			}
 
 			if ( Cpu.Halted )
 			{
-				long next = Math.Min( Timing.NextEvent, target );
-				if ( next > Cpu.Cycles )
-					Cpu.Cycles = next;
-				continue;
+				Cpu.AdvanceTo( Timing.NextEvent );
+				if ( Io.IME == 0 || Io.IE == 0 )
+					break;
 			}
 
-			Cpu.Run( target );
+			if ( _earlyExit )
+				break;
 		}
-	}
 
-	public void SetKeyState( GbaKey key, bool pressed )
-	{
-		if ( pressed )
-			KeysActive |= (ushort)key;
-		else
-			KeysActive &= (ushort)~(ushort)key;
-		Io.TestKeypadIrq();
+		_earlyExit = false;
+		if ( Dma.CpuBlocked )
+			Cpu.AdvanceTo( Math.Max( Cpu.Cycles, Timing.NextEvent ) );
 	}
 }
 
-[Flags]
-public enum GbaKey : ushort
-{
-	A = 1 << 0,
-	B = 1 << 1,
-	Select = 1 << 2,
-	Start = 1 << 3,
-	Right = 1 << 4,
-	Left = 1 << 5,
-	Up = 1 << 6,
-	Down = 1 << 7,
-	R = 1 << 8,
-	L = 1 << 9,
-}

@@ -333,8 +333,6 @@ public partial class GbaVideo
 
 	private Texture CreateScaledColorRT( ImageFormat format = ImageFormat.RGBA8888, bool gpuOnly = false ) => CreateRenderTarget( _scaledWidth, _scaledHeight, format, gpuOnly );
 
-	private Texture CreateNativeUintRT( bool gpuOnly = false ) => CreateRenderTarget( GbaConstants.ScreenWidth, GbaConstants.ScreenHeight, ImageFormat.R32_UINT, gpuOnly );
-
 	private Texture CreateScaledUintRT( bool gpuOnly = false ) => CreateRenderTarget( _scaledWidth, _scaledHeight, ImageFormat.R32_UINT, gpuOnly );
 
 	private void CaptureScanline( int y )
@@ -804,8 +802,6 @@ public partial class GbaVideo
 		if ( GpuScale < 2 ) return;
 
 		int firstY = 0;
-		int lastStartX = 0;
-		int lastEndX = 0;
 		int startX = 0;
 		int endX = 0;
 
@@ -831,8 +827,8 @@ public partial class GbaVideo
 				winV = s.Win1VWinIn & 0xFFFFu;
 			}
 
-			lastStartX = startX;
-			lastEndX = endX;
+			int lastStartX = startX;
+			int lastEndX = endX;
 			startX = (int)((winH >> 8) & 0xFF);
 			endX = (int)(winH & 0xFF);
 			int startY = (int)((winV >> 8) & 0xFF);

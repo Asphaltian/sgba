@@ -13,15 +13,10 @@ public sealed partial class NDS
 	public byte[,] ARM9MemTimings = new byte[0x40000, 8];
 	public uint[] ARM7Regions = new uint[0x20000];
 	public uint[] ARM9Regions = new uint[0x40000];
-	public int ARM9ClockShift = 1;
+	public const int ARM9ClockShift = 1;
 
 	private void ResetInterrupts()
 	{
-		ARM9Timestamp = 0;
-		ARM9Target = 0;
-		ARM7Timestamp = 0;
-		ARM7Target = 0;
-
 		IME[0] = IME[1] = 0;
 		IE[0] = IE[1] = 0;
 		IF[0] = IF[1] = 0;
@@ -50,6 +45,8 @@ public sealed partial class NDS
 			ARM9MemTimings[i, 7] = (byte)s32;
 			ARM9Regions[i] = region;
 		}
+
+		ARM9.UpdateRegionTimings( addrstart << 2, addrend << 2 );
 	}
 
 	private void SetARM7RegionTimings( uint addrstart, uint addrend, uint region, int buswidth, int nonseq, int seq )
@@ -71,8 +68,13 @@ public sealed partial class NDS
 		}
 	}
 
-	private void ResetTimings()
+	private void InitTimings()
 	{
+		ARM9Timestamp = 0;
+		ARM9Target = 0;
+		ARM7Timestamp = 0;
+		ARM7Target = 0;
+
 		SetARM9RegionTimings( 0x00000, 0x100000, 0, 32, 1, 1 );
 
 		SetARM9RegionTimings( 0xFFFF0, 0x100000, Mem9.BIOS, 32, 1, 1 );
@@ -92,6 +94,70 @@ public sealed partial class NDS
 		SetARM7RegionTimings( 0x06000, 0x07000, Mem7.VRAM, 16, 1, 1 );
 	}
 
+	private static int NonSeqTiming( int setting ) => setting switch
+	{
+		0 => 10,
+		1 => 8,
+		2 => 6,
+		_ => 18,
+	};
+
+	private void UpdateWifiTimings()
+	{
+		if ( (PowerControl7 & 0x0002) != 0 )
+		{
+			SetARM7RegionTimings( 0x04800, 0x04808, Mem7.Wifi0, 16, NonSeqTiming( WifiWaitCnt & 0x3 ), (WifiWaitCnt & 0x4) != 0 ? 4 : 6 );
+			SetARM7RegionTimings( 0x04808, 0x04810, Mem7.Wifi1, 16, NonSeqTiming( (WifiWaitCnt >> 3) & 0x3 ), (WifiWaitCnt & 0x20) != 0 ? 4 : 10 );
+		}
+		else
+		{
+			SetARM7RegionTimings( 0x04800, 0x04808, Mem7.Wifi0, 32, 1, 1 );
+			SetARM7RegionTimings( 0x04808, 0x04810, Mem7.Wifi1, 32, 1, 1 );
+		}
+	}
+
+	private void SetWifiWaitCnt( ushort val )
+	{
+		if ( WifiWaitCnt == val )
+			return;
+
+		WifiWaitCnt = val;
+		UpdateWifiTimings();
+	}
+
+	private void SetGBASlotTimings()
+	{
+		int curcpu = (ExMemCnt[0] >> 7) & 0x1;
+		ushort curcnt = ExMemCnt[curcpu];
+		int ramN = NonSeqTiming( curcnt & 0x3 );
+		int romN = NonSeqTiming( (curcnt >> 2) & 0x3 );
+		int romS = (curcnt & 0x10) != 0 ? 4 : 6;
+
+		if ( curcpu == 0 )
+		{
+			SetARM9RegionTimings( 0x08000, 0x0A000, Mem9.GBAROM, 16, romN, romS );
+			SetARM9RegionTimings( 0x0A000, 0x0B000, Mem9.GBARAM, 8, ramN, ramN );
+
+			SetARM7RegionTimings( 0x08000, 0x0A000, 0, 32, 1, 1 );
+			SetARM7RegionTimings( 0x0A000, 0x0B000, 0, 32, 1, 1 );
+		}
+		else
+		{
+			SetARM9RegionTimings( 0x08000, 0x0A000, 0, 32, 1, 1 );
+			SetARM9RegionTimings( 0x0A000, 0x0B000, 0, 32, 1, 1 );
+
+			SetARM7RegionTimings( 0x08000, 0x0A000, Mem7.GBAROM, 16, romN, romS );
+			SetARM7RegionTimings( 0x0A000, 0x0B000, Mem7.GBARAM, 8, ramN, ramN );
+		}
+
+		_gbaSlotOpenBus = ((curcnt >> 2) & 0x3) switch
+		{
+			0 => 0xFE08,
+			3 => 0xFFFF,
+			_ => 0x0000,
+		};
+	}
+
 	public bool HaltInterrupted( uint cpu )
 	{
 		if ( cpu == 0 )
@@ -105,8 +171,6 @@ public sealed partial class NDS
 
 		return false;
 	}
-
-	public void MonitorARM9Jump( uint addr ) { }
 
 	public void UpdateIRQ( uint cpu )
 	{
@@ -122,6 +186,12 @@ public sealed partial class NDS
 	{
 		IF[cpu] |= 1u << irq;
 		UpdateIRQ( cpu );
+
+		if ( cpu == 1 && (CPUStop & CPUStop_Sleep) != 0 && (IE[1] & (1u << irq)) != 0 )
+		{
+			CPUStop &= ~CPUStop_Sleep;
+			CPUStop |= CPUStop_Wakeup;
+		}
 	}
 
 	public void ClearIRQ( uint cpu, int irq )

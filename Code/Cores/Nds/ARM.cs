@@ -46,12 +46,6 @@ public abstract class ARM
 		set => StopExecution = (StopExecution & 0xFFFF00FF) | ((uint)value << 8);
 	}
 
-	public byte IdleLoop
-	{
-		get => (byte)((StopExecution >> 16) & 0xFF);
-		set => StopExecution = (StopExecution & 0xFF00FFFF) | ((uint)value << 16);
-	}
-
 	public uint CodeRegion;
 	public int CodeCycles;
 
@@ -179,18 +173,6 @@ public abstract class ARM
 		if ( v ) CPSR |= 0x10000000;
 	}
 
-	public bool ModeIs( uint mode )
-	{
-		uint cm = CPSR & 0x1F;
-		mode &= 0x1F;
-
-		if ( mode == cm ) return true;
-		if ( mode == 0x17 ) return cm >= 0x14 && cm <= 0x17;
-		if ( mode == 0x1B ) return cm >= 0x18 && cm <= 0x1B;
-
-		return false;
-	}
-
 	public void UpdateMode( uint oldmode, uint newmode, bool phony = false )
 	{
 		if ( (oldmode & 0x1F) == (newmode & 0x1F) )
@@ -287,8 +269,6 @@ public abstract class ARM
 
 		CodeMemBase = addr & 0xFF800000;
 	}
-
-	public void NocashPrint( uint addr ) { }
 
 	public abstract void DataRead8( uint addr, ref uint val );
 	public abstract void DataRead16( uint addr, ref uint val );

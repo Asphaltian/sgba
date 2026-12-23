@@ -169,6 +169,9 @@ public sealed partial class GPU2D
 			case 0x001: DispCnt = (DispCnt & 0xFFFF00FF) | ((uint)val << 8); if ( Num != 0 ) DispCnt &= 0xC0B1FFF7; return;
 			case 0x002: DispCnt = (DispCnt & 0xFF00FFFF) | ((uint)val << 16); if ( Num != 0 ) DispCnt &= 0xC0B1FFF7; return;
 			case 0x003: DispCnt = (DispCnt & 0x00FFFFFF) | ((uint)val << 24); if ( Num != 0 ) DispCnt &= 0xC0B1FFF7; return;
+
+			case 0x010: if ( Num == 0 ) GPU.NDS.GPU3D.SetRenderXPos( val, 0x00FF ); break;
+			case 0x011: if ( Num == 0 ) GPU.NDS.GPU3D.SetRenderXPos( (ushort)(val << 8), 0xFF00 ); break;
 		}
 
 		if ( !Enabled ) return;
@@ -232,6 +235,8 @@ public sealed partial class GPU2D
 		{
 			case 0x000: DispCnt = (DispCnt & 0xFFFF0000) | val; if ( Num != 0 ) DispCnt &= 0xC0B1FFF7; return;
 			case 0x002: DispCnt = (DispCnt & 0x0000FFFF) | ((uint)val << 16); if ( Num != 0 ) DispCnt &= 0xC0B1FFF7; return;
+
+			case 0x010: if ( Num == 0 ) GPU.NDS.GPU3D.SetRenderXPos( val, 0xFFFF ); break;
 		}
 
 		if ( !Enabled ) return;

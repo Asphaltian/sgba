@@ -1,0 +1,37 @@
+@namespace Emulotl
+
+@inherits ModalPanel
+
+<root class="@RootClass">
+	<div class="dialog-shade" />
+
+	<div class="dialog">
+		<div class="dialog-message">@_message</div>
+		<div class="dialog-actions">
+			<DialogAction Label="#prompt.ok" Focused=@true RingAlpha=@RingAlpha Clicked=@HideWithMouse />
+		</div>
+	</div>
+</root>
+
+@code
+{
+	private string _message;
+
+	protected override void OnUpdate()
+	{
+		string error = EmulatorComponent.Current?.ErrorMessage;
+		if ( error != null && error != _message )
+		{
+			_message = error;
+			Reveal();
+		}
+
+		base.OnUpdate();
+	}
+
+	protected override void OnAccept() => Hide();
+
+	protected override void OnHidden() => Game.ReturnToMenu();
+
+	protected override int BuildHash() => HashCode.Combine( IsVisible, RingAlpha, _message );
+}

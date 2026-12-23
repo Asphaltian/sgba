@@ -1,0 +1,25 @@
+@using Sandbox.UI
+
+@namespace Emulotl
+
+@inherits Panel
+
+<root class="@RootClass" onmouseenter=@(() => Hovered?.Invoke()) onclick=@(() => Clicked?.Invoke())>
+	<SelectionRing Active=@(Focused && FocusInput.UseGamepad) Gap=@(4f) Alpha=@RingAlpha />
+	@Label
+</root>
+
+@code
+{
+	[Parameter] public string Label { get; set; }
+	[Parameter] public bool Focused { get; set; }
+	[Parameter] public bool Primary { get; set; }
+	[Parameter] public bool Disabled { get; set; }
+	[Parameter] public float RingAlpha { get; set; } = 1f;
+	[Parameter] public Action Hovered { get; set; }
+	[Parameter] public Action Clicked { get; set; }
+
+	private string RootClass => "page-button" + (Primary ? " primary" : "") + (Disabled ? " disabled" : "");
+
+	protected override int BuildHash() => HashCode.Combine( Label, Focused, Primary, Disabled, RingAlpha, FocusInput.UseGamepad );
+}

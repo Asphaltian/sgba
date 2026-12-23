@@ -4,9 +4,6 @@ public sealed partial class GPU
 {
 	private uint RdBank( int bank, uint addr, int bytes )
 	{
-		if ( bank < 4 )
-			SyncVRAMCaptureBlock( (uint)((bank << 2) | (int)((addr & VRAMMask[bank]) >> 15)), false );
-
 		byte[] m = VRAM[bank];
 		uint a = addr & VRAMMask[bank];
 		uint v = m[a];
@@ -17,17 +14,18 @@ public sealed partial class GPU
 
 	private void WrBank( int bank, uint addr, uint val, int bytes )
 	{
-		if ( bank < 4 )
-			SyncVRAMCaptureBlock( (uint)((bank << 2) | (int)((addr & VRAMMask[bank]) >> 15)), true );
-
-		if ( (TexBankMask & (1u << bank)) != 0 )
-			TexVRAMVersion++;
-
 		byte[] m = VRAM[bank];
 		uint a = addr & VRAMMask[bank];
 		m[a] = (byte)val;
 		if ( bytes >= 2 ) m[a + 1] = (byte)(val >> 8);
 		if ( bytes == 4 ) { m[a + 2] = (byte)(val >> 16); m[a + 3] = (byte)(val >> 24); }
+	}
+
+	private void WrBankTracked( int bank, uint addr, uint val, int bytes )
+	{
+		uint a = addr & VRAMMask[bank];
+		VRAMDirty[bank].Data[a >> 15] |= 1ul << (int)((a >> 9) & 0x3F);
+		WrBank( bank, addr, val, bytes );
 	}
 
 	public uint ReadVRAM_ABG( uint addr, int bytes )
@@ -47,13 +45,13 @@ public sealed partial class GPU
 	public void WriteVRAM_ABG( uint addr, uint val, int bytes )
 	{
 		uint mask = VRAMMap_ABG[(addr >> 14) & 0x1F];
-		if ( (mask & (1 << 0)) != 0 ) WrBank( 0, addr, val, bytes );
-		if ( (mask & (1 << 1)) != 0 ) WrBank( 1, addr, val, bytes );
-		if ( (mask & (1 << 2)) != 0 ) WrBank( 2, addr, val, bytes );
-		if ( (mask & (1 << 3)) != 0 ) WrBank( 3, addr, val, bytes );
-		if ( (mask & (1 << 4)) != 0 ) WrBank( 4, addr, val, bytes );
-		if ( (mask & (1 << 5)) != 0 ) WrBank( 5, addr, val, bytes );
-		if ( (mask & (1 << 6)) != 0 ) WrBank( 6, addr, val, bytes );
+		if ( (mask & (1 << 0)) != 0 ) WrBankTracked( 0, addr, val, bytes );
+		if ( (mask & (1 << 1)) != 0 ) WrBankTracked( 1, addr, val, bytes );
+		if ( (mask & (1 << 2)) != 0 ) WrBankTracked( 2, addr, val, bytes );
+		if ( (mask & (1 << 3)) != 0 ) WrBankTracked( 3, addr, val, bytes );
+		if ( (mask & (1 << 4)) != 0 ) WrBankTracked( 4, addr, val, bytes );
+		if ( (mask & (1 << 5)) != 0 ) WrBankTracked( 5, addr, val, bytes );
+		if ( (mask & (1 << 6)) != 0 ) WrBankTracked( 6, addr, val, bytes );
 	}
 
 	public uint ReadVRAM_AOBJ( uint addr, int bytes )
@@ -71,11 +69,11 @@ public sealed partial class GPU
 	public void WriteVRAM_AOBJ( uint addr, uint val, int bytes )
 	{
 		uint mask = VRAMMap_AOBJ[(addr >> 14) & 0xF];
-		if ( (mask & (1 << 0)) != 0 ) WrBank( 0, addr, val, bytes );
-		if ( (mask & (1 << 1)) != 0 ) WrBank( 1, addr, val, bytes );
-		if ( (mask & (1 << 4)) != 0 ) WrBank( 4, addr, val, bytes );
-		if ( (mask & (1 << 5)) != 0 ) WrBank( 5, addr, val, bytes );
-		if ( (mask & (1 << 6)) != 0 ) WrBank( 6, addr, val, bytes );
+		if ( (mask & (1 << 0)) != 0 ) WrBankTracked( 0, addr, val, bytes );
+		if ( (mask & (1 << 1)) != 0 ) WrBankTracked( 1, addr, val, bytes );
+		if ( (mask & (1 << 4)) != 0 ) WrBankTracked( 4, addr, val, bytes );
+		if ( (mask & (1 << 5)) != 0 ) WrBankTracked( 5, addr, val, bytes );
+		if ( (mask & (1 << 6)) != 0 ) WrBankTracked( 6, addr, val, bytes );
 	}
 
 	public uint ReadVRAM_BBG( uint addr, int bytes )
@@ -91,9 +89,9 @@ public sealed partial class GPU
 	public void WriteVRAM_BBG( uint addr, uint val, int bytes )
 	{
 		uint mask = VRAMMap_BBG[(addr >> 14) & 0x7];
-		if ( (mask & (1 << 2)) != 0 ) WrBank( 2, addr, val, bytes );
-		if ( (mask & (1 << 7)) != 0 ) WrBank( 7, addr, val, bytes );
-		if ( (mask & (1 << 8)) != 0 ) WrBank( 8, addr, val, bytes );
+		if ( (mask & (1 << 2)) != 0 ) WrBankTracked( 2, addr, val, bytes );
+		if ( (mask & (1 << 7)) != 0 ) WrBankTracked( 7, addr, val, bytes );
+		if ( (mask & (1 << 8)) != 0 ) WrBankTracked( 8, addr, val, bytes );
 	}
 
 	public uint ReadVRAM_BOBJ( uint addr, int bytes )
@@ -108,8 +106,8 @@ public sealed partial class GPU
 	public void WriteVRAM_BOBJ( uint addr, uint val, int bytes )
 	{
 		uint mask = VRAMMap_BOBJ[(addr >> 14) & 0x7];
-		if ( (mask & (1 << 3)) != 0 ) WrBank( 3, addr, val, bytes );
-		if ( (mask & (1 << 8)) != 0 ) WrBank( 8, addr, val, bytes );
+		if ( (mask & (1 << 3)) != 0 ) WrBankTracked( 3, addr, val, bytes );
+		if ( (mask & (1 << 8)) != 0 ) WrBankTracked( 8, addr, val, bytes );
 	}
 
 	public uint ReadVRAM_ARM7( uint addr, int bytes )
@@ -126,63 +124,6 @@ public sealed partial class GPU
 		uint mask = VRAMMap_ARM7[(addr >> 17) & 0x1];
 		if ( (mask & (1 << 2)) != 0 ) WrBank( 2, addr, val, bytes );
 		if ( (mask & (1 << 3)) != 0 ) WrBank( 3, addr, val, bytes );
-	}
-
-	public uint ReadVRAM_Texture( uint addr, int bytes )
-	{
-		uint mask = VRAMMap_Texture[(addr >> 17) & 0x3];
-		uint ret = 0;
-		if ( (mask & (1 << 0)) != 0 ) ret |= RdBank( 0, addr, bytes );
-		if ( (mask & (1 << 1)) != 0 ) ret |= RdBank( 1, addr, bytes );
-		if ( (mask & (1 << 2)) != 0 ) ret |= RdBank( 2, addr, bytes );
-		if ( (mask & (1 << 3)) != 0 ) ret |= RdBank( 3, addr, bytes );
-		return ret;
-	}
-
-	public uint ReadVRAM_TexPal( uint addr, int bytes )
-	{
-		uint mask = VRAMMap_TexPal[(addr >> 14) & 0x7];
-		uint ret = 0;
-		if ( (mask & (1 << 4)) != 0 ) ret |= RdBank( 4, addr, bytes );
-		if ( (mask & (1 << 5)) != 0 ) ret |= RdBank( 5, addr, bytes );
-		if ( (mask & (1 << 6)) != 0 ) ret |= RdBank( 6, addr, bytes );
-		return ret;
-	}
-
-	public ushort ReadVRAM_ABGExtPal( uint addr )
-	{
-		uint mask = VRAMMap_ABGExtPal[(addr >> 13) & 0x3];
-		uint ret = 0;
-		if ( (mask & (1 << 4)) != 0 ) ret |= RdBank( 4, addr, 2 );
-		if ( (mask & (1 << 5)) != 0 ) ret |= RdBank( 5, addr, 2 );
-		if ( (mask & (1 << 6)) != 0 ) ret |= RdBank( 6, addr, 2 );
-		return (ushort)ret;
-	}
-
-	public ushort ReadVRAM_AOBJExtPal( uint addr )
-	{
-		uint mask = VRAMMap_AOBJExtPal;
-		uint ret = 0;
-		if ( (mask & (1 << 4)) != 0 ) ret |= RdBank( 4, addr, 2 );
-		if ( (mask & (1 << 5)) != 0 ) ret |= RdBank( 5, addr, 2 );
-		if ( (mask & (1 << 6)) != 0 ) ret |= RdBank( 6, addr, 2 );
-		return (ushort)ret;
-	}
-
-	public ushort ReadVRAM_BBGExtPal( uint addr )
-	{
-		uint mask = VRAMMap_BBGExtPal[(addr >> 13) & 0x3];
-		uint ret = 0;
-		if ( (mask & (1 << 7)) != 0 ) ret |= RdBank( 7, addr, 2 );
-		return (ushort)ret;
-	}
-
-	public ushort ReadVRAM_BOBJExtPal( uint addr )
-	{
-		uint mask = VRAMMap_BOBJExtPal;
-		uint ret = 0;
-		if ( (mask & (1 << 8)) != 0 ) ret |= RdBank( 8, addr, 2 );
-		return (ushort)ret;
 	}
 
 	private static int LcdcBank( uint addr )
@@ -212,19 +153,7 @@ public sealed partial class GPU
 	{
 		int bank = LcdcBank( addr );
 		if ( bank < 0 ) return;
-		if ( (VRAMMap_LCDC & (1 << bank)) != 0 ) WrBank( bank, addr, val, bytes );
-	}
-
-	public uint ReadVRAM_BG( uint addr, int bytes )
-	{
-		if ( (addr & 0xFFE00000) == 0x06000000 ) return ReadVRAM_ABG( addr, bytes );
-		return ReadVRAM_BBG( addr, bytes );
-	}
-
-	public uint ReadVRAM_OBJ( uint addr, int bytes )
-	{
-		if ( (addr & 0xFFE00000) == 0x06400000 ) return ReadVRAM_AOBJ( addr, bytes );
-		return ReadVRAM_BOBJ( addr, bytes );
+		if ( (VRAMMap_LCDC & (1 << bank)) != 0 ) WrBankTracked( bank, addr, val, bytes );
 	}
 
 	public uint ReadPalette( uint addr, int bytes )
@@ -242,6 +171,11 @@ public sealed partial class GPU
 		Palette[addr] = (byte)val;
 		if ( bytes >= 2 ) Palette[addr + 1] = (byte)(val >> 8);
 		if ( bytes == 4 ) { Palette[addr + 2] = (byte)(val >> 16); Palette[addr + 3] = (byte)(val >> 24); }
+
+		if ( (addr & 0x3FE) != 0 )
+			PaletteDirty |= 1u << (int)(addr / VRAMDirtyGranularity);
+		else
+			PaletteDirty |= 0x10u << (int)(addr / VRAMDirtyGranularity);
 	}
 
 	public uint ReadOAM( uint addr, int bytes )
@@ -259,5 +193,7 @@ public sealed partial class GPU
 		OAM[addr] = (byte)val;
 		if ( bytes >= 2 ) OAM[addr + 1] = (byte)(val >> 8);
 		if ( bytes == 4 ) { OAM[addr + 2] = (byte)(val >> 16); OAM[addr + 3] = (byte)(val >> 24); }
+
+		OAMDirty |= 1u << (int)(addr / 1024);
 	}
 }

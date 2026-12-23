@@ -63,6 +63,4 @@ public sealed class FIFO<T>
 	public uint Level() => NumOccupied;
 	public bool IsEmpty() => NumOccupied == 0;
 	public bool IsFull() => NumOccupied >= NumEntries;
-
-	public bool CanFit( uint num ) => NumOccupied + num <= NumEntries;
 }

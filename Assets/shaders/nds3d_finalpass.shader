@@ -1,97 +1,85 @@
-HEADER
+import sbox.compute.v1;
+import nds3d.common;
+
+[Specialized] int D_EDGEMARKING;
+[Specialized] int D_FOG;
+[Specialized] int D_AA;
+
+StructuredBuffer<uint> FinalTile;
+StructuredBuffer<uint> MetaUniform;
+RWTexture2D<float4> OutputTex;
+
+int ScreenWidth;
+int ScreenHeight;
+
+uint ToonG( uint idx ) { return MetaUniform[4u + idx * 4u + 1u]; }
+uint ToonB( uint idx ) { return MetaUniform[4u + idx * 4u + 2u]; }
+
+uint BlendFog( uint color, uint depth )
 {
-	DevShader = true;
-	Description = "NDS 3D Final Pass (edge mark, fog, AA)";
-}
+	uint fogOffset = MetaUniform[143];
+	uint fogShift = MetaUniform[144];
+	uint fogColor = MetaUniform[145];
+	uint dispCnt = MetaUniform[3];
 
-MODES
-{
-	Default();
-}
+	uint densityid = 0u;
+	uint densityfrac = 0u;
 
-CS
-{
-	DynamicCombo( D_EDGEMARKING, 0..1, Sys( ALL ) );
-	DynamicCombo( D_FOG, 0..1, Sys( ALL ) );
-	DynamicCombo( D_AA, 0..1, Sys( ALL ) );
-
-	#include "nds3d_common.hlsl"
-
-	StructuredBuffer<uint> FinalTile < Attribute( "FinalTile" ); >;
-	StructuredBuffer<uint> MetaUniform < Attribute( "MetaUniform" ); >;
-	RWTexture2D<float4> OutputTex < Attribute( "OutputTex" ); >;
-
-	int ScreenWidth < Attribute( "ScreenWidth" ); >;
-	int ScreenHeight < Attribute( "ScreenHeight" ); >;
-
-	uint ToonG( uint idx ) { return MetaUniform[4u + idx * 4u + 1u]; }
-	uint ToonB( uint idx ) { return MetaUniform[4u + idx * 4u + 2u]; }
-
-	#if D_FOG
-	uint BlendFog( uint color, uint depth )
+	if ( depth >= fogOffset )
 	{
-		uint fogOffset = MetaUniform[143];
-		uint fogShift = MetaUniform[144];
-		uint fogColor = MetaUniform[145];
-		uint dispCnt = MetaUniform[3];
+		depth -= fogOffset;
+		depth = (depth >> 2) << fogShift;
 
-		uint densityid = 0u;
-		uint densityfrac = 0u;
-
-		if ( depth >= fogOffset )
+		densityid = depth >> 17;
+		if ( densityid >= 32u )
 		{
-			depth -= fogOffset;
-			depth = (depth >> 2) << fogShift;
-
-			densityid = depth >> 17;
-			if ( densityid >= 32u )
-			{
-				densityid = 32u;
-				densityfrac = 0u;
-			}
-			else
-			{
-				densityfrac = depth & 0x1FFFFu;
-			}
+			densityid = 32u;
+			densityfrac = 0u;
 		}
-
-		uint density = ((ToonG( densityid ) * (0x20000u - densityfrac)) + (ToonG( densityid + 1u ) * densityfrac)) >> 17;
-		density = min( density, 128u );
-
-		uint colorRB = color & 0x3F003Fu;
-		uint colorGA = (color >> 8) & 0x3F003Fu;
-
-		uint fogRB = fogColor & 0x3F003Fu;
-		uint fogGA = (fogColor >> 8) & 0x1F003Fu;
-
-		uint finalColorRB = ((fogRB * density) + (colorRB * (128u - density))) >> 7;
-		uint finalColorGA = ((fogGA * density) + (colorGA * (128u - density))) >> 7;
-
-		finalColorRB &= 0x3F003Fu;
-		finalColorGA &= 0x1F003Fu;
-
-		return (dispCnt & (1u << 6)) != 0u
-			? BitfieldInsert( color, finalColorGA >> 16, 24u, 8u )
-			: (finalColorRB | (finalColorGA << 8));
+		else
+		{
+			densityfrac = depth & 0x1FFFFu;
+		}
 	}
-	#endif
 
-	[numthreads( 32, 1, 1 )]
-	void MainCs( uint3 globalId : SV_DispatchThreadID )
+	uint density = ((ToonG( densityid ) * (0x20000u - densityfrac)) + (ToonG( densityid + 1u ) * densityfrac)) >> 17;
+	density = min( density, 128u );
+
+	uint colorRB = color & 0x3F003Fu;
+	uint colorGA = (color >> 8) & 0x3F003Fu;
+
+	uint fogRB = fogColor & 0x3F003Fu;
+	uint fogGA = (fogColor >> 8) & 0x1F003Fu;
+
+	uint finalColorRB = ((fogRB * density) + (colorRB * (128u - density))) >> 7;
+	uint finalColorGA = ((fogGA * density) + (colorGA * (128u - density))) >> 7;
+
+	finalColorRB &= 0x3F003Fu;
+	finalColorGA &= 0x1F003Fu;
+
+	return (dispCnt & (1u << 6)) != 0u
+		? BitfieldInsert( color, finalColorGA >> 16, 24u, 8u )
+		: (finalColorRB | (finalColorGA << 8));
+}
+
+[numthreads( 32, 1, 1 )]
+[shader( "compute" )]
+void MainCs( uint3 globalId : SV_DispatchThreadID )
+{
+	int srcX = int( globalId.x );
+	int fbStride = ScreenWidth * ScreenHeight;
+	int resultOffset = srcX + int( globalId.y ) * ScreenWidth;
+
+	int colorStart = 0;
+	int depthStart = 2 * fbStride;
+	int attrStart = 4 * fbStride;
+
+	uint2 color = uint2( FinalTile[resultOffset + colorStart], FinalTile[resultOffset + fbStride + colorStart] );
+	uint2 depth = uint2( FinalTile[resultOffset + depthStart], FinalTile[resultOffset + fbStride + depthStart] );
+	uint2 attr = uint2( FinalTile[resultOffset + attrStart], FinalTile[resultOffset + fbStride + attrStart] );
+
+	if ( D_EDGEMARKING != 0 )
 	{
-		int srcX = int( globalId.x );
-		int fbStride = ScreenWidth * ScreenHeight;
-		int resultOffset = srcX + int( globalId.y ) * ScreenWidth;
-
-		int colorStart = 0;
-		int depthStart = 2 * fbStride;
-		int attrStart = 4 * fbStride;
-
-		uint2 color = uint2( FinalTile[resultOffset + colorStart], FinalTile[resultOffset + fbStride + colorStart] );
-		uint2 depth = uint2( FinalTile[resultOffset + depthStart], FinalTile[resultOffset + fbStride + depthStart] );
-		uint2 attr = uint2( FinalTile[resultOffset + attrStart], FinalTile[resultOffset + fbStride + attrStart] );
-
-		#if D_EDGEMARKING
 		if ( (attr.x & 0xFu) != 0u )
 		{
 			uint clearAttr = MetaUniform[142];
@@ -136,17 +124,19 @@ CS
 				attr.x = (attr.x & 0xFFFFE0FFu) | 0x00001000u;
 			}
 		}
-		#endif
+	}
 
-		#if D_FOG
+	if ( D_FOG != 0 )
+	{
 		if ( (attr.x & (1u << 15)) != 0u )
 			color.x = BlendFog( color.x, depth.x );
 
 		if ( (attr.x & 0xFu) != 0u && (attr.y & (1u << 15)) != 0u )
 			color.y = BlendFog( color.y, depth.y );
-		#endif
+	}
 
-		#if D_AA
+	if ( D_AA != 0 )
+	{
 		if ( (attr.x & 0x3u) != 0u )
 		{
 			uint coverage = (attr.x >> 8) & 0x1Fu;
@@ -181,15 +171,14 @@ CS
 				color.x = color.y;
 			}
 		}
-		#endif
-
-		float4 result = float4(
-			float( color.x & 0x3Fu ),
-			float( (color.x >> 8) & 0xFFu ),
-			float( (color.x >> 16) & 0xFFu ),
-			float( (color.x >> 24) & 0xFFu ) );
-		result /= float4( 63.0, 63.0, 63.0, 31.0 );
-
-		OutputTex[globalId.xy] = result;
 	}
+
+	float4 result = float4(
+		float( color.x & 0x3Fu ),
+		float( (color.x >> 8) & 0xFFu ),
+		float( (color.x >> 16) & 0xFFu ),
+		float( (color.x >> 24) & 0xFFu ) );
+	result /= float4( 63.0, 63.0, 63.0, 31.0 );
+
+	OutputTex[globalId.xy] = result;
 }

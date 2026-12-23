@@ -27,7 +27,7 @@
 {
 	private static NetworkManager Net => NetworkManager.Current;
 
-	private bool IsShown => Net?.IsActive == true && HomeScreen.Current?.IsVisible != true;
+	private bool IsShown => Net?.IsActive == true;
 	private bool IsExpanded => PauseMenu.Current?.IsVisible == true;
 	private int SlotCount => Net?.PlayerCap ?? 0;
 

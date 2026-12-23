@@ -21,16 +21,14 @@ public sealed class LinkCableSession
 	private SemaphoreSlim _frameCredit = new( 0, FrameCreditMax );
 
 	private CancellationTokenSource _cts;
-	private Action<string> _logError;
 
 	public bool IsRunning => _cts != null;
 
-	public void Start( Action<string> logError = null )
+	public void Start()
 	{
 		if ( _cts != null )
 			return;
 
-		_logError = logError;
 		_cts = new CancellationTokenSource();
 		_frameCredit = new SemaphoreSlim( 0, FrameCreditMax );
 
@@ -168,72 +166,60 @@ public sealed class LinkCableSession
 
 	private async Task RunCoreThread( LinkCableInstance inst, CancellationToken token )
 	{
-		try
-		{
-			var core = inst.Core;
-			var sinceYield = System.Diagnostics.Stopwatch.StartNew();
+		var core = inst.Core;
+		var sinceYield = System.Diagnostics.Stopwatch.StartNew();
 
-			while ( !token.IsCancellationRequested )
+		while ( !token.IsCancellationRequested )
+		{
+			if ( sinceYield.ElapsedMilliseconds >= YieldIntervalMilliseconds )
 			{
-				if ( sinceYield.ElapsedMilliseconds >= YieldIntervalMilliseconds )
-				{
-					await GameTask.Yield();
-					sinceYield.Restart();
-				}
-
-				if ( !core.IsRunning )
-				{
-					inst.WakeSignal.Wait( SyncWaitMilliseconds );
-					continue;
-				}
-
-				if ( core.Io.LockstepBlocked )
-				{
-					inst.WakeSignal.Wait( WakeWaitMilliseconds );
-					continue;
-				}
-
-				if ( inst.PaceMaster && !core.FrameInProgress )
-				{
-					bool haveCredit;
-					try
-					{
-						haveCredit = _frameCredit.Wait( SyncWaitMilliseconds, token );
-					}
-					catch ( OperationCanceledException )
-					{
-						break;
-					}
-
-					if ( !haveCredit )
-						continue;
-				}
-
-				bool completedFrame;
-				lock ( inst.CoreLock )
-				{
-					core.KeysActive = inst.Keys;
-					completedFrame = core.StepFrame();
-					if ( completedFrame )
-					{
-						inst.LastHarvestedFrame = core.FrameCounter;
-						HarvestFrame( inst );
-					}
-				}
-
-				if ( !completedFrame && !core.Io.LockstepBlocked )
-					await GameTask.Yield();
+				await GameTask.Yield();
+				sinceYield.Restart();
 			}
-		}
-		catch ( OperationCanceledException )
-		{
-		}
-		catch ( ObjectDisposedException )
-		{
-		}
-		catch ( Exception ex )
-		{
-			LogError( $"core thread error: {ex.Message}\n{ex.StackTrace}" );
+
+			if ( !core.IsRunning )
+			{
+				inst.WakeSignal.Wait( SyncWaitMilliseconds );
+				continue;
+			}
+
+			if ( core.Io.LockstepBlocked )
+			{
+				inst.WakeSignal.Wait( WakeWaitMilliseconds );
+				continue;
+			}
+
+			if ( inst.PaceMaster && !core.FrameInProgress )
+			{
+				bool haveCredit;
+				try
+				{
+					haveCredit = _frameCredit.Wait( SyncWaitMilliseconds, token );
+				}
+				catch ( OperationCanceledException )
+				{
+					break;
+				}
+
+				if ( !haveCredit )
+					continue;
+			}
+
+			bool completedFrame;
+			lock ( inst.CoreLock )
+			{
+				if ( !core.FrameInProgress )
+					core.SetButtons( 0, inst.Keys );
+				completedFrame = core.StepFrame();
+				if ( completedFrame )
+				{
+					inst.LastHarvestedFrame = core.FrameCounter;
+					HarvestFrame( inst );
+				}
+			}
+
+			if ( !completedFrame && !core.Io.LockstepBlocked )
+				await GameTask.Yield();
 		}
 	}
 
@@ -247,7 +233,7 @@ public sealed class LinkCableSession
 		catch ( ObjectDisposedException ) { }
 		catch ( Exception ex )
 		{
-			LogError( $"core task error: {ex.Message}\n{ex.StackTrace}" );
+			EmuLog.Write( LogCategory.Sio, LogLevel.Error, $"Link cable core stopped: {ex.Message}\n{ex.StackTrace}" );
 		}
 	}
 
@@ -286,12 +272,6 @@ public sealed class LinkCableSession
 			{
 			}
 		}
-	}
-
-	private void LogError( string message )
-	{
-		try { _logError?.Invoke( $"LinkCableSession {message}" ); }
-		catch { }
 	}
 
 	private static void Signal( SemaphoreSlim semaphore )

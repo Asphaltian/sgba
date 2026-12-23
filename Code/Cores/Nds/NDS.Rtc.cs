@@ -26,7 +26,6 @@ public sealed partial class NDS
 	private uint RtcMinuteCount;
 	private uint RtcClockCount;
 	private int RtcTimerError;
-	private ushort RCnt;
 
 	private void ResetRtc()
 	{
@@ -48,7 +47,6 @@ public sealed partial class NDS
 
 		RtcIRQFlag = 0;
 		RtcMinuteCount = 0;
-		RCnt = 0;
 
 		RtcSyncToHost();
 
@@ -106,7 +104,7 @@ public sealed partial class NDS
 		int delay = sysclock >> 15;
 		RtcTimerError = sysclock & 0x7FFF;
 
-		ScheduleEvent( SysEvent.Rtc, !first, delay, RtcClockTimer );
+		ScheduleEvent( SysEvent.Rtc, !first, delay );
 	}
 
 	private void RtcClockTimer( uint param )

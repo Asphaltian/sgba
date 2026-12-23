@@ -47,25 +47,26 @@ public sealed partial class EmulatorComponent
 		private readonly ConcurrentQueue<Action<IEmulatorCore>> _runQueue = new();
 		private readonly SemaphoreSlim _stateOnThreadSignal = new( 0, 1 );
 		private readonly object _stateLock = new();
-		private readonly object _coreLock;
+		private readonly object _motionLock = new();
+		private readonly SemaphoreSlim _coreGate;
 		private readonly Func<ushort> _readInputKeysActive;
 		private readonly Func<int> _readTouchState;
 		private readonly Action<string> _logError;
 		private readonly Action _resetCallback;
 		private readonly short[][] _audioBuffers;
 		private CancellationTokenSource _cts;
-		private Task _workerTask;
 		private EmulatorCoreThreadState _state = EmulatorCoreThreadState.Initialized;
 		private EmulatorCoreThreadRequest _requested;
+		private MotionState _motion;
 		private int _audioBufferIndex;
 		private bool _waitPrologueActive;
 		private bool _waitPrologueVideoFrameWait;
 		private bool _waitPrologueAudioWait;
 
-		public EmulatorCoreThread( IEmulatorCore core, object coreLock, Func<ushort> readInputKeysActive, Func<int> readTouchState, Action<string> logError, Action resetCallback )
+		public EmulatorCoreThread( IEmulatorCore core, SemaphoreSlim coreGate, Func<ushort> readInputKeysActive, Func<int> readTouchState, Action<string> logError, Action resetCallback )
 		{
 			Core = core;
-			_coreLock = coreLock;
+			_coreGate = coreGate;
 			_readInputKeysActive = readInputKeysActive;
 			_readTouchState = readTouchState;
 			_logError = logError;
@@ -75,6 +76,17 @@ public sealed partial class EmulatorComponent
 			int audioBufferSize = core.Profile.AudioSamplesPerFrame * core.Profile.AudioChannels;
 			for ( int i = 0; i < _audioBuffers.Length; i++ )
 				_audioBuffers[i] = new short[audioBufferSize];
+
+			if ( core.MainThread != null )
+				core.MainThread.Queued = Sync.ForceFrame;
+		}
+
+		public bool HasCrashed => IsRequested( EmulatorCoreThreadRequest.Crashed );
+
+		public void SetMotion( MotionState motion )
+		{
+			lock ( _motionLock )
+				_motion = motion;
 		}
 
 		public void Start()
@@ -84,8 +96,7 @@ public sealed partial class EmulatorComponent
 
 			_cts = new CancellationTokenSource();
 			ChangeState( EmulatorCoreThreadState.Running );
-			_workerTask = GameTask.RunInThreadAsync( Run );
-			_ = ObserveWorkerTaskAsync( _workerTask );
+			_ = GameTask.RunInThreadAsync( Run );
 		}
 
 		public void End()
@@ -141,29 +152,6 @@ public sealed partial class EmulatorComponent
 			Sync.ForceFrame();
 		}
 
-		private async Task ObserveWorkerTaskAsync( Task workerTask )
-		{
-			try
-			{
-				await workerTask;
-			}
-			catch ( OperationCanceledException ) { }
-			catch ( ObjectDisposedException ) { }
-			catch ( Exception ex )
-			{
-				try
-				{
-					_logError?.Invoke( $"Emulation worker task error: {ex.Message}\n{ex.StackTrace}" );
-				}
-				catch { }
-			}
-			finally
-			{
-				if ( _workerTask == workerTask )
-					_workerTask = null;
-			}
-		}
-
 		private async Task Run()
 		{
 			CancellationTokenSource cts = _cts;
@@ -193,22 +181,18 @@ public sealed partial class EmulatorComponent
 					await Sync.PostFrameAsync( token );
 					await GameTask.Yield();
 				}
+
+				ChangeState( EmulatorCoreThreadState.Shutdown );
 			}
-			catch ( OperationCanceledException ) { }
-			catch ( ObjectDisposedException ) { }
+			catch ( OperationCanceledException )
+			{
+				ChangeState( EmulatorCoreThreadState.Shutdown );
+			}
 			catch ( Exception ex )
 			{
 				SendRequest( EmulatorCoreThreadRequest.Crashed );
 				ChangeState( EmulatorCoreThreadState.Crashed );
-				try
-				{
-					_logError?.Invoke( $"Emulation worker error: {ex.Message}\n{ex.StackTrace}" );
-				}
-				catch { }
-			}
-			finally
-			{
-				ChangeState( EmulatorCoreThreadState.Shutdown );
+				_logError?.Invoke( $"Emulation worker error: {ex.Message}\n{ex.StackTrace}" );
 			}
 		}
 
@@ -218,12 +202,16 @@ public sealed partial class EmulatorComponent
 			int audioSamples;
 			byte[] saveData = null;
 
-			lock ( _coreLock )
+			_coreGate.Wait();
+			try
 			{
 				Core.SetButtons( 0, _readInputKeysActive() );
 
 				int ts = _readTouchState();
 				Core.SetTouch( (ts & unchecked((int)0x80000000)) != 0, (ts >> 8) & 0x1FF, ts & 0xFF );
+
+				lock ( _motionLock )
+					Core.SetMotion( _motion );
 
 				Core.RunFrame();
 
@@ -240,6 +228,10 @@ public sealed partial class EmulatorComponent
 
 				if ( Core.SaveData.ConsumeDirty() && Core.SaveData.Data.Length > 0 )
 					saveData = [.. Core.SaveData.Data];
+			}
+			finally
+			{
+				_coreGate.Release();
 			}
 
 			return new FramePacket( audio, audioSamples, saveData );
@@ -259,10 +251,9 @@ public sealed partial class EmulatorComponent
 		{
 			if ( (pendingRequests & EmulatorCoreThreadRequest.Reset) != 0 )
 			{
-				lock ( _coreLock )
-				{
-					Core.Reset();
-				}
+				_coreGate.Wait();
+				try { Core.Reset(); }
+				finally { _coreGate.Release(); }
 				_resetCallback?.Invoke();
 			}
 
@@ -276,10 +267,9 @@ public sealed partial class EmulatorComponent
 			{
 				try
 				{
-					lock ( _coreLock )
-					{
-						run( Core );
-					}
+					_coreGate.Wait();
+					try { run( Core ); }
+					finally { _coreGate.Release(); }
 				}
 				catch ( Exception ex )
 				{

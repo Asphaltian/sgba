@@ -2,10 +2,19 @@ using System.IO;
 
 namespace Emulotl.Gba;
 
-public class GbaCartridgeHardware
+public partial class GbaCartridgeHardware
 {
 	public Gba Gba { get; }
-	public bool HasRtc { get; set; }
+	public GbaCartridgeDevices Devices { get; set; }
+
+	public bool HasRtc
+	{
+		get => (Devices & GbaCartridgeDevices.Rtc) != 0;
+		set => Devices = value ? Devices | GbaCartridgeDevices.Rtc : Devices & ~GbaCartridgeDevices.Rtc;
+	}
+
+	public bool HasGpio => (Devices & GbaCartridgeDevices.Gpio) != 0;
+	public bool HasTilt => (Devices & GbaCartridgeDevices.Tilt) != 0;
 
 	private byte _writeLatch;
 	private byte _pinState;
@@ -45,6 +54,7 @@ public class GbaCartridgeHardware
 		_rtcCommand = 0;
 		_rtcControl = 0x40;
 		Array.Clear( _rtcTime );
+		ResetSensors();
 	}
 
 	public void GpioWrite( uint address, ushort value )
@@ -55,16 +65,26 @@ public class GbaCartridgeHardware
 		{
 			case 0xC4:
 				_writeLatch = (byte)(value & 0xF);
-				_pinState &= (byte)~_direction;
-				_pinState |= (byte)(_writeLatch & _direction);
+				if ( Gba.VbaBugCompat )
+				{
+					_pinState = _writeLatch;
+				}
+				else
+				{
+					_pinState &= (byte)~_direction;
+					_pinState |= (byte)(_writeLatch & _direction);
+				}
 				ReadPins();
 				break;
 
 			case 0xC6:
 				_direction = (byte)(value & 0xF);
-				_pinState &= (byte)~_direction;
-				_pinState |= (byte)(_writeLatch & _direction);
-				ReadPins();
+				if ( !Gba.VbaBugCompat )
+				{
+					_pinState &= (byte)~_direction;
+					_pinState |= (byte)(_writeLatch & _direction);
+					ReadPins();
+				}
 				break;
 
 			case 0xC8:
@@ -73,21 +93,6 @@ public class GbaCartridgeHardware
 		}
 
 		UpdateRomMirror();
-	}
-
-	public ushort GpioRead( uint address )
-	{
-		if ( !_readWrite )
-			return 0;
-
-		uint reg = address & 0xFF;
-		return reg switch
-		{
-			0xC4 => _pinState,
-			0xC6 => _direction,
-			0xC8 => (ushort)(_readWrite ? 1 : 0),
-			_ => 0
-		};
 	}
 
 	private void UpdateRomMirror()
@@ -120,6 +125,12 @@ public class GbaCartridgeHardware
 	{
 		if ( HasRtc )
 			RtcReadPins();
+		if ( (Devices & GbaCartridgeDevices.Gyro) != 0 )
+			GyroReadPins();
+		if ( (Devices & GbaCartridgeDevices.Rumble) != 0 )
+			RumbleReadPins();
+		if ( (Devices & GbaCartridgeDevices.LightSensor) != 0 )
+			LightReadPins();
 	}
 
 	private void OutputPins( int pins )
@@ -313,27 +324,6 @@ public class GbaCartridgeHardware
 	private static byte RtcBcd( int value )
 	{
 		return (byte)((value % 10) + ((value / 10 % 10) << 4));
-	}
-
-	public void InitRtc( byte[] rom )
-	{
-		if ( rom.Length < 0xB4 )
-			return;
-
-		string gameCode = System.Text.Encoding.ASCII.GetString( rom, 0xAC, 4 );
-		if ( gameCode.StartsWith( "AXV", StringComparison.Ordinal ) || // Pokemon Ruby
-			 gameCode.StartsWith( "AXP", StringComparison.Ordinal ) || // Pokemon Sapphire
-			 gameCode.StartsWith( "BPE", StringComparison.Ordinal ) || // Pokemon Emerald
-			 gameCode.StartsWith( "BLJ", StringComparison.Ordinal ) || // Legendz - Yomigaeru Shiren no Shima
-			 gameCode.StartsWith( "BLV", StringComparison.Ordinal ) || // Legendz - Sign of Nekuromu
-			 gameCode.StartsWith( "BR4", StringComparison.Ordinal ) || // RockMan EXE 4.5
-			 gameCode.StartsWith( "BKA", StringComparison.Ordinal ) || // Sennen Kazoku
-			 gameCode.StartsWith( "U3I", StringComparison.Ordinal ) || // Boktai
-			 gameCode.StartsWith( "U32", StringComparison.Ordinal ) || // Boktai 2
-			 gameCode.StartsWith( "U33", StringComparison.Ordinal ) )  // Boktai 3
-		{
-			HasRtc = true;
-		}
 	}
 
 	public void Serialize( BinaryWriter w )

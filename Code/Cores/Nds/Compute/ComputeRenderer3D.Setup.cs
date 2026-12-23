@@ -12,7 +12,6 @@ public struct RenderPolygonGpu
 	public uint Variant;
 	public uint Attr;
 	public float TextureLayer;
-	public uint TexParam;
 }
 
 [StructLayout( LayoutKind.Sequential )]
@@ -74,8 +73,8 @@ public sealed partial class ComputeRenderer3D
 		span.Z1 = poly.FinalZ[to];
 		span.W1 = poly.FinalW[to];
 
-		ref Vertex vf = ref _gpu.VertexRAM[poly.Vertices[from]];
-		ref Vertex vt = ref _gpu.VertexRAM[poly.Vertices[to]];
+		ref Vertex vf = ref GPU3D.VertexRAM[poly.Vertices[from]];
+		ref Vertex vt = ref GPU3D.VertexRAM[poly.Vertices[to]];
 
 		span.ColorR0 = vf.Fcr;
 		span.ColorG0 = vf.Fcg;

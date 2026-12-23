@@ -10,8 +10,6 @@ public sealed partial class NDS
 		public int CycleShift;
 	}
 
-	private const int Arm9ClockShift = 1;
-
 	public Timer[] Timers = new Timer[8];
 	public byte[] TimerCheckMask = new byte[2];
 	public long[] TimerTimestamp = new long[2];
@@ -78,7 +76,7 @@ public sealed partial class NDS
 		int cycles;
 
 		if ( cpu == 0 )
-			cycles = (int)((ARM9Timestamp >> Arm9ClockShift) - TimerTimestamp[0]);
+			cycles = (int)((ARM9Timestamp >> ARM9ClockShift) - TimerTimestamp[0]);
 		else
 			cycles = (int)(ARM7Timestamp - TimerTimestamp[1]);
 

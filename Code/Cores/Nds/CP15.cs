@@ -82,7 +82,6 @@ public sealed partial class ARMv5
 		}
 		else
 		{
-			newDTCMSize = 0;
 			newDTCMBase = 0xFFFFFFFF;
 			newDTCMMask = 0;
 		}
@@ -214,9 +213,6 @@ public sealed partial class ARMv5
 		PU_Map = (CPSR & 0x1F) == 0x10 ? PU_UserMap : PU_PrivMap;
 	}
 
-	public void ICacheInvalidateAll() { }
-	public void ICacheInvalidateByAddr( uint addr ) { }
-
 	public void CP15Write( uint id, uint val )
 	{
 		switch ( id )
@@ -291,8 +287,9 @@ public sealed partial class ARMv5
 				Halt( 1 );
 				return;
 
-			case 0x750: ICacheInvalidateAll(); return;
-			case 0x751: ICacheInvalidateByAddr( val ); return;
+			case 0x750:
+			case 0x751:
+				return;
 
 			case 0x910:
 				DTCMSetting = val & 0xFFFFF03E;

@@ -7,8 +7,7 @@ public partial class ArmCore
 		uint opcode = _prefetch0 & 0xFFFF;
 		_prefetch0 = _prefetch1;
 		_prefetch1 = Memory.Load16( Gprs[15] );
-		OpenBusPrefetch = _prefetch1 | (_prefetch1 << 16);
-		Cycles += 1 + Memory.WaitstatesSeq16[(Gprs[15] >> 24) & 0xF];
+		Cycles += 1 + Memory.WaitstatesSeq16[ActiveRegion];
 
 		uint top = opcode >> 8;
 
@@ -41,19 +40,12 @@ public partial class ArmCore
 					ThumbPcRelLoad( opcode );
 				break;
 			case 5:
-				if ( (opcode & 0xF200) == 0x5000 )
-					ThumbLoadStoreReg( opcode );
-				else if ( (opcode & 0xF200) == 0x5200 )
-					ThumbLoadStoreSignedHalf( opcode );
-				else
-					ThumbLoadStoreImmWord( opcode );
+				ThumbLoadStoreReg( opcode );
 				break;
 			case 6:
 			case 7:
-				ThumbLoadStoreImmWord( opcode );
-				break;
 			case 8:
-				ThumbLoadStoreHalf( opcode );
+				ThumbLoadStoreImm( opcode );
 				break;
 			case 9:
 				ThumbSpRelLoadStore( opcode );
@@ -62,12 +54,14 @@ public partial class ArmCore
 				ThumbLoadAddress( opcode );
 				break;
 			case 11:
-				if ( (opcode & 0x0600) == 0 )
+				if ( (opcode & 0x0F00) == 0 )
 					ThumbSpOffset( opcode );
 				else if ( (opcode & 0x0600) == 0x0400 )
 					ThumbPushPop( opcode );
 				else if ( (opcode & 0xFF00) == 0xBE00 )
-				{ /* BKPT - ignore */ }
+					Cycles = InstructionStartCycles;
+				else
+					RaiseUndefined( opcode );
 				break;
 			case 12:
 				ThumbBlockTransfer( opcode );
@@ -75,11 +69,16 @@ public partial class ArmCore
 			case 13:
 				if ( (opcode & 0x0F00) == 0x0F00 )
 					ThumbSwi( opcode );
+				else if ( (opcode & 0x0F00) == 0x0E00 )
+					RaiseUndefined( opcode );
 				else
 					ThumbCondBranch( opcode );
 				break;
 			case 14:
-				ThumbBranch( opcode );
+				if ( (opcode & 0x0800) != 0 )
+					RaiseUndefined( opcode );
+				else
+					ThumbBranch( opcode );
 				break;
 			case 15:
 				ThumbBranchLink( opcode );
@@ -195,7 +194,7 @@ public partial class ArmCore
 					else { FlagC = false; result = 0; }
 					FlagN = (result & 0x80000000) != 0; FlagZ = result == 0;
 					Gprs[rd] = result;
-					int lslCr = (int)((Gprs[15] >> 24) & 0xF); Cycles += Memory.WaitstatesNonseq16[lslCr] - Memory.WaitstatesSeq16[lslCr];
+					Cycles++;
 				}
 				break;
 			case 0x3:
@@ -207,7 +206,7 @@ public partial class ArmCore
 					else { FlagC = false; result = 0; }
 					FlagN = (result & 0x80000000) != 0; FlagZ = result == 0;
 					Gprs[rd] = result;
-					int lsrCr = (int)((Gprs[15] >> 24) & 0xF); Cycles += Memory.WaitstatesNonseq16[lsrCr] - Memory.WaitstatesSeq16[lsrCr];
+					Cycles++;
 				}
 				break;
 			case 0x4:
@@ -218,7 +217,7 @@ public partial class ArmCore
 					else { FlagC = (a & 0x80000000) != 0; result = FlagC ? 0xFFFFFFFF : 0u; }
 					FlagN = (result & 0x80000000) != 0; FlagZ = result == 0;
 					Gprs[rd] = result;
-					int asrCr = (int)((Gprs[15] >> 24) & 0xF); Cycles += Memory.WaitstatesNonseq16[asrCr] - Memory.WaitstatesSeq16[asrCr];
+					Cycles++;
 				}
 				break;
 			case 0x5: result = a + b + (FlagC ? 1u : 0); SetAdcFlags( a, b, FlagC ); Gprs[rd] = result; break;
@@ -230,7 +229,7 @@ public partial class ArmCore
 					else { shift &= 31; if ( shift == 0 ) { FlagC = (a & 0x80000000) != 0; result = a; } else { result = Ror( a, (int)shift ); FlagC = (result & 0x80000000) != 0; } }
 					FlagN = (result & 0x80000000) != 0; FlagZ = result == 0;
 					Gprs[rd] = result;
-					int rorCr = (int)((Gprs[15] >> 24) & 0xF); Cycles += Memory.WaitstatesNonseq16[rorCr] - Memory.WaitstatesSeq16[rorCr];
+					Cycles++;
 				}
 				break;
 			case 0x8: result = a & b; SetLogicFlags( result, FlagC ); break;
@@ -243,8 +242,8 @@ public partial class ArmCore
 				FlagN = (result & 0x80000000) != 0;
 				FlagZ = result == 0;
 				Gprs[rd] = result;
-				Cycles += Memory.MemoryStall( Gprs[15], MultiplyExtraCycles( a ) );
-				{ int thumbMulCr = (int)((Gprs[15] >> 24) & 0xF); Cycles += Memory.WaitstatesNonseq16[thumbMulCr] - Memory.WaitstatesSeq16[thumbMulCr]; }
+				Cycles += Memory.MemoryStall( MultiplyExtraCycles( a ) );
+				AddNonseqCycles16();
 				break;
 			case 0xE: result = a & ~b; SetLogicFlags( result, FlagC ); Gprs[rd] = result; break;
 			case 0xF: result = ~b; SetLogicFlags( result, FlagC ); Gprs[rd] = result; break;
@@ -274,6 +273,12 @@ public partial class ArmCore
 				if ( rd == 15 ) _prefetchFlushed = true;
 				break;
 			case 3:
+				if ( (opcode & 0x0080) != 0 )
+				{
+					RaiseUndefined( opcode );
+					break;
+				}
+
 				ThumbMode = (Gprs[rm] & 1) != 0;
 				Gprs[15] = Gprs[rm] & ~1u;
 				_prefetchFlushed = true;
@@ -285,16 +290,8 @@ public partial class ArmCore
 	{
 		uint rd = (opcode >> 8) & 7;
 		uint offset = (opcode & 0xFF) << 2;
-		uint addr = (Gprs[15] & ~3u) + offset;
-		Gprs[rd] = Memory.Load32( addr );
-
-		int dr = (int)((addr >> 24) & 0xF);
-		int wait = Memory.WaitstatesNonseq32[dr] + 2;
-		if ( dr < 8 )
-			wait = Memory.MemoryStall( Gprs[15], wait );
-		Cycles += wait;
-		int cr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq16[cr] - Memory.WaitstatesSeq16[cr];
+		Gprs[rd] = Load32( (Gprs[15] & ~3u) + offset );
+		AddNonseqCycles16();
 	}
 
 	private void ThumbLoadStoreReg( uint opcode )
@@ -303,160 +300,50 @@ public partial class ArmCore
 		uint rn = (opcode >> 3) & 7;
 		uint rm = (opcode >> 6) & 7;
 		uint addr = Gprs[rn] + Gprs[rm];
-		bool isLoad = ((opcode >> 11) & 1) != 0;
-		bool isByte = ((opcode >> 10) & 1) != 0;
 
-		if ( isLoad )
+		switch ( (opcode >> 9) & 7 )
 		{
-			if ( isByte )
-				Gprs[rd] = Memory.Load8( addr );
-			else
-				Gprs[rd] = ReadWordRotated( addr );
+			case 0: Store32( addr, Gprs[rd] ); break;
+			case 1: Store16( addr, (ushort)Gprs[rd] ); break;
+			case 2: Store8( addr, (byte)Gprs[rd] ); break;
+			case 3: Gprs[rd] = (uint)(sbyte)Load8( addr ); break;
+			case 4: Gprs[rd] = Load32( addr ); break;
+			case 5: Gprs[rd] = Load16( addr ); break;
+			case 6: Gprs[rd] = Load8( addr ); break;
+			case 7: Gprs[rd] = Load16Signed( addr ); break;
 		}
-		else
-		{
-			if ( isByte )
-				Memory.Store8( addr, (byte)Gprs[rd] );
-			else
-				Memory.Store32( addr, Gprs[rd] );
-		}
-
-		int dr = (int)((addr >> 24) & 0xF);
-		{
-			int wait = isByte ? Memory.WaitstatesNonseq16[dr] : Memory.WaitstatesNonseq32[dr];
-			wait += isLoad ? 2 : 1;
-			if ( dr < 8 )
-				wait = Memory.MemoryStall( Gprs[15], wait );
-			Cycles += wait;
-		}
-		int cr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq16[cr] - Memory.WaitstatesSeq16[cr];
+		AddNonseqCycles16();
 	}
 
-	private void ThumbLoadStoreSignedHalf( uint opcode )
+	private void ThumbLoadStoreImm( uint opcode )
 	{
 		uint rd = opcode & 7;
 		uint rn = (opcode >> 3) & 7;
-		uint rm = (opcode >> 6) & 7;
-		uint addr = Gprs[rn] + Gprs[rm];
-		uint op = (opcode >> 10) & 3;
+		uint offset = (opcode >> 6) & 0x1F;
+		uint addr = Gprs[rn];
 
-		switch ( op )
+		switch ( opcode >> 11 )
 		{
-			case 0: Memory.Store16( addr, (ushort)Gprs[rd] ); break;
-			case 1: Gprs[rd] = (uint)(sbyte)Memory.Load8( addr ); break;
-			case 2: Gprs[rd] = Memory.Load16( addr ); break;
-			case 3:
-				if ( (addr & 1) != 0 )
-					Gprs[rd] = (uint)(sbyte)Memory.Load8( addr );
-				else
-					Gprs[rd] = (uint)(short)Memory.Load16( addr );
-				break;
+			case 0xC: Store32( addr + offset * 4, Gprs[rd] ); break;
+			case 0xD: Gprs[rd] = Load32( addr + offset * 4 ); break;
+			case 0xE: Store8( addr + offset, (byte)Gprs[rd] ); break;
+			case 0xF: Gprs[rd] = Load8( addr + offset ); break;
+			case 0x10: Store16( addr + offset * 2, (ushort)Gprs[rd] ); break;
+			case 0x11: Gprs[rd] = Load16( addr + offset * 2 ); break;
 		}
-
-		int dr = (int)((addr >> 24) & 0xF); bool isStore = op == 0;
-		int wait = Memory.WaitstatesNonseq16[dr] + (isStore ? 1 : 2);
-		if ( dr < 8 )
-			wait = Memory.MemoryStall( Gprs[15], wait );
-		Cycles += wait;
-		int cr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq16[cr] - Memory.WaitstatesSeq16[cr];
-	}
-
-	private void ThumbLoadStoreImmWord( uint opcode )
-	{
-		uint top3 = (opcode >> 13) & 7;
-		uint rd = opcode & 7;
-		uint rn = (opcode >> 3) & 7;
-		uint offset5 = (opcode >> 6) & 0x1F;
-		bool isLoad = ((opcode >> 11) & 1) != 0;
-		uint addr = 0;
-		bool isByte = false;
-
-		if ( top3 == 3 )
-		{
-			isByte = ((opcode >> 12) & 1) != 0;
-			if ( isByte )
-			{
-				addr = Gprs[rn] + offset5;
-				if ( isLoad ) Gprs[rd] = Memory.Load8( addr );
-				else Memory.Store8( addr, (byte)Gprs[rd] );
-			}
-			else
-			{
-				addr = Gprs[rn] + offset5 * 4;
-				if ( isLoad ) Gprs[rd] = ReadWordRotated( addr );
-				else Memory.Store32( addr, Gprs[rd] );
-			}
-		}
-		else if ( top3 == 2 )
-		{
-			uint rm = (opcode >> 6) & 7;
-			addr = Gprs[rn] + Gprs[rm];
-			isByte = ((opcode >> 10) & 1) != 0;
-			if ( isByte )
-			{
-				if ( isLoad ) Gprs[rd] = Memory.Load8( addr );
-				else Memory.Store8( addr, (byte)Gprs[rd] );
-			}
-			else
-			{
-				if ( isLoad ) Gprs[rd] = ReadWordRotated( addr );
-				else Memory.Store32( addr, Gprs[rd] );
-			}
-		}
-
-		int dr = (int)((addr >> 24) & 0xF);
-		int wait = isByte ? Memory.WaitstatesNonseq16[dr] : Memory.WaitstatesNonseq32[dr];
-		wait += isLoad ? 2 : 1;
-		if ( dr < 8 )
-			wait = Memory.MemoryStall( Gprs[15], wait );
-		Cycles += wait;
-		int cr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq16[cr] - Memory.WaitstatesSeq16[cr];
-	}
-
-	private void ThumbLoadStoreHalf( uint opcode )
-	{
-		uint rd = opcode & 7;
-		uint rn = (opcode >> 3) & 7;
-		uint offset = ((opcode >> 6) & 0x1F) << 1;
-		uint addr = Gprs[rn] + offset;
-		bool isLoad = ((opcode >> 11) & 1) != 0;
-
-		if ( isLoad )
-			Gprs[rd] = Memory.Load16( addr );
-		else
-			Memory.Store16( addr, (ushort)Gprs[rd] );
-
-		int dr = (int)((addr >> 24) & 0xF);
-		int wait = Memory.WaitstatesNonseq16[dr] + (isLoad ? 2 : 1);
-		if ( dr < 8 )
-			wait = Memory.MemoryStall( Gprs[15], wait );
-		Cycles += wait;
-		int cr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq16[cr] - Memory.WaitstatesSeq16[cr];
+		AddNonseqCycles16();
 	}
 
 	private void ThumbSpRelLoadStore( uint opcode )
 	{
 		uint rd = (opcode >> 8) & 7;
-		uint offset = (opcode & 0xFF) << 2;
-		uint addr = Gprs[13] + offset;
-		bool isLoad = ((opcode >> 11) & 1) != 0;
+		uint addr = Gprs[13] + ((opcode & 0xFF) << 2);
 
-		if ( isLoad )
-			Gprs[rd] = ReadWordRotated( addr );
+		if ( (opcode & 0x0800) != 0 )
+			Gprs[rd] = Load32( addr );
 		else
-			Memory.Store32( addr, Gprs[rd] );
-
-		int dr = (int)((addr >> 24) & 0xF);
-		int wait = Memory.WaitstatesNonseq32[dr] + (isLoad ? 2 : 1);
-		if ( dr < 8 )
-			wait = Memory.MemoryStall( Gprs[15], wait );
-		Cycles += wait;
-		int cr = (int)((Gprs[15] >> 24) & 0xF);
-		Cycles += Memory.WaitstatesNonseq16[cr] - Memory.WaitstatesSeq16[cr];
+			Store32( addr, Gprs[rd] );
+		AddNonseqCycles16();
 	}
 
 	private void ThumbLoadAddress( uint opcode )
@@ -482,122 +369,46 @@ public partial class ArmCore
 
 	private void ThumbPushPop( uint opcode )
 	{
-		bool isLoad = ((opcode >> 11) & 1) != 0;
-		bool extraReg = ((opcode >> 8) & 1) != 0;
-		byte regList = (byte)(opcode & 0xFF);
-		int count = BitCount( regList ) + (extraReg ? 1 : 0);
-		int instructionRegion = (int)((Gprs[15] >> 24) & 0xF);
+		bool isLoad = (opcode & 0x0800) != 0;
+		bool extraReg = (opcode & 0x0100) != 0;
+		uint regList = opcode & 0xFF;
 
-		if ( isLoad )
+		if ( !isLoad )
 		{
-			uint addr = Gprs[13];
-			for ( int i = 0; i < 8; i++ )
-			{
-				if ( (regList & (1 << i)) != 0 )
-				{
-					Gprs[i] = Memory.Load32( addr );
-					addr += 4;
-				}
-			}
 			if ( extraReg )
-			{
-				Gprs[15] = Memory.Load32( addr );
-				addr += 4;
-				_prefetchFlushed = true;
-			}
-			Gprs[13] = addr;
-		}
-		else
-		{
-			uint addr = Gprs[13] - (uint)(count * 4);
-			Gprs[13] = addr;
-			for ( int i = 0; i < 8; i++ )
-			{
-				if ( (regList & (1 << i)) != 0 )
-				{
-					Memory.Store32( addr, Gprs[i] );
-					addr += 4;
-				}
-			}
-			if ( extraReg )
-			{
-				Memory.Store32( addr, Gprs[14] );
-			}
+				regList |= 1 << 14;
+			uint address = StoreMultiple( Gprs[13], regList, true, true );
+			AddNonseqCycles16();
+			Gprs[13] = address;
+			return;
 		}
 
-		int dr = (int)((Gprs[13] >> 24) & 0xF);
-		if ( count > 0 )
-		{
-			int firstWait = Memory.WaitstatesNonseq32[dr];
-			int seqWait = Memory.WaitstatesSeq32[dr];
-			int blockWait = seqWait - firstWait + count * (seqWait + 1) + (isLoad ? 1 : 0);
-			if ( dr < 8 )
-				blockWait = Memory.MemoryStall( Gprs[15], blockWait );
-			Cycles += blockWait;
-		}
-		Cycles += Memory.WaitstatesNonseq16[instructionRegion] - Memory.WaitstatesSeq16[instructionRegion];
+		if ( extraReg )
+			regList |= 1 << 15;
+		uint end = LoadMultiple( Gprs[13], regList, false, false );
+		AddNonseqCycles16();
+		Gprs[13] = end;
+		_prefetchFlushed = extraReg;
 	}
 
 	private void ThumbBlockTransfer( uint opcode )
 	{
 		uint rn = (opcode >> 8) & 7;
-		bool isLoad = ((opcode >> 11) & 1) != 0;
-		byte regList = (byte)(opcode & 0xFF);
-		uint addr = Gprs[rn];
-		int instructionRegion = (int)((Gprs[15] >> 24) & 0xF);
+		uint regList = opcode & 0xFF;
 
-		if ( regList == 0 )
+		if ( (opcode & 0x0800) == 0 )
 		{
-			if ( isLoad )
-			{
-				Gprs[15] = Memory.Load32( addr );
-				_prefetchFlushed = true;
-			}
-			else
-			{
-				Memory.Store32( addr, Gprs[15] + 2 );
-			}
-			Gprs[rn] += 0x40;
-
-			int dr0 = (int)((addr >> 24) & 0xF);
-			int seqWait = Memory.WaitstatesSeq32[dr0];
-			int emptyWait = 2 * seqWait - Memory.WaitstatesNonseq32[dr0] + 16 + (isLoad ? 1 : 0);
-			if ( dr0 < 8 )
-				emptyWait = Memory.MemoryStall( Gprs[15], emptyWait );
-			Cycles += emptyWait;
-			Cycles += Memory.WaitstatesNonseq16[instructionRegion] - Memory.WaitstatesSeq16[instructionRegion];
+			uint address = StoreMultiple( Gprs[rn], regList, false, false );
+			AddNonseqCycles16();
+			Gprs[rn] = address;
 			return;
 		}
 
-		int count = BitCount( regList );
-		uint startAddr = addr;
-
-		for ( int i = 0; i < 8; i++ )
-		{
-			if ( (regList & (1 << i)) == 0 ) continue;
-
-			if ( isLoad )
-				Gprs[i] = Memory.Load32( addr );
-			else
-				Memory.Store32( addr, Gprs[i] );
-			addr += 4;
-		}
-
-		if ( !isLoad || (regList & (1 << (int)rn)) == 0 )
-			Gprs[rn] = addr;
-
-		{
-			int blockRegion = (int)((startAddr >> 24) & 0xF);
-			int firstWait = Memory.WaitstatesNonseq32[blockRegion];
-			int seqWait = Memory.WaitstatesSeq32[blockRegion];
-			int blockWait = seqWait - firstWait + count * (seqWait + 1) + (isLoad ? 1 : 0);
-			uint endAddr = startAddr + (uint)(count * 4);
-			int endRegion = (int)((endAddr >> 24) & 0xF);
-			if ( endRegion < 8 )
-				blockWait = Memory.MemoryStall( Gprs[15], blockWait );
-			Cycles += blockWait;
-		}
-		Cycles += Memory.WaitstatesNonseq16[instructionRegion] - Memory.WaitstatesSeq16[instructionRegion];
+		uint end = LoadMultiple( Gprs[rn], regList, false, false );
+		AddNonseqCycles16();
+		_prefetchFlushed = regList == 0;
+		if ( (regList & (1u << (int)rn)) == 0 )
+			Gprs[rn] = end;
 	}
 
 	private void ThumbCondBranch( uint opcode )
@@ -645,13 +456,6 @@ public partial class ArmCore
 		if ( Gba.Bios.HandleSwi( comment ) )
 			return;
 
-		uint savedCpsr = GetCpsrRaw();
-		SetPrivilegeMode( PrivilegeMode.Supervisor );
-		SetSpsr( savedCpsr );
-		Gprs[14] = Gprs[15] - 2;
-		IrqDisable = true;
-		ThumbMode = false;
-		Gprs[15] = GbaConstants.BaseSwi;
-		_prefetchFlushed = true;
+		RaiseSwi();
 	}
 }

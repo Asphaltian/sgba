@@ -2,175 +2,94 @@ namespace Emulotl;
 
 public sealed class FocusInput
 {
-	public const float DefaultStickDeadzone = 0.5f;
-	public const float MouseWakeThreshold = 5f;
-	public const float NavStickDeadzone = 0.1f;
-	public const float DefaultRepeatDelay = 0.4f;
-	public const float DefaultRepeatRate = 0.08f;
+	private const float MouseWakeThreshold = 5f;
+	private const float StickDeadzone = 0.5f;
+	private const float RepeatDelay = 0.4f;
+	private const float RepeatRate = 0.08f;
 
-	public readonly struct StickEdges
+	public readonly record struct NavTriggers( bool Up, bool Down, bool Left, bool Right )
 	{
-		public bool Up { get; init; }
-		public bool Down { get; init; }
-		public bool Left { get; init; }
-		public bool Right { get; init; }
-
 		public bool Any => Up || Down || Left || Right;
 	}
 
-	public readonly struct NavTriggers
+	private struct HeldDirection
 	{
-		public bool Up { get; init; }
-		public bool Down { get; init; }
-		public bool Left { get; init; }
-		public bool Right { get; init; }
+		private bool _held;
+		private float _nextRepeat;
 
-		public bool Any => Up || Down || Left || Right;
-	}
-
-	public bool UseGamepad { get; private set; }
-
-	private bool _edgeUp, _edgeDown, _edgeLeft, _edgeRight;
-	private bool _navUpHeld, _navDownHeld, _navLeftHeld, _navRightHeld;
-	private float _upHold, _upNext;
-	private float _downHold, _downNext;
-	private float _leftHold, _leftNext;
-	private float _rightHold, _rightNext;
-
-	public void Begin( bool useGamepad )
-	{
-		UseGamepad = useGamepad;
-		ResetTransientState();
-		Mouse.Visibility = useGamepad ? MouseVisibility.Hidden : MouseVisibility.Visible;
-	}
-
-	public void End()
-	{
-		var wasGamepad = UseGamepad;
-		ResetTransientState();
-		Mouse.Visibility = wasGamepad ? MouseVisibility.Hidden : MouseVisibility.Visible;
-	}
-
-	public StickEdges Tick( bool extraGamepadInput = false )
-	{
-		var sx = Input.GetAnalog( InputAnalog.LeftStickX );
-		var sy = Input.GetAnalog( InputAnalog.LeftStickY );
-
-		var up = sy < -DefaultStickDeadzone;
-		var down = sy > DefaultStickDeadzone;
-		var left = sx < -DefaultStickDeadzone;
-		var right = sx > DefaultStickDeadzone;
-
-		var edges = new StickEdges
+		public bool Poll( string action, bool stick )
 		{
-			Up = up && !_edgeUp,
-			Down = down && !_edgeDown,
-			Left = left && !_edgeLeft,
-			Right = right && !_edgeRight,
-		};
+			bool down = stick || Input.Down( action );
+			if ( !down )
+			{
+				_held = false;
+				return false;
+			}
 
-		_edgeUp = up; _edgeDown = down; _edgeLeft = left; _edgeRight = right;
+			if ( !_held )
+			{
+				_held = true;
+				_nextRepeat = RealTime.Now + RepeatDelay;
+				return true;
+			}
 
-		UpdateInputMode( extraGamepadInput || edges.Any );
-		return edges;
+			if ( RealTime.Now < _nextRepeat )
+				return false;
+
+			_nextRepeat = RealTime.Now + RepeatRate;
+			return true;
+		}
 	}
 
-	public NavTriggers TickRepeating(
-		string upAction = "UI_Up",
-		string downAction = "UI_Down",
-		string leftAction = "UI_Left",
-		string rightAction = "UI_Right",
-		float repeatDelay = DefaultRepeatDelay,
-		float repeatRate = DefaultRepeatRate )
+	private static readonly Game.Overlay Overlay = new();
+
+	public static bool UseGamepad { get; private set; }
+	public static bool OverlayOpen => Overlay.IsOpen;
+
+	private HeldDirection _up;
+	private HeldDirection _down;
+	private HeldDirection _left;
+	private HeldDirection _right;
+
+	public void Begin()
 	{
-		var sx = Input.GetAnalog( InputAnalog.LeftStickX );
-		var sy = Input.GetAnalog( InputAnalog.LeftStickY );
+		_up = _down = _left = _right = default;
+		ApplyCursor();
+	}
 
-		var up = sy < -NavStickDeadzone;
-		var down = sy > NavStickDeadzone;
-		var left = sx < -NavStickDeadzone;
-		var right = sx > NavStickDeadzone;
+	public NavTriggers Tick()
+	{
+		float x = Input.GetAnalog( InputAnalog.LeftStickX );
+		float y = Input.GetAnalog( InputAnalog.LeftStickY );
 
-		var upEdge = up && !_navUpHeld;
-		var downEdge = down && !_navDownHeld;
-		var leftEdge = left && !_navLeftHeld;
-		var rightEdge = right && !_navRightHeld;
+		var triggers = new NavTriggers(
+			_up.Poll( "UI_Up", y < -StickDeadzone ),
+			_down.Poll( "UI_Down", y > StickDeadzone ),
+			_left.Poll( "UI_Left", x < -StickDeadzone ),
+			_right.Poll( "UI_Right", x > StickDeadzone ) );
 
-		_navUpHeld = up; _navDownHeld = down; _navLeftHeld = left; _navRightHeld = right;
+		if ( triggers.Any )
+			SetGamepad();
+		else if ( Mouse.Delta.Length > MouseWakeThreshold )
+			SetMouse();
 
-		var triggers = new NavTriggers
-		{
-			Up = ResolveRepeat( upAction, upEdge, up, ref _upHold, ref _upNext, repeatDelay, repeatRate ),
-			Down = ResolveRepeat( downAction, downEdge, down, ref _downHold, ref _downNext, repeatDelay, repeatRate ),
-			Left = ResolveRepeat( leftAction, leftEdge, left, ref _leftHold, ref _leftNext, repeatDelay, repeatRate ),
-			Right = ResolveRepeat( rightAction, rightEdge, right, ref _rightHold, ref _rightNext, repeatDelay, repeatRate ),
-		};
-
-		UpdateInputMode( triggers.Any );
 		return triggers;
 	}
 
-	public void ForceGamepadMode()
+	public static void SetGamepad()
 	{
-		if ( UseGamepad ) return;
 		UseGamepad = true;
-		Mouse.Visibility = MouseVisibility.Hidden;
+		ApplyCursor();
 	}
 
-	public void ForceMouseMode()
+	public static void SetMouse()
 	{
-		if ( !UseGamepad ) return;
 		UseGamepad = false;
-		Mouse.Visibility = MouseVisibility.Visible;
-		ResetTransientState();
+		ApplyCursor();
 	}
 
-	private void UpdateInputMode( bool gamepadInputDetected )
+	private static void ApplyCursor()
 	{
-		if ( gamepadInputDetected && !UseGamepad )
-		{
-			UseGamepad = true;
-			Mouse.Visibility = MouseVisibility.Hidden;
-		}
-		else if ( UseGamepad && Mouse.Delta.Length > MouseWakeThreshold )
-		{
-			UseGamepad = false;
-			Mouse.Visibility = MouseVisibility.Visible;
-		}
-	}
-
-	private void ResetTransientState()
-	{
-		_edgeUp = _edgeDown = _edgeLeft = _edgeRight = false;
-		_navUpHeld = _navDownHeld = _navLeftHeld = _navRightHeld = false;
-		_upHold = _upNext = 0f;
-		_downHold = _downNext = 0f;
-		_leftHold = _leftNext = 0f;
-		_rightHold = _rightNext = 0f;
-	}
-
-	private static bool ResolveRepeat( string action, bool stickEdge, bool stickHeld,
-		ref float holdTime, ref float nextRepeat, float repeatDelay, float repeatRate )
-	{
-		if ( Input.Pressed( action ) || stickEdge )
-		{
-			holdTime = 0f;
-			nextRepeat = repeatDelay;
-			return true;
-		}
-
-		if ( Input.Down( action ) || stickHeld )
-		{
-			holdTime += Time.Delta;
-			if ( holdTime >= nextRepeat )
-			{
-				nextRepeat += repeatRate;
-				return true;
-			}
-			return false;
-		}
-
-		holdTime = 0f;
-		return false;
+		Mouse.Visibility = UseGamepad ? MouseVisibility.Hidden : MouseVisibility.Visible;
 	}
 }

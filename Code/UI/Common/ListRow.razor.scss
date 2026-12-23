@@ -1,0 +1,93 @@
+@import "/UI/Styles/Theme.scss";
+
+.list-row
+{
+	position: relative;
+	min-height: 88px;
+	flex-shrink: 0;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	gap: 32px;
+	padding: 16px 24px;
+	margin-top: -1px;
+	border-bottom: 1px solid $rule;
+	font-size: 28px;
+	color: $text;
+	cursor: pointer;
+	transition: background-color 0.12s ease-out;
+
+	&:first-child { border-top: 1px solid $rule; }
+
+	&:hover { background-color: $hover; }
+
+	.list-row-text
+	{
+		flex-grow: 1;
+		flex-shrink: 1;
+		min-width: 0;
+		flex-direction: column;
+	}
+
+	.list-row-label
+	{
+		max-width: 100%;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.list-row-detail
+	{
+		max-width: 100%;
+		font-size: 22px;
+		color: $text-secondary;
+	}
+
+	.list-row-value
+	{
+		max-width: 720px;
+		flex-shrink: 0;
+		color: $text-action;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.list-row-check
+	{
+		flex-shrink: 0;
+		font-size: 36px;
+		color: $text-action;
+	}
+
+	.list-row-switch
+	{
+		position: relative;
+		width: 72px;
+		height: 40px;
+		flex-shrink: 0;
+		border-radius: 20px;
+		background-color: #7d838c;
+		transition: background-color 0.15s ease-out;
+
+		&.on
+		{
+			background-color: $action;
+
+			.list-row-knob { left: 36px; }
+		}
+	}
+
+	.list-row-knob
+	{
+		position: absolute;
+		left: 4px;
+		top: 4px;
+		width: 32px;
+		height: 32px;
+		border-radius: 16px;
+		background-color: #ffffff;
+		transition: left 0.15s ease-out;
+	}
+}

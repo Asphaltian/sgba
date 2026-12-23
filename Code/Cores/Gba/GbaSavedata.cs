@@ -1,5 +1,4 @@
 ﻿using System.IO;
-using System.Text;
 
 namespace Emulotl.Gba;
 
@@ -16,11 +15,11 @@ public class GbaSavedata : ISaveData
 	public uint WriteAddress { get; set; }
 
 	public uint Settling { get; set; }
-	public long DustEndCycle { get; set; }
 
 	public int Dirty { get; set; }
 	public uint DirtAge { get; set; }
 
+	private readonly GbaTimingEvent _dustEvent;
 	private int _currentBank;
 
 	private const int FlashEraseCycles = 30000;
@@ -32,6 +31,7 @@ public class GbaSavedata : ISaveData
 	private const int DirtNew = 1;
 	private const int DirtSeen = 2;
 
+	private const uint FlashDetectAddress = 0x0E005555;
 	private const int FlashBaseHi = 0x5555;
 	private const int FlashBaseLo = 0x2AAA;
 
@@ -41,8 +41,9 @@ public class GbaSavedata : ISaveData
 	public GbaSavedata( Gba gba )
 	{
 		Gba = gba;
-		Type = SavedataType.None;
+		Type = SavedataType.Autodetect;
 		Data = [];
+		_dustEvent = new GbaTimingEvent( static _ => { }, 0x70, "savedata" );
 		Command = SavedataCommand.EepromNull;
 		FlashState = FlashStateMachine.Raw;
 	}
@@ -51,108 +52,144 @@ public class GbaSavedata : ISaveData
 	{
 		Command = SavedataCommand.EepromNull;
 		FlashState = FlashStateMachine.Raw;
-		ReadBitsRemaining = 0;
-		ReadAddress = 0;
-		WriteAddress = 0;
-		_currentBank = 0;
-		Settling = 0;
-		DustEndCycle = 0;
-		Dirty = DirtNone;
-		DirtAge = 0;
 	}
 
-	public void ForceType( byte[] rom )
+	public void ForceType( SavedataType type )
 	{
-		string romText = Encoding.ASCII.GetString( rom );
+		if ( Type == type )
+			return;
 
-		if ( romText.Contains( "FLASH1M_V" ) )
-		{
-			Type = SavedataType.Flash1M;
-			Data = new byte[GbaConstants.Flash1MSize];
-			Array.Fill( Data, (byte)0xFF );
-			_currentBank = 0;
-			EmuLog.Write( LogCategory.Save, LogLevel.Info, "Detected Flash 128K savegame" );
-		}
-		else if ( romText.Contains( "FLASH_V" ) || romText.Contains( "FLASH512_V" ) )
-		{
-			Type = SavedataType.Flash512;
-			Data = new byte[GbaConstants.Flash512Size];
-			Array.Fill( Data, (byte)0xFF );
-			_currentBank = 0;
-			EmuLog.Write( LogCategory.Save, LogLevel.Info, "Detected Flash 64K savegame" );
-		}
-		else if ( romText.Contains( "SRAM_V" ) || romText.Contains( "SRAM_F_V" ) )
-		{
-			Type = SavedataType.Sram;
-			Data = new byte[GbaConstants.SramSize];
-			Array.Fill( Data, (byte)0xFF );
-			EmuLog.Write( LogCategory.Save, LogLevel.Info, "Detected SRAM savegame" );
-		}
-		else if ( romText.Contains( "EEPROM_V" ) )
-		{
-			Type = SavedataType.Eeprom;
-			Data = new byte[GbaConstants.EepromSize];
-			Array.Fill( Data, (byte)0xFF );
-			EmuLog.Write( LogCategory.Save, LogLevel.Info, "Detected EEPROM savegame" );
-		}
-		else
-		{
-			Type = SavedataType.None;
-			Data = [];
-		}
+		Command = SavedataCommand.EepromNull;
+		FlashState = FlashStateMachine.Raw;
+		Dirty = DirtNone;
+		DirtAge = 0;
+		Type = type;
+		Map();
 	}
 
 	public void Load( byte[] saveData )
 	{
-		if ( saveData == null || saveData.Length == 0 || Data.Length == 0 )
+		if ( saveData == null || saveData.Length == 0 )
 			return;
 
-		int copyLen = Math.Min( saveData.Length, Data.Length );
-		Array.Copy( saveData, Data, copyLen );
+		Data = [.. saveData];
+		Map();
 	}
 
-	private bool IsDustScheduled()
+	private void Map()
 	{
-		return DustEndCycle > Gba.Cpu.Cycles;
+		int end = Data.Length;
+
+		switch ( Type )
+		{
+			case SavedataType.Flash512:
+			case SavedataType.Flash1M:
+				int flashSize = Type == SavedataType.Flash1M ? GbaConstants.Flash1MSize : GbaConstants.Flash512Size;
+				Grow( flashSize );
+				_currentBank = 0;
+				if ( end < GbaConstants.Flash512Size )
+					Array.Fill( Data, (byte)0xFF, end, flashSize - end );
+				break;
+
+			case SavedataType.Eeprom:
+			case SavedataType.Eeprom512:
+				Grow( Type == SavedataType.Eeprom ? GbaConstants.EepromSize : GbaConstants.Eeprom512Size );
+				if ( end < GbaConstants.Eeprom512Size )
+					Array.Fill( Data, (byte)0xFF, end, GbaConstants.Eeprom512Size - end );
+				break;
+
+			case SavedataType.Sram:
+				Grow( GbaConstants.SramSize );
+				if ( end < GbaConstants.SramSize )
+					Array.Fill( Data, (byte)0xFF, end, GbaConstants.SramSize - end );
+				break;
+
+			case SavedataType.Sram512:
+				Grow( GbaConstants.Sram512Size );
+				if ( end < GbaConstants.Sram512Size )
+					Array.Fill( Data, (byte)0xFF, end, GbaConstants.Sram512Size - end );
+				break;
+		}
 	}
 
-	private void ScheduleDust( int cycles )
+	private void Grow( int size )
 	{
-		DustEndCycle = Gba.Cpu.Cycles + cycles;
+		if ( Data.Length >= size )
+			return;
+
+		byte[] data = new byte[size];
+		Array.Copy( Data, data, Data.Length );
+		Data = data;
 	}
+
+	private void Detect( SavedataType type )
+	{
+		EmuLog.Write( LogCategory.Memory, LogLevel.Info, "Detected {0} savegame", type );
+		Type = type;
+		Map();
+	}
+
+	public bool IsEeprom => Type is SavedataType.Eeprom or SavedataType.Eeprom512;
 
 	public byte Read8( uint address )
 	{
-		uint offset = address & 0xFFFF;
+		if ( Type == SavedataType.Autodetect )
+			Detect( SavedataType.Sram );
+
+		if ( Gba.Dma.PerformingDma == 1 )
+			return 0;
 
 		switch ( Type )
 		{
 			case SavedataType.Sram:
-				return Data[offset & (uint)(Data.Length - 1)];
+				return Data[address & (GbaConstants.SramSize - 1)];
 
 			case SavedataType.Flash512:
 			case SavedataType.Flash1M:
-				return ReadFlash( (ushort)offset );
+				return ReadFlash( (ushort)address );
+
+			case SavedataType.Sram512:
+				return Data[address & (GbaConstants.Sram512Size - 1)];
 
 			default:
-				return 0;
+				if ( Gba.Hardware.HasTilt )
+					return Gba.Hardware.TiltRead( address & 0xFFFFFF );
+
+				EmuLog.Write( LogCategory.Memory, LogLevel.GameError, "Reading from non-existent SRAM: 0x{0:X8}", address );
+				return 0xFF;
 		}
 	}
 
 	public void Write8( uint address, byte value )
 	{
-		uint offset = address & 0xFFFF;
+		if ( Type == SavedataType.Autodetect )
+			Detect( address == FlashDetectAddress ? SavedataType.Flash512 : SavedataType.Sram );
 
 		switch ( Type )
 		{
+			case SavedataType.Flash512:
+			case SavedataType.Flash1M:
+				WriteFlash( (ushort)address, value );
+				break;
+
 			case SavedataType.Sram:
-				Data[offset & (uint)(Data.Length - 1)] = value;
+				Data[address & (GbaConstants.SramSize - 1)] = value;
 				Dirty |= DirtNew;
 				break;
 
-			case SavedataType.Flash512:
-			case SavedataType.Flash1M:
-				WriteFlash( (ushort)offset, value );
+			case SavedataType.Sram512:
+				Data[address & (GbaConstants.Sram512Size - 1)] = value;
+				Dirty |= DirtNew;
+				break;
+
+			default:
+				if ( Gba.Hardware.HasTilt )
+				{
+					Gba.Hardware.TiltWrite( address & 0xFFFFFF, value );
+					break;
+				}
+
+				EmuLog.Write( LogCategory.Memory, LogLevel.GameError, "Writing to non-existent SRAM: 0x{0:X8}", address );
 				break;
 		}
 	}
@@ -173,7 +210,7 @@ public class GbaSavedata : ISaveData
 			}
 		}
 
-		if ( IsDustScheduled() && (address >> 12) == Settling )
+		if ( _dustEvent.Scheduled && (address >> 12) == Settling )
 			return (byte)((Data[_currentBank + address] ^ 0x80) & 0x80);
 
 		return Data[_currentBank + address];
@@ -190,7 +227,7 @@ public class GbaSavedata : ISaveData
 						Dirty |= DirtNew;
 						Data[_currentBank + address] = value;
 						Command = SavedataCommand.FlashNone;
-						ScheduleDust( FlashProgramCycles );
+						Gba.Timing.ScheduleIn( _dustEvent, FlashProgramCycles );
 						break;
 
 					case SavedataCommand.FlashSwitchBank:
@@ -265,10 +302,11 @@ public class GbaSavedata : ISaveData
 		{
 			EmuLog.Write( LogCategory.Save, LogLevel.Info, "Upgrading flash chip from 512kb to 1Mb" );
 			Type = SavedataType.Flash1M;
-			byte[] newData = new byte[GbaConstants.Flash1MSize];
-			Array.Fill( newData, (byte)0xFF );
-			Array.Copy( Data, newData, Data.Length );
-			Data = newData;
+			if ( Data.Length < GbaConstants.Flash1MSize )
+			{
+				Grow( GbaConstants.Flash1MSize );
+				Array.Fill( Data, (byte)0xFF, GbaConstants.Flash512Size, GbaConstants.Flash512Size );
+			}
 		}
 		_currentBank = bank << 16;
 	}
@@ -284,15 +322,28 @@ public class GbaSavedata : ISaveData
 	{
 		Dirty |= DirtNew;
 		Settling = (uint)(sectorStart >> 12);
-		ScheduleDust( FlashEraseCycles );
+		Gba.Timing.ScheduleIn( _dustEvent, FlashEraseCycles );
 		Array.Fill( Data, (byte)0xFF, _currentBank + (sectorStart & 0xF000), 0x1000 );
+	}
+
+	private void EnsureEeprom( uint address )
+	{
+		if ( address < GbaConstants.Eeprom512Size || Type == SavedataType.Eeprom )
+			return;
+
+		Type = SavedataType.Eeprom;
+		if ( Data.Length < GbaConstants.EepromSize )
+		{
+			Grow( GbaConstants.EepromSize );
+			Array.Fill( Data, (byte)0xFF, GbaConstants.Eeprom512Size, GbaConstants.EepromSize - GbaConstants.Eeprom512Size );
+		}
 	}
 
 	public ushort ReadEEPROM()
 	{
 		if ( Command != SavedataCommand.EepromRead )
 		{
-			if ( !IsDustScheduled() )
+			if ( !_dustEvent.Scheduled )
 				return 1;
 			return 0;
 		}
@@ -302,10 +353,10 @@ public class GbaSavedata : ISaveData
 		{
 			int step = 63 - ReadBitsRemaining;
 			uint address = (ReadAddress + (uint)step) >> 3;
+			EnsureEeprom( address );
 			if ( address >= GbaConstants.EepromSize )
 			{
-				if ( ReadBitsRemaining == 0 )
-					Command = SavedataCommand.EepromNull;
+				EmuLog.Write( LogCategory.Save, LogLevel.GameError, "Reading beyond end of EEPROM: {0:X8}", address );
 				return 0xFF;
 			}
 			byte data = Data[address];
@@ -318,6 +369,15 @@ public class GbaSavedata : ISaveData
 
 	public void WriteEEPROM( ushort value, int writeSize )
 	{
+		if ( Type == SavedataType.Autodetect )
+			Detect( SavedataType.Eeprom512 );
+
+		if ( !IsEeprom )
+		{
+			EmuLog.Write( LogCategory.Memory, LogLevel.GameError, "Bad memory Store16 to EEPROM" );
+			return;
+		}
+
 		switch ( Command )
 		{
 			case SavedataCommand.EepromNull:
@@ -348,14 +408,19 @@ public class GbaSavedata : ISaveData
 					uint byteAddr = WriteAddress >> 3;
 					if ( byteAddr < GbaConstants.EepromSize )
 					{
+						EnsureEeprom( byteAddr );
 						Dirty |= DirtNew;
 						byte current = Data[byteAddr];
 						current &= (byte)~(1 << (0x7 - (int)(WriteAddress & 0x7)));
 						current |= (byte)((value & 0x1) << (0x7 - (int)(WriteAddress & 0x7)));
 						Data[byteAddr] = current;
-						ScheduleDust( EepromSettleCycles );
+						Gba.Timing.ScheduleIn( _dustEvent, EepromSettleCycles );
+						++WriteAddress;
 					}
-					++WriteAddress;
+					else
+					{
+						EmuLog.Write( LogCategory.Save, LogLevel.GameError, "Writing beyond end of EEPROM: {0:X8}", byteAddr );
+					}
 				}
 				break;
 
@@ -397,6 +462,13 @@ public class GbaSavedata : ISaveData
 		return false;
 	}
 
+	public void Restore( SavedataType type, byte[] data )
+	{
+		ForceType( type );
+		Data = data;
+		Map();
+	}
+
 	public void Serialize( BinaryWriter w )
 	{
 		w.Write( (int)Command );
@@ -406,7 +478,7 @@ public class GbaSavedata : ISaveData
 		w.Write( ReadAddress );
 		w.Write( WriteAddress );
 		w.Write( Settling );
-		w.Write( DustEndCycle );
+		w.Write( _dustEvent.Scheduled ? _dustEvent.When : 0L );
 		w.Write( Dirty );
 		w.Write( DirtAge );
 	}
@@ -420,7 +492,11 @@ public class GbaSavedata : ISaveData
 		ReadAddress = r.ReadUInt32();
 		WriteAddress = r.ReadUInt32();
 		Settling = r.ReadUInt32();
-		DustEndCycle = r.ReadInt64();
+		long dust = r.ReadInt64();
+		if ( dust > Gba.Timing.Now )
+			Gba.Timing.Schedule( _dustEvent, dust );
+		else
+			Gba.Timing.Deschedule( _dustEvent );
 		Dirty = r.ReadInt32();
 		DirtAge = r.ReadUInt32();
 	}
@@ -428,11 +504,14 @@ public class GbaSavedata : ISaveData
 
 public enum SavedataType
 {
+	Autodetect = -1,
 	None = 0,
 	Sram = 1,
 	Flash512 = 2,
 	Flash1M = 3,
 	Eeprom = 4,
+	Eeprom512 = 5,
+	Sram512 = 6,
 }
 
 public enum SavedataCommand

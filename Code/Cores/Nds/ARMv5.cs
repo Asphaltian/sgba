@@ -129,7 +129,6 @@ public sealed partial class ARMv5 : ARM
 			return;
 		}
 
-		NDS.MonitorARM9Jump( addr );
 	}
 
 	public void PrefetchAbort()

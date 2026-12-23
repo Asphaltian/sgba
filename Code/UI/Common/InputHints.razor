@@ -3,75 +3,34 @@
 @inherits PanelComponent
 
 <root class="@RootClass">
-	@if (DetailsOpen)
+	@if ( ShowDetails )
+	{
+		<ControllerHint Action="UI_Details" Label="#prompt.details" />
+	}
+	@if ( ShowBack )
 	{
 		<ControllerHint Action="UI_Back" Label="#prompt.back" />
 	}
-	else if (NetplayOpen)
+	@if ( ShowAccept )
 	{
-		<ControllerHint Action="UI_Back" Label="#prompt.back" />
-		<ControllerHint Action="UI_Accept" Label="#prompt.ok" />
-	}
-	else if (SettingsOpen)
-	{
-		<ControllerHint Action="UI_Back" Label="#prompt.back" />
-		<ControllerHint Action="UI_Accept" Label="#prompt.ok" />
-	}
-	else if (Home?.AllSoftwareOpen == true)
-	{
-		@if (Home?.CanOpenDetails == true)
-		{
-			<ControllerHint Action="UI_Details" Label="#prompt.details" />
-		}
-		<ControllerHint Action="UI_Back" Label="#prompt.back" />
-		<ControllerHint Action="UI_Accept" Label="@(Home?.CanOpenDetails == true ? "#prompt.start" : "#prompt.ok")" />
-	}
-	else if (Home?.NavigationFocused == true)
-	{
-		<ControllerHint Action="UI_Accept" Label="#prompt.ok" />
-	}
-	else if (Home?.CanOpenDetails == true || Home?.HasHomeAction == true)
-	{
-		@if (Home?.CanOpenDetails == true)
-		{
-			<ControllerHint Action="UI_Details" Label="#prompt.details" />
-		}
-		<ControllerHint Action="UI_Accept" Label=@Home.PrimaryActionLabel />
+		<ControllerHint Action="UI_Accept" Label=@AcceptLabel />
 	}
 </root>
 
 @code
 {
-	public static InputHints Current { get; private set; }
+	private static HomeScreen Home => HomeScreen.Current;
+	private static bool DetailsOpen => DetailsModal.Current?.IsVisible == true;
+	private static bool ModalOpen => DetailsOpen || HomeScreen.ModalOpen;
+	private static bool AllSoftwareOpen => Home?.AllSoftwareOpen == true;
+	private static bool OnPage => HomeScreen.PageOpen || (AllSoftwareOpen && !ModalOpen);
 
-	private HomeScreen Home => HomeScreen.Current;
-	private bool DetailsOpen => DetailsModal.Current?.IsVisible == true;
-	private bool NetplayOpen => NetplayModal.Current?.IsVisible == true;
-	private bool SettingsOpen => SettingsModal.Current?.IsVisible == true;
-	private bool AddGamesOpen => AddGamesModal.Current?.IsVisible == true;
-	private bool HomeOpen => Home?.IsVisible == true;
-	private bool AllSoftwareOpen => Home?.AllSoftwareOpen == true;
-	private bool ForegroundDialogOpen => new Game.Overlay().IsOpen;
+	private bool IsVisible => Home.IsValid() && !FocusInput.OverlayOpen;
+	private bool ShowDetails => !ModalOpen && Home?.CanOpenDetails == true;
+	private bool ShowBack => ModalOpen || AllSoftwareOpen;
+	private bool ShowAccept => !DetailsOpen;
+	private string AcceptLabel => !ModalOpen && Home?.CanOpenDetails == true ? "#prompt.start" : "#prompt.ok";
+	private string RootClass => (IsVisible ? "visible" : "") + (OnPage ? " on-page" : "");
 
-	private bool IsVisible => DetailsOpen || NetplayOpen || SettingsOpen || (HomeOpen && !ForegroundDialogOpen && (Home.NavigationFocused || Home.CanOpenDetails || Home.HasHomeAction || Home.AllSoftwareOpen));
-	private string RootClass => (IsVisible ? "visible" : "") + (AllSoftwareOpen && !AddGamesOpen ? " all-software" : "");
-
-	protected override void OnTreeFirstBuilt() => Current = this;
-
-	protected override void OnDestroy()
-	{
-		if (Current == this) Current = null;
-	}
-
-	public void Refresh()
-	{
-		StateHasChanged();
-	}
-
-	protected override int BuildHash()
-	{
-		return HashCode.Combine(
-			HashCode.Combine(IsVisible, DetailsOpen, NetplayOpen, SettingsOpen, AddGamesOpen, HomeOpen, AllSoftwareOpen, Home?.NavigationFocused),
-			HashCode.Combine(Home?.CanOpenDetails, Home?.HasHomeAction, Home?.AllSoftwareOpen, Home?.PrimaryActionLabel, ForegroundDialogOpen));
-	}
+	protected override int BuildHash() => HashCode.Combine( RootClass, ShowDetails, ShowBack, ShowAccept, AcceptLabel );
 }

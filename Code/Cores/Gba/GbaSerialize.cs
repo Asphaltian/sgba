@@ -7,7 +7,7 @@ public static class GbaSerialize
 	private const uint Magic = 0x53474241;
 	public const int SlotCount = 4;
 	public const int ScreenshotSize = GbaConstants.ScreenWidth * GbaConstants.ScreenHeight * 4;
-	private const int HeaderSize = sizeof( uint ) + sizeof( long ); // magic + timestamp
+	private const int HeaderSize = sizeof( uint ) + sizeof( long );
 
 	public static byte[] Save( Gba gba, byte[] screenshot )
 	{
@@ -25,7 +25,7 @@ public static class GbaSerialize
 		WriteCpu( w, gba.Cpu );
 		WriteMemory( w, gba.Memory );
 		WriteVideo( w, gba.Video );
-		WriteAudio( w, gba.Audio );
+		gba.Audio.Serialize( w );
 		WriteIo( w, gba.Io );
 		WriteDma( w, gba.Dma );
 		WriteTimers( w, gba.Timers );
@@ -35,6 +35,10 @@ public static class GbaSerialize
 		WriteSystem( w, gba );
 
 		gba.Cpu.SerializePipeline( w );
+		w.Write( gba.Video.NextEvent );
+		w.Write( gba.Memory.ExWaitCntHigh );
+		gba.Audio.SerializeSamples( w );
+		gba.Hardware.SerializeSensors( w );
 
 		return ms.ToArray();
 	}
@@ -50,7 +54,7 @@ public static class GbaSerialize
 		ReadCpu( r, gba.Cpu );
 		ReadMemory( r, gba.Memory );
 		ReadVideo( r, gba.Video );
-		ReadAudio( r, gba.Audio );
+		gba.Audio.Deserialize( r );
 		ReadIo( r, gba.Io );
 		ReadDma( r, gba.Dma );
 		ReadTimers( r, gba.Timers );
@@ -60,9 +64,16 @@ public static class GbaSerialize
 		ReadSystem( r, gba );
 
 		gba.Cpu.DeserializePipeline( r );
+		if ( r.BaseStream.Position < r.BaseStream.Length )
+		{
+			gba.Video.ScheduleEventForLoad( r.ReadInt64() );
+			gba.Memory.ExWaitCntHigh = r.ReadUInt16();
+			gba.Audio.DeserializeSamples( r );
+		}
+		if ( r.BaseStream.Position < r.BaseStream.Length )
+			gba.Hardware.DeserializeSensors( r );
+		gba.Io.TestIrq();
 		gba.Memory.InstallHleBios();
-
-		gba.Audio.SamplesWritten = 0;
 
 		gba.Video._firstAffine = -1;
 		gba.Video._lastDrawnY = -1;
@@ -134,7 +145,7 @@ public static class GbaSerialize
 		WriteBankedRegs( w, cpu );
 
 		w.Write( cpu.Cycles );
-		w.Write( cpu.Halted ); w.Write( cpu.IrqPending );
+		w.Write( cpu.Halted ); w.Write( false );
 		w.Write( cpu.OpenBusPrefetch );
 	}
 
@@ -178,8 +189,9 @@ public static class GbaSerialize
 
 		ReadBankedRegs( r, cpu );
 
-		cpu.Cycles = r.ReadInt64();
-		cpu.Halted = r.ReadBoolean(); cpu.IrqPending = r.ReadBoolean();
+		cpu.AdvanceTo( r.ReadInt64() );
+		cpu.Halted = r.ReadBoolean();
+		r.ReadBoolean();
 		cpu.OpenBusPrefetch = r.ReadUInt32();
 	}
 
@@ -309,39 +321,6 @@ public static class GbaSerialize
 		video.ScheduleEventForLoad();
 	}
 
-	private static void WriteAudio( BinaryWriter w, GbaAudio audio )
-	{
-		w.Write( audio.Enable );
-		w.Write( audio.SoundBias );
-
-		w.Write( audio.Sound1CntL ); w.Write( audio.Sound1CntH ); w.Write( audio.Sound1CntX );
-		w.Write( audio.Sound2CntL ); w.Write( audio.Sound2CntH );
-		w.Write( audio.Sound3CntL ); w.Write( audio.Sound3CntH ); w.Write( audio.Sound3CntX );
-		w.Write( audio.Sound4CntL ); w.Write( audio.Sound4CntH );
-		w.Write( audio.SoundCntL ); w.Write( audio.SoundCntH ); w.Write( audio.SoundCntX );
-
-		w.Write( audio.WaveRam );
-
-		audio.Serialize( w );
-	}
-
-	private static void ReadAudio( BinaryReader r, GbaAudio audio )
-	{
-		audio.Enable = r.ReadBoolean();
-		audio.SoundBias = r.ReadUInt16();
-
-		audio.Sound1CntL = r.ReadUInt16(); audio.Sound1CntH = r.ReadUInt16(); audio.Sound1CntX = r.ReadUInt16();
-		audio.Sound2CntL = r.ReadUInt16(); audio.Sound2CntH = r.ReadUInt16();
-		audio.Sound3CntL = r.ReadUInt16(); audio.Sound3CntH = r.ReadUInt16(); audio.Sound3CntX = r.ReadUInt16();
-		audio.Sound4CntL = r.ReadUInt16(); audio.Sound4CntH = r.ReadUInt16();
-		audio.SoundCntL = r.ReadUInt16(); audio.SoundCntH = r.ReadUInt16(); audio.SoundCntX = r.ReadUInt16();
-
-		r.Read( audio.WaveRam );
-
-		audio.Deserialize( r );
-		audio.ScheduleAudioEvents();
-	}
-
 	private static void WriteIo( BinaryWriter w, GbaIo io )
 	{
 		w.Write( io.IE ); w.Write( io.IF ); w.Write( io.IME );
@@ -381,9 +360,9 @@ public static class GbaSerialize
 			w.Write( c.NextSource ); w.Write( c.NextDest );
 			w.Write( c.NextCount ); w.Write( c.Count ); w.Write( c.Latch );
 			w.Write( c.When ); w.Write( c.Cycles );
-			w.Write( c.IsFirstUnit );
+			w.Write( false );
 			w.Write( c.SourceOffset ); w.Write( c.DestOffset );
-			w.Write( c.DestInvalid );
+			w.Write( false );
 		}
 	}
 
@@ -402,9 +381,9 @@ public static class GbaSerialize
 			c.NextSource = r.ReadUInt32(); c.NextDest = r.ReadUInt32();
 			c.NextCount = r.ReadInt32(); c.Count = r.ReadInt32(); c.Latch = r.ReadUInt32();
 			c.When = r.ReadInt64(); c.Cycles = r.ReadInt32();
-			c.IsFirstUnit = r.ReadBoolean();
+			r.ReadBoolean();
 			c.SourceOffset = r.ReadInt32(); c.DestOffset = r.ReadInt32();
-			c.DestInvalid = r.ReadBoolean();
+			r.ReadBoolean();
 		}
 
 		dma.Update();
@@ -412,7 +391,7 @@ public static class GbaSerialize
 
 	private static void WriteTimers( BinaryWriter w, GbaTimerController timers )
 	{
-		w.Write( timers.NextGlobalEvent );
+		w.Write( long.MaxValue );
 
 		for ( int i = 0; i < 4; i++ )
 		{
@@ -420,13 +399,13 @@ public static class GbaSerialize
 			w.Write( c.Reload ); w.Write( c.Counter ); w.Write( c.Control );
 			w.Write( c.Enabled ); w.Write( c.CountUp ); w.Write( c.DoIrq );
 			w.Write( c.PrescaleBits );
-			w.Write( c.LastEvent ); w.Write( c.NextOverflowCycle );
+			w.Write( c.LastEvent ); w.Write( c.Event.Scheduled ? c.Event.When : long.MaxValue );
 		}
 	}
 
 	private static void ReadTimers( BinaryReader r, GbaTimerController timers )
 	{
-		timers.NextGlobalEvent = r.ReadInt64();
+		r.ReadInt64();
 
 		for ( int i = 0; i < 4; i++ )
 		{
@@ -434,10 +413,14 @@ public static class GbaSerialize
 			c.Reload = r.ReadUInt16(); c.Counter = r.ReadUInt16(); c.Control = r.ReadUInt16();
 			c.Enabled = r.ReadBoolean(); c.CountUp = r.ReadBoolean(); c.DoIrq = r.ReadBoolean();
 			c.PrescaleBits = r.ReadInt32();
-			c.LastEvent = r.ReadInt64(); c.NextOverflowCycle = r.ReadInt64();
-		}
+			c.LastEvent = r.ReadInt64();
 
-		timers.RecalcGlobalEvent();
+			long when = r.ReadInt64();
+			if ( when == long.MaxValue )
+				timers.Gba.Timing.Deschedule( c.Event );
+			else
+				timers.Gba.Timing.Schedule( c.Event, when );
+		}
 	}
 
 	private static void WriteSavedata( BinaryWriter w, GbaSavedata savedata )
@@ -454,11 +437,7 @@ public static class GbaSerialize
 		int len = r.ReadInt32();
 		var data = r.ReadBytes( len );
 
-		if ( type == savedata.Type && data.Length == savedata.Data.Length )
-			Array.Copy( data, savedata.Data, data.Length );
-		else if ( type == savedata.Type )
-			r.BaseStream.Position -= len;
-
+		savedata.Restore( type, data );
 		savedata.Deserialize( r );
 	}
 

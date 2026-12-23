@@ -1,3 +1,4 @@
+@using System.Threading.Tasks
 @using Sandbox.UI
 @using Emulotl.Gba
 
@@ -5,470 +6,398 @@
 
 @inherits PanelComponent
 
-<root class="@(IsVisible ? "visible" : "") @(_showConfirmDialog ? "confirm-open" : "") @(_showSavingDialog ? "saving-open" : "") @(InNetworkedSession ? "networked" : "")">
-	<div class="overlay">
-		<div class="menu-container">
-			<div class="menu-left @(_inSlotPanel ? "in-slots" : "")">
-				@for (int i = 0; i < ActiveMenuItems.Length; i++)
+<root class="@(IsVisible ? "visible" : "")">
+	<div class="pause-shade" />
+
+	<div class="@(_dialog == Dialog.None ? "pause-content" : "pause-content dimmed")">
+		<div class="@(_inSlots ? "pause-menu in-slots" : "pause-menu")">
+			@for ( int i = 0; i < _items.Length; i++ )
+			{
+				int index = i;
+				<div class="@(index == _selectedIndex ? "pause-item selected" : "pause-item")" onmouseenter=@(() => HoverItem( index )) onclick=@(() => ClickItem( index ))>@_items[index]</div>
+			}
+		</div>
+
+		@if ( _slots.Length > 0 && _items.Contains( ItemLoad ) )
+		{
+			<div class="@(HasSlots ? "pause-slots visible" : "pause-slots")">
+				@for ( int i = 0; i < _slots.Length; i++ )
 				{
-					var idx = i;
-					<div class="menu-item @(idx == _selectedIndex ? "selected" : "")" onmouseenter=@(() => SelectItem(idx)) onclick=@(() => ActivateItemWithMouse(idx))>
-						@ActiveMenuItems[idx]
-					</div>
-				}
-			</div>
-			<div class="menu-divider @(HasSlotPanel ? "visible" : "")"></div>
-			<div class="menu-right @(HasSlotPanel ? "visible" : "")">
-				@for (int i = 1; i <= GbaSerialize.SlotCount; i++)
-				{
-					var slot = i;
-					<div class="slot @(slot == _highlightedSlot && HasSlotPanel ? "highlighted" : "")" onmouseenter=@(() => SelectSlotWithMouse(slot)) onclick=@(() => ActivateSlotWithMouse(slot))>
-						<div class="slot-preview">
-							@if (SlotTextures[slot - 1] != null)
+					int index = i;
+					Slot slot = _slots[index];
+					<div class="@SlotClass( index )" onmouseenter=@(() => HoverSlot( index )) onclick=@(() => ClickSlot( index ))>
+						<div class="pause-slot-preview">
+							@if ( slot.Preview != null )
 							{
-								<Image Texture=@SlotTextures[slot - 1] />
+								<TextureImage Texture=@slot.Preview class="pause-slot-image" />
 							}
 							else
 							{
-								<span>#pause.slot.empty</span>
+								<label>#pause.slot.empty</label>
 							}
 						</div>
-						<div class="slot-info">
-							<div class="slot-label"><span>#pause.slot.label</span><span>@slot</span></div>
-							@if (SlotTimestamps[slot - 1] != null)
+						<div class="pause-slot-info">
+							<div class="pause-slot-label">@Game.Language.GetPhrase( "pause.slot.label", new() { { "slot", index + 1 } } )</div>
+							@if ( slot.Created.HasValue )
 							{
-								<div class="slot-timestamp">@SlotTimestamps[slot - 1].Value.ToString("dd/MM/yyyy - HH:mm")</div>
+								<div class="pause-slot-time">@slot.Created.Value.ToString( "dd/MM/yyyy - HH:mm" )</div>
 							}
 						</div>
 					</div>
 				}
 			</div>
+		}
+	</div>
+
+	<div class="@(_dialog == Dialog.None ? "dialog-root" : "dialog-root visible")">
+		<div class="dialog">
+			<div class="dialog-message">@(_dialog == Dialog.Saving ? "#pause.saving" : "#pause.confirm.message")</div>
+			@if ( _dialog == Dialog.Overwrite )
+			{
+				<div class="dialog-actions">
+					<DialogAction Label="#pause.confirm.no" Focused=@(!_overwrite) Hovered=@(() => HoverOverwrite( false )) Clicked=@(() => AnswerOverwrite( false )) />
+					<DialogAction Label="#pause.confirm.yes" Focused=@_overwrite Hovered=@(() => HoverOverwrite( true )) Clicked=@(() => AnswerOverwrite( true )) />
+				</div>
+			}
 		</div>
 	</div>
 
-	<div class="dialog-overlay @(_showConfirmDialog ? "visible" : "")">
-		<div class="confirm-box">
-			<div class="dialog-message">#pause.confirm.message</div>
-			<div class="confirm-buttons">
-				<div class="confirm-btn @(_confirmSelection == 0 ? "selected" : "")" onmouseenter=@(() => SelectConfirmWithMouse(0)) onclick=@(() => ConfirmOverwriteWithMouse())>#pause.confirm.yes</div>
-				<div class="confirm-btn @(_confirmSelection == 1 ? "selected" : "")" onmouseenter=@(() => SelectConfirmWithMouse(1)) onclick=@(() => CancelOverwriteWithMouse())>#pause.confirm.no</div>
-			</div>
+	@if ( _dialog != Dialog.Saving )
+	{
+		<div class="pause-hints">
+			<ControllerHint Action="UI_Back" Label="#prompt.back" />
+			@if ( CanAccept )
+			{
+				<ControllerHint Action="UI_Accept" Label="#prompt.ok" />
+			}
 		</div>
-	</div>
-
-	<div class="dialog-overlay @(_showSavingDialog ? "visible" : "")">
-		<div class="dialog-box">
-			<div class="dialog-message">#pause.saving</div>
-		</div>
-	</div>
+	}
 </root>
 
 @code
 {
-	private const int MenuContinue = 0;
-	private const int MenuLoad = 1;
-	private const int MenuCreate = 2;
-	private const int MenuControls = 3;
-	private const int MenuReset = 4;
-	private const int MenuGoToHome = 5;
+	private const string ItemContinue = "#pause.continue";
+	private const string ItemLoad = "#pause.load";
+	private const string ItemCreate = "#pause.create";
+	private const string ItemControls = "#pause.controls";
+	private const string ItemReset = "#pause.reset";
+	private const string ItemHome = "#pause.home";
+	private const int SavingMilliseconds = 500;
 
-	private readonly string[] MenuItems =
-	[
-		"#pause.continue",
-		"#pause.load",
-		"#pause.create",
-		"#pause.controls",
-		"#pause.reset",
-		"#pause.home"
-	];
+	private enum Dialog
+	{
+		None,
+		Overwrite,
+		Saving
+	}
 
-	private static readonly string[] ClientMenuItems =
-	[
-		"#pause.continue",
-		"#pause.controls",
-		"#pause.home"
-	];
-
-	private static bool InNetworkedSession => NetworkManager.Current?.IsActive == true;
-	private string[] ActiveMenuItems => InNetworkedSession ? ClientMenuItems : MenuItems;
+	private struct Slot
+	{
+		public Texture Preview;
+		public DateTime? Created;
+		public bool Occupied;
+	}
 
 	public static PauseMenu Current { get; private set; }
 
 	public bool IsVisible { get; private set; }
-	private int _selectedIndex;
-	private string SelectedKey => _selectedIndex >= 0 && _selectedIndex < ActiveMenuItems.Length ? ActiveMenuItems[_selectedIndex] : null;
-	private bool HasSlotPanel => SelectedKey is "#pause.load" or "#pause.create";
-	private bool IsLoadMode => SelectedKey == "#pause.load";
-
-	private bool _inSlotPanel;
-	private int _highlightedSlot = 1;
-
-	private readonly Texture[] SlotTextures = new Texture[GbaSerialize.SlotCount];
-	private readonly bool[] SlotOccupied = new bool[GbaSerialize.SlotCount];
-	private readonly DateTime?[] SlotTimestamps = new DateTime?[GbaSerialize.SlotCount];
-	private int _slotVersion;
-
-	private bool _showConfirmDialog;
-	private int _confirmSelection;
-	private int _pendingOverwriteSlot;
-	private bool _showSavingDialog;
 
 	private readonly FocusInput _input = new();
+	private string[] _items = [];
+	private Slot[] _slots = [];
+	private int _slotVersion;
+	private int _selectedIndex;
+	private int _selectedSlot;
+	private bool _inSlots;
+	private bool _overwrite;
+	private Dialog _dialog;
 
-	protected override void OnTreeFirstBuilt()
+	private static EmulatorComponent Emulator => EmulatorComponent.Current;
+	private string SelectedItem => _selectedIndex < _items.Length ? _items[_selectedIndex] : null;
+	private bool HasSlots => SelectedItem is ItemLoad or ItemCreate;
+	private bool CanAccept => !_inSlots || _dialog != Dialog.None || CanUseSlot( _selectedSlot );
+
+	private bool CanUseSlot( int index ) => SelectedItem == ItemCreate || _slots[index].Occupied;
+
+	private string SlotClass( int index ) => "pause-slot"
+		+ (_inSlots && index == _selectedSlot ? " selected" : "")
+		+ (CanUseSlot( index ) ? "" : " disabled");
+
+	protected override void OnEnabled()
 	{
+		base.OnEnabled();
 		Current = this;
+	}
+
+	protected override void OnDestroy()
+	{
+		if ( Current == this )
+			Current = null;
+
+		foreach ( Slot slot in _slots )
+			slot.Preview?.Dispose();
+	}
+
+	private static string[] BuildItems()
+	{
+		if ( NetworkManager.Current?.IsActive == true )
+			return [ItemContinue, ItemControls, ItemHome];
+
+		if ( Emulator.Profile.StateSlotCount == 0 )
+			return [ItemContinue, ItemControls, ItemReset, ItemHome];
+
+		return [ItemContinue, ItemLoad, ItemCreate, ItemControls, ItemReset, ItemHome];
 	}
 
 	protected override void OnUpdate()
 	{
-		if (!EmulatorComponent.Current.IsValid() || !EmulatorComponent.Current.IsReady)
+		if ( !Emulator.IsValid() || !Emulator.IsReady || FocusInput.OverlayOpen )
 			return;
 
-		if (Input.EscapePressed)
+		if ( Input.EscapePressed )
 		{
 			Input.EscapePressed = false;
-
-			if (IsVisible && !new Game.Overlay().IsOpen)
-				Resume();
-			else if (!IsVisible)
+			if ( !IsVisible )
 				Pause();
-
-			return;
-		}
-
-		if (!IsVisible) return;
-		if (new Game.Overlay().IsOpen) return;
-
-		if (_showConfirmDialog)
-		{
-			HandleConfirmInput();
-			return;
-		}
-
-		if (_showSavingDialog) return;
-
-		var nav = _input.TickRepeating();
-
-		if (nav.Up) NavigateUp();
-		if (nav.Down) NavigateDown();
-
-		if (nav.Right)
-		{
-			if (!_inSlotPanel && HasSlotPanel)
-				EnterSlotPanel();
-		}
-
-		if (nav.Left)
-		{
-			if (_inSlotPanel)
-				ExitSlotPanel();
-		}
-
-		if (Input.Pressed("UI_Accept"))
-		{
-			SetGamepadMode();
-			Sound.Play("ui.button.press");
-
-			if (_inSlotPanel)
-				ActivateSlot(_highlightedSlot);
-			else if (HasSlotPanel)
-				EnterSlotPanel();
-			else
-				ActivateItem(_selectedIndex);
-		}
-
-		if (Input.Pressed("UI_Back"))
-		{
-			SetGamepadMode();
-			Sound.Play("ui.button.press");
-
-			if (_inSlotPanel)
-				ExitSlotPanel();
-			else
+			else if ( _dialog == Dialog.None )
 				Resume();
+			return;
+		}
+
+		if ( !IsVisible || _dialog == Dialog.Saving )
+			return;
+
+		var nav = _input.Tick();
+		bool accept = Input.Pressed( "UI_Accept" );
+		bool back = Input.Pressed( "UI_Back" );
+		if ( accept || back )
+			FocusInput.SetGamepad();
+
+		if ( _dialog == Dialog.Overwrite )
+			UpdateOverwrite( nav, accept, back );
+		else if ( _inSlots )
+			UpdateSlots( nav, accept, back );
+		else
+			UpdateItems( nav, accept, back );
+	}
+
+	private void UpdateItems( FocusInput.NavTriggers nav, bool accept, bool back )
+	{
+		if ( nav.Up ) SelectItem( _selectedIndex - 1 );
+		if ( nav.Down ) SelectItem( _selectedIndex + 1 );
+
+		if ( accept || (nav.Right && HasSlots) )
+			ActivateItem();
+		else if ( back )
+			Resume();
+	}
+
+	private void UpdateSlots( FocusInput.NavTriggers nav, bool accept, bool back )
+	{
+		if ( nav.Up ) SelectSlot( _selectedSlot - 1 );
+		if ( nav.Down ) SelectSlot( _selectedSlot + 1 );
+
+		if ( accept )
+		{
+			ActivateSlot();
+		}
+		else if ( back || nav.Left )
+		{
+			Sound.Play( "ui.button.press" );
+			_inSlots = false;
 		}
 	}
 
-	private void SetGamepadMode() => _input.ForceGamepadMode();
-
-	private void NavigateUp()
+	private void UpdateOverwrite( FocusInput.NavTriggers nav, bool accept, bool back )
 	{
-		SetGamepadMode();
-		Sound.Play("ui.button.over");
+		if ( (nav.Right && !_overwrite) || (nav.Left && _overwrite) )
+		{
+			_overwrite = !_overwrite;
+			Sound.Play( "ui.button.over" );
+		}
 
-		if (_inSlotPanel)
-			_highlightedSlot = _highlightedSlot <= 1 ? GbaSerialize.SlotCount : _highlightedSlot - 1;
-		else
-			_selectedIndex = _selectedIndex <= 0 ? ActiveMenuItems.Length - 1 : _selectedIndex - 1;
-	}
-
-	private void NavigateDown()
-	{
-		SetGamepadMode();
-		Sound.Play("ui.button.over");
-
-		if (_inSlotPanel)
-			_highlightedSlot = _highlightedSlot >= GbaSerialize.SlotCount ? 1 : _highlightedSlot + 1;
-		else
-			_selectedIndex = _selectedIndex >= ActiveMenuItems.Length - 1 ? 0 : _selectedIndex + 1;
-	}
-
-	private void EnterSlotPanel()
-	{
-		SetGamepadMode();
-		Sound.Play("ui.button.press");
-		_inSlotPanel = true;
-		_highlightedSlot = 1;
-	}
-
-	private void ExitSlotPanel()
-	{
-		SetGamepadMode();
-		Sound.Play("ui.button.press");
-		_inSlotPanel = false;
-		_selectedIndex = MenuContinue;
+		if ( accept )
+			AnswerOverwrite( _overwrite );
+		else if ( back )
+			AnswerOverwrite( false );
 	}
 
 	private void Pause()
 	{
 		IsVisible = true;
+		_items = BuildItems();
 		_selectedIndex = 0;
-		_inSlotPanel = false;
-		_highlightedSlot = 1;
-		_input.Begin(useGamepad: true);
-		Sound.Play("ui.popup.message.open");
-		EmulatorComponent.Current.SetPaused(true);
-		RefreshSlotPreviews();
+		_selectedSlot = 0;
+		_inSlots = false;
+		_input.Begin();
+		Sound.Play( "ui.popup.message.open" );
+		Emulator.SetPaused( true );
+		RefreshSlots();
 	}
 
 	private void Resume()
 	{
 		IsVisible = false;
-		_selectedIndex = MenuContinue;
-		_inSlotPanel = false;
-		_input.End();
-		EmulatorComponent.Current.ApplyGameplayCursor();
-		Sound.Play("ui.popup.message.close");
-		EmulatorComponent.Current.SetPaused(false);
+		Sound.Play( "ui.popup.message.close" );
+		Emulator.ApplyGameplayCursor();
+		Emulator.SetPaused( false );
 	}
 
-	private void SelectItem(int index)
+	private void SelectItem( int index )
 	{
-		_input.ForceMouseMode();
-		_selectedIndex = index;
-		_inSlotPanel = false;
-		if (HasSlotPanel)
-			_highlightedSlot = 1;
+		_selectedIndex = (index + _items.Length) % _items.Length;
+		_selectedSlot = 0;
+		Sound.Play( "ui.button.over" );
 	}
 
-	private void SelectSlotWithMouse(int slot)
+	private void SelectSlot( int index )
 	{
-		_input.ForceMouseMode();
-		_highlightedSlot = slot;
+		_selectedSlot = (index + _slots.Length) % _slots.Length;
+		Sound.Play( "ui.button.over" );
 	}
 
-	private void ActivateSlotWithMouse(int slot)
+	private void HoverItem( int index )
 	{
-		_input.ForceMouseMode();
-		ActivateSlot(slot);
+		FocusInput.SetMouse();
+		_inSlots = false;
+		if ( _selectedIndex != index )
+			SelectItem( index );
 	}
 
-	private void SelectConfirmWithMouse(int index)
+	private void ClickItem( int index )
 	{
-		_input.ForceMouseMode();
-		_confirmSelection = index;
+		HoverItem( index );
+		ActivateItem();
 	}
 
-	private void ConfirmOverwriteWithMouse()
+	private void HoverSlot( int index )
 	{
-		_input.ForceMouseMode();
-		ConfirmOverwrite();
+		FocusInput.SetMouse();
+		_inSlots = true;
+		if ( _selectedSlot != index )
+			SelectSlot( index );
 	}
 
-	private void CancelOverwriteWithMouse()
+	private void ClickSlot( int index )
 	{
-		_input.ForceMouseMode();
-		CancelOverwrite();
+		HoverSlot( index );
+		ActivateSlot();
 	}
 
-	private void ActivateItem(int index)
+	private void ActivateItem()
 	{
-		if (index < 0 || index >= ActiveMenuItems.Length) return;
-
-		switch (ActiveMenuItems[index])
+		Sound.Play( "ui.button.press" );
+		switch ( SelectedItem )
 		{
-			case "#pause.continue":
+			case ItemContinue:
 				Resume();
 				break;
-			case "#pause.load":
-			case "#pause.create":
-				SelectItem(index);
-				_inSlotPanel = true;
+			case ItemLoad:
+			case ItemCreate:
+				_inSlots = true;
 				break;
-			case "#pause.controls":
+			case ItemControls:
 				Game.Overlay.ShowBinds();
 				break;
-			case "#pause.reset":
-				EmulatorComponent.Current.ResetEmulator();
+			case ItemReset:
+				Emulator.ResetEmulator();
 				Resume();
 				break;
-			case "#pause.home":
-				IsVisible = false;
-				_selectedIndex = MenuContinue;
-				_inSlotPanel = false;
-				Mouse.Visibility = MouseVisibility.Hidden;
-				Sound.Play("ui.popup.message.close");
-				NetworkManager.Current?.Leave();
-				HomeScreen.Current?.Show();
+			case ItemHome:
+				Game.ReturnToMenu();
 				break;
 		}
 	}
 
-	private void ActivateItemWithMouse(int index)
+	private void ActivateSlot()
 	{
-		_input.ForceMouseMode();
-		ActivateItem(index);
-	}
+		if ( !CanUseSlot( _selectedSlot ) )
+			return;
 
-	private void ActivateSlot(int slot)
-	{
-		if (IsLoadMode)
+		Sound.Play( "ui.button.press" );
+		bool occupied = _slots[_selectedSlot].Occupied;
+
+		if ( SelectedItem == ItemCreate )
 		{
-			if (!SlotOccupied[slot - 1])
+			if ( !occupied )
+			{
+				_ = SaveAsync();
 				return;
+			}
 
-			EmulatorComponent.Current.LoadSuspendPoint(slot);
-			Resume();
+			_overwrite = true;
+			_dialog = Dialog.Overwrite;
+			Sound.Play( "ui.popup.message.open" );
 		}
 		else
 		{
-			if (SlotOccupied[slot - 1])
-			{
-				_pendingOverwriteSlot = slot;
-				_confirmSelection = 0;
-				_showConfirmDialog = true;
-				Sound.Play("ui.popup.message.open");
-				return;
-			}
-
-			DoSave(slot);
+			Emulator.LoadSuspendPoint( _selectedSlot + 1 );
+			Resume();
 		}
 	}
 
-	private void HandleConfirmInput()
+	private void HoverOverwrite( bool overwrite )
 	{
-		var nav = _input.TickRepeating();
-		if (nav.Up || nav.Down)
+		FocusInput.SetMouse();
+		_overwrite = overwrite;
+	}
+
+	private void AnswerOverwrite( bool overwrite )
+	{
+		Sound.Play( "ui.button.press" );
+		_dialog = Dialog.None;
+		if ( overwrite )
+			_ = SaveAsync();
+	}
+
+	private async Task SaveAsync()
+	{
+		_dialog = Dialog.Saving;
+		await Task.Frame();
+		Emulator.CreateSuspendPoint( _selectedSlot + 1 );
+		RefreshSlots();
+		await Task.Delay( SavingMilliseconds );
+		_dialog = Dialog.None;
+	}
+
+	private void RefreshSlots()
+	{
+		int count = Emulator.Profile.StateSlotCount;
+		if ( _slots.Length != count )
 		{
-			SetGamepadMode();
-			Sound.Play("ui.button.over");
-			_confirmSelection = _confirmSelection == 0 ? 1 : 0;
+			foreach ( Slot slot in _slots )
+				slot.Preview?.Dispose();
+			_slots = new Slot[count];
 		}
 
-		if (Input.Pressed("UI_Accept"))
-		{
-			SetGamepadMode();
-			Sound.Play("ui.button.press");
-
-			if (_confirmSelection == 0)
-				ConfirmOverwrite();
-			else
-				CancelOverwrite();
-		}
-
-		if (Input.Pressed("UI_Back"))
-		{
-			SetGamepadMode();
-			Sound.Play("ui.button.press");
-			CancelOverwrite();
-		}
-	}
-
-	private void ConfirmOverwrite()
-	{
-		_showConfirmDialog = false;
-		DoSave(_pendingOverwriteSlot);
-	}
-
-	private void CancelOverwrite()
-	{
-		_showConfirmDialog = false;
-		Sound.Play("ui.popup.message.close");
-	}
-
-	private async void DoSave(int slot)
-	{
-		_showSavingDialog = true;
-		await Task.Delay(100);
-		EmulatorComponent.Current.CreateSuspendPoint(slot);
-		RefreshSlotPreviews();
-		await Task.Delay(500);
-		_showSavingDialog = false;
-	}
-
-	private void RefreshSlotPreviews()
-	{
-		var emu = EmulatorComponent.Current;
-		if (!emu.IsValid()) return;
-
-		for (int i = 0; i < GbaSerialize.SlotCount; i++)
-		{
-			var path = emu.GetStatePath(i + 1);
-
-			if (!FileSystem.Data.FileExists(path))
-			{
-				ClearSlot(i);
-				continue;
-			}
-
-			var data = FileSystem.Data.ReadAllBytes(path).ToArray();
-			SlotOccupied[i] = true;
-			SlotTimestamps[i] = GbaSerialize.ReadTimestamp(data);
-
-			var screenshot = GbaSerialize.ReadScreenshot(data);
-			if (screenshot == null) continue;
-
-			if (SlotTextures[i] == null)
-			{
-				SlotTextures[i] = Texture.Create(GbaConstants.ScreenWidth, GbaConstants.ScreenHeight, ImageFormat.RGBA8888)
-					.WithDynamicUsage()
-					.WithName($"suspend-preview-{i}")
-					.Finish();
-			}
-
-			SlotTextures[i].Update(screenshot, 0, 0, GbaConstants.ScreenWidth, GbaConstants.ScreenHeight);
-		}
+		for ( int i = 0; i < count; i++ )
+			RefreshSlot( ref _slots[i], Emulator.GetStatePath( i + 1 ) );
 
 		_slotVersion++;
 	}
 
-	private void ClearSlot(int index)
+	private static void RefreshSlot( ref Slot slot, string path )
 	{
-		SlotOccupied[index] = false;
-		SlotTimestamps[index] = null;
-		SlotTextures[index]?.Dispose();
-		SlotTextures[index] = null;
-	}
+		slot.Preview?.Dispose();
+		slot = default;
+		if ( !FileSystem.Data.FileExists( path ) )
+			return;
 
-	protected override int BuildHash()
-	{
-		return HashCode.Combine(
-			IsVisible, _selectedIndex, _inSlotPanel, _highlightedSlot,
-			_input.UseGamepad, _slotVersion, _showConfirmDialog,
-			HashCode.Combine(_confirmSelection, _showSavingDialog, InNetworkedSession)
-		);
-	}
+		byte[] data = FileSystem.Data.ReadAllBytes( path ).ToArray();
+		slot.Occupied = true;
+		slot.Created = GbaSerialize.ReadTimestamp( data );
 
-	protected override void OnDestroy()
-	{
-		if (Current == this)
-			Current = null;
-
-		for (int i = 0; i < SlotTextures.Length; i++)
+		byte[] screenshot = GbaSerialize.ReadScreenshot( data );
+		if ( screenshot != null )
 		{
-			SlotTextures[i]?.Dispose();
-			SlotTextures[i] = null;
+			slot.Preview = Texture.Create( GbaConstants.ScreenWidth, GbaConstants.ScreenHeight, ImageFormat.RGBA8888 )
+				.WithName( "suspend-preview" )
+				.WithData( screenshot )
+				.Finish();
 		}
 	}
+
+	protected override int BuildHash() => HashCode.Combine(
+		HashCode.Combine( IsVisible, _items, _selectedIndex, _selectedSlot, _inSlots ),
+		HashCode.Combine( _slotVersion, _dialog, _overwrite ) );
 }

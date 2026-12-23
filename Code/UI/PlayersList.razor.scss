@@ -1,4 +1,4 @@
-@import "Styles/Theme.scss";
+@import "/UI/Styles/Theme.scss";
 
 PlayersList
 {
@@ -13,20 +13,20 @@ PlayersList
 	flex-direction: column;
 	justify-content: flex-start;
 	align-items: flex-start;
-	padding: 28px 0 0 18px;
-	gap: 18px;
+	padding: 32px 0 0 32px;
+	gap: 16px;
 
 	.player
 	{
 		flex-direction: row;
-		align-items: flex-start;
-		gap: 12px;
+		align-items: center;
+		gap: 16px;
 	}
 
 	.avatar
 	{
-		width: 48px;
-		height: 48px;
+		width: 56px;
+		height: 56px;
 		flex-shrink: 0;
 		border-radius: 100%;
 		outline: 3px solid white;
@@ -46,7 +46,7 @@ PlayersList
 	.tag
 	{
 		text-align: left;
-		font-size: 17px;
+		font-size: 22px;
 		font-weight: 600;
 		color: white;
 		text-shadow: 0 2px 5px rgba(0, 0, 0, 0.8);
@@ -56,7 +56,7 @@ PlayersList
 	{
 		display: none;
 		text-align: left;
-		font-size: 13px;
+		font-size: 20px;
 		font-weight: 400;
 		color: white;
 		text-shadow: 0 2px 5px rgba(0, 0, 0, 0.8);

@@ -31,6 +31,7 @@ public static class GbaSystem
 			new InputButton( "R", "GBA_R" ),
 			new InputButton( "L", "GBA_L" ),
 		],
+		HasLinkPort = true,
 		StateSlotCount = GbaSerialize.SlotCount,
 		LibretroPlatform = "Nintendo - Game Boy Advance",
 		ReadGameCode = ReadGameCode,

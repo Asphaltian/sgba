@@ -1,265 +1,158 @@
 @using System.Threading.Tasks
+@using Sandbox.UI
 
 @namespace Emulotl
 
-@inherits PanelComponent
+@inherits ModalPanel
 
-<root class="@(IsVisible ? "visible" : "")">
-	<div class="modal-backdrop" onclick=@CloseWithMouse />
+<root class="@RootClass">
+	<div class="dialog-shade" onclick=@HideWithMouse />
 
-	<div class="details-card">
-		@if (_game is not null)
-		{
-			<div class="details-sidebar">
-				@if (_titleArt != null)
+	<div class="dialog details">
+		<div class="details-art">
+			@if ( _titleArt != null )
+			{
+				<TextureImage Texture=@_titleArt class="details-title-screen" />
+			}
+			else if ( !_titleArtLoading )
+			{
+				<GameCover Game=@_game class="details-cover" />
+			}
+		</div>
+
+		<div class="details-main">
+			<div class="details-title">@(_info?.Name ?? _game?.DisplayTitle)</div>
+			<div class="details-list" @ref=InfoList>
+				@foreach ( InfoRow row in _rows )
 				{
-					<TextureImage Texture=@_titleArt class="details-preview" />
-				}
-				else
-				{
-					<div class="details-preview missing">
-						<div class="details-preview-icon-disc">
-							<div class="details-preview-icon">question_mark</div>
-						</div>
+					<div class="details-row">
+						<div class="details-label">@row.Label</div>
+						<div class="details-value">@row.Value</div>
 					</div>
 				}
-
-				<div class="details-tabs">
-					<div class="details-tab selected">
-						<TabRing class="details-tab-ring" />
-						<div class="details-tab-fill" />
-						<div class="details-tab-line" />
-						<div class="details-tab-label">#details.information</div>
-					</div>
-				</div>
 			</div>
-
-			<div class="details-main">
-				<div class="details-title">@Title</div>
-				<div class="info-list">
-					@foreach (var row in InfoRows)
-					{
-						<div class="info-row">
-							<div class="info-label">@row.Label</div>
-							<div class="info-value">@row.Value</div>
-						</div>
-					}
-				</div>
-			</div>
-		}
+			<ScrollFade />
+		</div>
 	</div>
 </root>
 
 @code
 {
+	private const float ScrollStep = 80f;
+
+	private readonly record struct InfoRow( string Label, string Value );
+
 	public static DetailsModal Current { get; private set; }
 
+	private Panel InfoList { get; set; }
+
 	private GameEntry _game;
-	private Texture _titleArt;
-	private GameInfo _metadata;
+	private GameInfo _info;
 	private GameHashes _hashes;
-	private readonly FocusInput _input = new();
-	private readonly record struct InfoRow(string Label, string Value);
+	private Texture _titleArt;
+	private bool _titleArtLoading;
+	private List<InfoRow> _rows = [];
 
-	public bool IsVisible => _game is not null;
-
-	private string Title => Display( _metadata?.Name, _game?.DisplayTitle );
-
-	private IEnumerable<InfoRow> InfoRows
+	protected override void OnEnabled()
 	{
-		get
-		{
-			if (_game is null) yield break;
-
-			var developer = FirstValue(_metadata?.Developer);
-			if (developer is not null) yield return new InfoRow("#details.info.developer", developer);
-
-			var publisher = FirstValue(_metadata?.Publisher);
-			if (publisher is not null) yield return new InfoRow("#details.info.publisher", publisher);
-
-			var releaseDate = FirstValue(FormatReleaseDate(_metadata));
-			if (releaseDate is not null) yield return new InfoRow("#details.info.release_date", releaseDate);
-
-			var genre = FirstValue(_metadata?.Genre);
-			if (genre is not null) yield return new InfoRow("#details.info.genre", genre);
-
-			var franchise = FirstValue(_metadata?.Franchise);
-			if (franchise is not null) yield return new InfoRow("#details.info.franchise", franchise);
-
-			var esrb = FirstValue(_metadata?.EsrbRating);
-			if (esrb is not null) yield return new InfoRow("#details.info.esrb", esrb);
-
-			var players = FirstValue(FormatPlayers(_metadata?.MaxUsers));
-			if (players is not null) yield return new InfoRow("#details.info.players", players);
-
-			var region = FirstValue(_metadata?.Region, _game.Region);
-			if (region is not null) yield return new InfoRow("#details.info.region", region);
-
-			var serial = FirstValue(_metadata?.Serial, _game.GameCode);
-			if (serial is not null) yield return new InfoRow("#details.info.serial", serial);
-
-			if (!string.IsNullOrWhiteSpace(_hashes?.Crc)) yield return new InfoRow("#details.info.crc32", FormatHash(_hashes.Crc));
-			if (!string.IsNullOrWhiteSpace(_hashes?.Sha1)) yield return new InfoRow("#details.info.sha1", FormatHash(_hashes.Sha1));
-			if (!string.IsNullOrWhiteSpace(_hashes?.Md5)) yield return new InfoRow("#details.info.md5", FormatHash(_hashes.Md5));
-		}
+		base.OnEnabled();
+		Current = this;
 	}
-
-	protected override void OnTreeFirstBuilt() => Current = this;
 
 	protected override void OnDestroy()
 	{
-		if (Current == this) Current = null;
+		if ( Current == this )
+			Current = null;
 	}
 
-	public void Open(GameEntry game, bool useGamepad = false)
+	public void Open( GameEntry game )
 	{
 		_game = game;
-		_titleArt = null;
-		_metadata = null;
+		_info = null;
 		_hashes = null;
-		_input.Begin(useGamepad);
-		Sound.Play("ui.popup.message.open");
-		StateHasChanged();
-		HomeScreen.Current?.RefreshControllerHints();
-		_ = LoadAsync(game);
+		RebuildRows();
+		if ( InfoList.IsValid() )
+			InfoList.ScrollTo( Vector2.Zero );
+		Reveal();
+		_ = LoadAsync( game );
 	}
 
-	public void Close()
+	private async Task LoadAsync( GameEntry game )
 	{
-		if (!IsVisible) return;
-		var wasGamepad = _input.UseGamepad;
-		_game = null;
-		_titleArt = null;
-		_metadata = null;
-		_input.End();
-		HomeScreen.Current?.RestoreInputMode(wasGamepad);
-		Sound.Play("ui.popup.message.close");
-		StateHasChanged();
-		HomeScreen.Current?.RefreshControllerHints();
-	}
-
-	private void CloseWithMouse()
-	{
-		_input.ForceMouseMode();
-		Close();
-	}
-
-	private async Task LoadAsync(GameEntry game)
-	{
-		var titleTask = LoadTitleArtAsync(game);
-		var metadataTask = LoadMetadataAsync(game);
-		var hashTask = LoadHashesAsync(game);
-
-		await titleTask;
-		await metadataTask;
-		await hashTask;
-	}
-
-	private async Task LoadHashesAsync(GameEntry game)
-	{
-		await Task.Yield();
-
-		var hashes = GameHasher.Compute(game);
-		if (_game != game) return;
+		GameHashes hashes = await GameHasher.ComputeAsync( game );
+		if ( _game != game )
+			return;
 
 		_hashes = hashes;
-		StateHasChanged();
+		RebuildRows();
+
+		GameInfo info = await LibretroDb.FetchAsync( game, hashes );
+		if ( _game != game )
+			return;
+
+		_info = info;
+		RebuildRows();
 	}
 
-	private async Task LoadTitleArtAsync(GameEntry game)
+	private void RebuildRows()
 	{
-		var titleArt = await Thumbnails.LoadAsync(game, ThumbType.Title);
-		if (_game != game) return;
+		var rows = new List<InfoRow>();
+		Add( "#details.info.developer", _info?.Developer );
+		Add( "#details.info.publisher", _info?.Publisher );
+		Add( "#details.info.release_date", FormatReleaseDate() );
+		Add( "#details.info.genre", _info?.Genre );
+		Add( "#details.info.franchise", _info?.Franchise );
+		Add( "#details.info.esrb", _info?.EsrbRating );
+		Add( "#details.info.players", FormatPlayers() );
+		Add( "#details.info.region", string.IsNullOrEmpty( _info?.Region ) ? _game.Region : _info.Region );
+		Add( "#details.info.serial", string.IsNullOrEmpty( _info?.Serial ) ? _game.GameCode : _info.Serial );
+		Add( "#details.info.crc32", _hashes?.Crc );
+		Add( "#details.info.sha1", _hashes?.Sha1 );
+		Add( "#details.info.md5", _hashes?.Md5 );
+		_rows = rows;
 
-		_titleArt = titleArt;
-		StateHasChanged();
+		void Add( string label, string value )
+		{
+			if ( !string.IsNullOrWhiteSpace( value ) )
+				rows.Add( new InfoRow( label, value ) );
+		}
 	}
 
-	private async Task LoadMetadataAsync(GameEntry game)
+	private string FormatReleaseDate()
 	{
-		try
-		{
-			var metadata = await LibretroDb.FetchAsync(game);
-			if (_game == game)
-			{
-				_metadata = metadata;
-				StateHasChanged();
-			}
-		}
-		catch (Exception ex)
-		{
-			Log.Warning($"[Emulotl] Failed to load Libretro metadata for {game.DisplayTitle}: {ex.Message}");
-		}
+		if ( string.IsNullOrEmpty( _info?.ReleaseYear ) || string.IsNullOrEmpty( _info.ReleaseMonth ) )
+			return _info?.ReleaseYear;
+
+		return $"{_info.ReleaseYear}-{_info.ReleaseMonth.PadLeft( 2, '0' )}";
+	}
+
+	private string FormatPlayers()
+	{
+		string users = _info?.MaxUsers;
+		if ( string.IsNullOrEmpty( users ) )
+			return null;
+
+		return users == "1"
+			? Game.Language.GetPhrase( "details.players.one" )
+			: Game.Language.GetPhrase( "details.players.many", new() { { "count", users } } );
 	}
 
 	protected override void OnUpdate()
 	{
-		if (!IsVisible) return;
-		if (new Game.Overlay().IsOpen) return;
+		if ( IsVisible )
+			_titleArt = Thumbnails.Get( _game, ThumbType.Title, out _titleArtLoading );
 
-		var wasGamepad = _input.UseGamepad;
-		_input.Tick();
-		if (wasGamepad != _input.UseGamepad)
-		{
-			HomeScreen.Current?.RestoreInputMode(_input.UseGamepad);
-			StateHasChanged();
-			HomeScreen.Current?.RefreshControllerHints();
-		}
-
-		if (Input.Pressed("UI_Back"))
-		{
-			_input.ForceGamepadMode();
-			Close();
-		}
+		base.OnUpdate();
 	}
 
-	private static string Display(params string[] values)
+	protected override void OnNavigate( FocusInput.NavTriggers nav )
 	{
-		return FirstValue(values) ?? "-";
+		if ( !InfoList.IsValid() || !(nav.Up || nav.Down) )
+			return;
+
+		float target = InfoList.ScrollOffset.y + (nav.Down ? ScrollStep : -ScrollStep) * InfoList.ScaleToScreen;
+		InfoList.ScrollTo( new Vector2( 0f, target ) );
 	}
 
-	private static string FirstValue(params string[] values)
-	{
-		foreach (var value in values)
-		{
-			if (!string.IsNullOrWhiteSpace(value)) return value;
-		}
-
-		return null;
-	}
-
-	private static string FormatReleaseDate(GameInfo metadata)
-	{
-		if (metadata is null || string.IsNullOrWhiteSpace(metadata.ReleaseYear)) return string.Empty;
-
-		var value = metadata.ReleaseYear;
-		if (!string.IsNullOrWhiteSpace(metadata.ReleaseMonth))
-			value += "-" + metadata.ReleaseMonth.PadLeft(2, '0');
-
-		return value;
-	}
-
-	private static string FormatHash(string value)
-	{
-		if (string.IsNullOrWhiteSpace(value)) return string.Empty;
-		return value.ToUpperInvariant();
-	}
-
-	private static string FormatPlayers(string users)
-	{
-		if (string.IsNullOrWhiteSpace(users)) return string.Empty;
-		return users == "1" ? Game.Language.GetPhrase("details.players.one") : Game.Language.GetPhrase("details.players.many", new() { { "count", users } });
-	}
-
-	protected override int BuildHash()
-	{
-		var hash = new HashCode();
-		hash.Add(IsVisible);
-		hash.Add(_game?.Path);
-		hash.Add(_titleArt);
-		hash.Add(_metadata);
-		hash.Add(_hashes);
-		hash.Add(_input.UseGamepad);
-		return hash.ToHashCode();
-	}
+	protected override int BuildHash() => HashCode.Combine( IsVisible, _game, _rows, _titleArt, _titleArtLoading );
 }

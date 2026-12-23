@@ -5,17 +5,8 @@
 @inherits Panel
 
 <root class="@RootClass" style="@PositionStyle" onclick=@(() => OnActivate?.Invoke())>
-	<SelectionRing Active=@Selected StrokeWidth=@RingStrokeWidth CornerRadius=@RingCornerRadius Gap=@RingGap Outset=@true class="all-card-ring" />
-	@if (Cover != null)
-	{
-		<TextureImage Texture=@Cover class="all-card-face has-cover" />
-	}
-	else
-	{
-		<div class="all-card-face is-missing">
-			<MissingCover />
-		</div>
-	}
+	<SelectionRing Active=@Selected Gap=@(4f) />
+	<GameCover Game=@Game class="all-card-face" />
 	@if (Selected)
 	{
 		<div class="@TitleClass" style="@TitleStyle">
@@ -37,7 +28,6 @@
 @code
 {
 	[Parameter] public GameEntry Game { get; set; }
-	[Parameter] public Texture Cover { get; set; }
 	[Parameter] public bool Selected { get; set; }
 	[Parameter] public string PositionStyle { get; set; }
 	[Parameter] public float CardLeft { get; set; }
@@ -58,9 +48,6 @@
 	private const int TitleFontWeight = 400;
 	private const string TitleFontName = "Poppins";
 	private static readonly Color TitleColor = new( 0.12f, 0.46f, 0.68f, 1f );
-	private const float RingStrokeWidth = 8f;
-	private const float RingCornerRadius = 14f;
-	private const float RingGap = 4f;
 
 	private string Title => Game?.DisplayTitle;
 	private string RootClass => "all-card" + (Selected ? " selected" : "");
@@ -116,5 +103,5 @@
 		}
 	}
 
-	protected override int BuildHash() => HashCode.Combine( Game?.Path, Cover, Selected, ShowTitleOnTop, CardLeft, CardWidth, GridWidth, (int)(Scale * 1000f) );
+	protected override int BuildHash() => HashCode.Combine( Game?.Path, Selected, ShowTitleOnTop, CardLeft, CardWidth, GridWidth, (int)(Scale * 1000f) );
 }

@@ -5,24 +5,49 @@
 @inherits Panel
 
 <root class="home-backdrop">
-	<div class="home-backdrop-fallback" />
-	@if (Previous != null)
-	{
-		<TextureImage @key=@Previous Texture=@Previous class="home-backdrop-image previous" style=@($"opacity: {PreviousOpacity};") />
-	}
-	@if (Current != null)
-	{
-		<TextureImage @key=@Current Texture=@Current class="home-backdrop-image current" />
-	}
-	<div class="home-backdrop-soften" />
-	<div class="home-vignette" />
+	<div class="home-backdrop-layers" @ref=LayerContainer />
+	<div class="home-backdrop-shade" />
 </root>
 
 @code
 {
-	[Parameter] public Texture Current { get; set; }
-	[Parameter] public Texture Previous { get; set; }
-	[Parameter] public float PreviousOpacity { get; set; }
+	[Parameter] public GameEntry Game { get; set; }
 
-	protected override int BuildHash() => HashCode.Combine( Current, Previous, PreviousOpacity );
+	private Panel LayerContainer { get; set; }
+
+	private readonly List<BackdropLayer> _layers = [];
+	private bool _started;
+
+	public override void Tick()
+	{
+		base.Tick();
+
+		if ( !LayerContainer.IsValid() )
+			return;
+
+		Texture art = Thumbnails.Get( Game, ThumbType.Snap, out bool loading );
+		if ( art == null && !loading )
+			art = Thumbnails.Get( Game, ThumbType.BoxArt, out loading );
+
+		Texture shown = _layers.Count > 0 ? _layers[^1].Texture : null;
+		if ( art != shown && (art != null || !loading) )
+		{
+			var layer = new BackdropLayer( art, _started );
+			LayerContainer.AddChild( layer );
+			_layers.Add( layer );
+		}
+
+		_started = true;
+
+		foreach ( BackdropLayer layer in _layers )
+			layer.Advance();
+
+		while ( _layers.Count > 1 && _layers[1].IsOpaque )
+		{
+			_layers[0].Delete( true );
+			_layers.RemoveAt( 0 );
+		}
+	}
+
+	protected override int BuildHash() => 0;
 }
