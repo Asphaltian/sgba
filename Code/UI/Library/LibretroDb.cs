@@ -39,6 +39,8 @@ internal static class LibretroDb
 			_byTitle.TryAdd( NormalizeTitle( release.Name ), release );
 		}
 
+		public bool Contains( string crc ) => _byCrc.ContainsKey( crc );
+
 		public Release Find( string crc, params ReadOnlySpan<string> titles )
 		{
 			if ( !string.IsNullOrEmpty( crc ) && _byCrc.TryGetValue( crc, out Release release ) )
@@ -86,6 +88,12 @@ internal static class LibretroDb
 			await franchise,
 			await esrbRating,
 			await maxUsers );
+	}
+
+	public static async Task<bool> IsOriginalAsync( GameEntry game, GameHashes hashes )
+	{
+		Dat noIntro = await GetDatAsync( SystemRegistry.ById( game.SystemId ).LibretroPlatform, NoIntro, null );
+		return noIntro is null || noIntro.Contains( hashes.Crc );
 	}
 
 	private static async Task<string> GetValueAsync( string platform, string folder, string property, GameEntry game, Release known, string crc )

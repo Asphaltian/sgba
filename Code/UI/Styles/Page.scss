@@ -10,20 +10,46 @@
 	opacity: 0;
 	pointer-events: none;
 	background-color: $surface;
-	font-family: Poppins;
+	font-family: $font;
 	color: $text;
 	z-index: 20;
 	filter-tint: rgba( 255, 255, 255, 0 );
-	transition: filter-tint 0.16s ease-out, opacity 0s linear 0.16s;
+	transition: filter-tint 0.12s ease-out 0.08s, opacity 0s linear 0.2s;
+
+	.page-title, .page-rule, .page-divider
+	{
+		opacity: 0;
+		transition: opacity 0.08s ease-out;
+	}
+
+	.page-body
+	{
+		transform: translateY( 24px );
+		opacity: 0;
+		transition: opacity 0.08s ease-out, transform 0s linear 0.12s;
+	}
 
 	&.visible
 	{
 		opacity: 1;
 		pointer-events: all;
 		filter-tint: #ffffff;
-		transition: filter-tint 0.2s ease-out, opacity 0s linear 0s;
+		transition: filter-tint 0.1s ease-out, opacity 0s linear 0s;
 
-		.page-body { transform: translateY( 0 ); }
+		.page-title, .page-rule, .page-divider
+		{
+			opacity: 1;
+			transition: opacity 0.12s ease-out 0.09s;
+		}
+
+		.page-body
+		{
+			transform: translateY( 0 );
+			opacity: 1;
+			transition: opacity 0.12s ease-out 0.09s, transform 0.28s cubic-bezier( 0.16, 1, 0.3, 1 ) 0.09s;
+		}
+
+		&.busy { pointer-events: none; }
 	}
 }
 
@@ -34,7 +60,7 @@
 	top: 0;
 	height: 78px;
 	align-items: center;
-	font-size: 32px;
+	font-size: 36px;
 	font-weight: 500;
 	color: $text;
 }
@@ -52,6 +78,16 @@
 	&.bottom { bottom: 96px; }
 }
 
+.page-divider
+{
+	position: absolute;
+	left: 533px;
+	top: 79px;
+	bottom: 97px;
+	width: 1px;
+	background-color: $rule;
+}
+
 .page-body
 {
 	position: absolute;
@@ -59,6 +95,4 @@
 	right: 54px;
 	top: 79px;
 	bottom: 97px;
-	transform: translateY( 24px );
-	transition: transform 0.25s cubic-bezier( 0.16, 1, 0.3, 1 );
 }

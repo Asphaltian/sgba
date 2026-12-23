@@ -10,8 +10,14 @@
 	<div class="page-body settings-body">
 		<div class="settings-section">
 			<div class="settings-heading">#settings.screen</div>
-			<ListRow IsToggle=@true Label="#settings.classicfeel" Detail="#settings.classicfeel.detail" Focused=@(_selected == ClassicFeelRow) On=@GamePreferences.ReproduceClassicFeel Hovered=@(() => Hover( ClassicFeelRow )) Clicked=@(() => Toggle( ClassicFeelRow )) />
-			<ListRow IsToggle=@true Label="#settings.smallscreen" Detail="#settings.smallscreen.detail" Focused=@(_selected == SmallScreenRow) On=@GamePreferences.DisplayWithSmallScreen Hovered=@(() => Hover( SmallScreenRow )) Clicked=@(() => Toggle( SmallScreenRow )) />
+			<ListRow IsToggle=@true Label="#settings.classicfeel" Detail="#settings.classicfeel.detail" Focused=@(_selected == ClassicFeelRow) On=@GamePreferences.ReproduceClassicFeel Hovered=@(() => Hover( ClassicFeelRow )) Clicked=@(() => Activate( ClassicFeelRow )) />
+			<ListRow IsToggle=@true Label="#settings.smallscreen" Detail="#settings.smallscreen.detail" Focused=@(_selected == SmallScreenRow) On=@GamePreferences.DisplayWithSmallScreen Hovered=@(() => Hover( SmallScreenRow )) Clicked=@(() => Activate( SmallScreenRow )) />
+		</div>
+
+		<div class="settings-section">
+			<div class="settings-heading">#settings.support</div>
+			<ListRow Label="Discord" Value=@DiscordAddress Focused=@(_selected == DiscordRow) Hovered=@(() => Hover( DiscordRow )) Clicked=@(() => Activate( DiscordRow )) />
+			<ListRow Label="GitHub" Value=@GitHubAddress Focused=@(_selected == GitHubRow) Hovered=@(() => Hover( GitHubRow )) Clicked=@(() => Activate( GitHubRow )) />
 		</div>
 	</div>
 </root>
@@ -20,10 +26,15 @@
 {
 	private const int ClassicFeelRow = 0;
 	private const int SmallScreenRow = 1;
+	private const int DiscordRow = 2;
+	private const int GitHubRow = 3;
+
+	private const string DiscordAddress = "discord.gg/rbCJdZjewf";
+	private const string GitHubAddress = "github.com/Asphaltian/sgba";
 
 	public static SettingsModal Current { get; private set; }
 
-	protected override string RootName => "page-root";
+	protected override bool IsPage => true;
 
 	private int _selected;
 
@@ -51,26 +62,46 @@
 		_selected = row;
 	}
 
-	private void Toggle( int row )
+	private void Activate( int row )
 	{
-		Sound.Play( "ui.button.press" );
-		if ( row == ClassicFeelRow )
-			GamePreferences.SetReproduceClassicFeel( !GamePreferences.ReproduceClassicFeel );
-		else
-			GamePreferences.DisplayWithSmallScreen = !GamePreferences.DisplayWithSmallScreen;
+		switch ( row )
+		{
+			case ClassicFeelRow:
+				GamePreferences.SetReproduceClassicFeel( !GamePreferences.ReproduceClassicFeel );
+				PlayToggle( GamePreferences.ReproduceClassicFeel );
+				break;
+			case SmallScreenRow:
+				GamePreferences.DisplayWithSmallScreen = !GamePreferences.DisplayWithSmallScreen;
+				PlayToggle( GamePreferences.DisplayWithSmallScreen );
+				break;
+			case DiscordRow:
+				OpenLink( DiscordAddress );
+				break;
+			case GitHubRow:
+				OpenLink( GitHubAddress );
+				break;
+		}
+	}
+
+	private static void PlayToggle( bool on ) => Sound.Play( on ? UiSound.ToggleOn : UiSound.ToggleOff );
+
+	private static void OpenLink( string address )
+	{
+		Sound.Play( UiSound.Press );
+		Game.Overlay.OpenUrl( $"https://{address}" );
 	}
 
 	protected override void OnNavigate( FocusInput.NavTriggers nav )
 	{
-		int next = nav.Up ? ClassicFeelRow : nav.Down ? SmallScreenRow : _selected;
+		int next = (_selected + (nav.Down ? 1 : 0) - (nav.Up ? 1 : 0)).Clamp( ClassicFeelRow, GitHubRow );
 		if ( next == _selected )
 			return;
 
 		_selected = next;
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 	}
 
-	protected override void OnAccept() => Toggle( _selected );
+	protected override void OnAccept() => Activate( _selected );
 
 	protected override int BuildHash() => HashCode.Combine( IsVisible, _selected, GamePreferences.ReproduceClassicFeel, GamePreferences.DisplayWithSmallScreen );
 }

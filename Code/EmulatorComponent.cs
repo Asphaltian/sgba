@@ -66,7 +66,7 @@ public sealed partial class EmulatorComponent : Component
 		SetRom( launch.Rom );
 		_initCoreOnUpdate = true;
 		if ( launch.Visibility is { } visibility )
-			NetworkManager.Current?.Host( launch.Rom, visibility );
+			_ = NetworkManager.Current?.HostAsync( launch.Rom, visibility );
 	}
 
 	private void SetRom( GameEntry rom )
@@ -294,14 +294,16 @@ public sealed partial class EmulatorComponent : Component
 				return;
 			}
 
-			if ( _appliedReproduceClassicFeel != GamePreferences.ReproduceClassicFeel )
-			{
-				_clientVideo?.SetReproduceClassicFeel( GamePreferences.ReproduceClassicFeel );
-				_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
-			}
-
+			ApplyClientDisplaySettings();
 			PollInput();
 			TickLinkedClient();
+			RestoreAudioStreamIfNeeded();
+			return;
+		}
+
+		if ( _spectating )
+		{
+			ApplyClientDisplaySettings();
 			RestoreAudioStreamIfNeeded();
 			return;
 		}
@@ -506,11 +508,14 @@ public sealed partial class EmulatorComponent : Component
 			return;
 		}
 
-		if ( _linkedClient )
+		if ( _linkedClient || _spectating )
 		{
 			PresentClientVideo();
 			return;
 		}
+
+		if ( Core is { Screens.Count: > 0 } core )
+			CaptureSpectatorVideo( core.Screens[0] );
 
 		WaitForPostedCoreFrame();
 		UploadPendingVideoFrame();
@@ -545,6 +550,7 @@ public sealed partial class EmulatorComponent : Component
 			if ( _audioStream != null && frame.AudioSamples > 0 && _audioStream.QueuedSampleCount <= highWater )
 				_audioStream.WriteData( frame.Audio.AsSpan( 0, frame.AudioSamples * channels ) );
 
+			SendSpectatorAudio( frame.Audio, frame.AudioSamples );
 			coreThread.Sync.ConsumeAudio( frame.AudioSamples );
 
 			if ( frame.SaveData != null )
@@ -571,7 +577,10 @@ public sealed partial class EmulatorComponent : Component
 		}
 
 		if ( uploaded )
+		{
 			_videoFramePending = false;
+			_spectatorCapturePending = true;
+		}
 	}
 
 	private void PollInput()

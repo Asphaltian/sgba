@@ -1,6 +1,10 @@
 @import "/UI/Styles/Page.scss";
 
-.settings-body { justify-content: center; }
+.settings-body
+{
+	flex-direction: column;
+	align-items: center;
+}
 
 .settings-section
 {
@@ -12,7 +16,8 @@
 .settings-heading
 {
 	padding: 0 24px 16px 24px;
-	font-size: 24px;
+	font-size: 26px;
+	border-bottom: 1px solid $rule;
 	font-weight: 600;
 	color: $text;
 }

@@ -9,8 +9,11 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 {
 	public const int MaxWirelessPlayers = 5;
 	public const int MaxLinkPlayers = 4;
+	public const int MaxSpectators = 4;
 
 	private const int BroadcastClientId = 0xFFFF;
+	private const int SpectatorClientId = 0xFFFE;
+	private const float SpectatorLeaveTimeoutSeconds = 2f;
 
 	public static NetworkManager Current { get; private set; }
 
@@ -19,10 +22,14 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 	public string GameTitle { get; private set; }
 	public string GameSha1 { get; private set; }
 	public string GameCode { get; private set; }
+	public bool IsOriginalGame { get; private set; }
 
 	public int PlayerCap => CapFor( Mode );
 	public IReadOnlyList<SessionPlayer> Players => _roster.Players;
 	public SessionPlayer LocalPlayer => _roster.LocalPlayer;
+	public IReadOnlyList<SessionPlayer> Spectators => _roster.Spectators;
+	public bool IsSpectator => _roster.IsLocalSpectator;
+	public bool HasSpectators => IsHost && _roster.Spectators.Count > 0;
 
 	public bool IsActive => State != SessionState.Solo;
 	public bool IsHost => Networking.IsHost && IsActive;
@@ -37,7 +44,10 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 	private readonly ConcurrentQueue<(int Slot, byte[] Payload)> _outbox = new();
 	private WirelessAdapterMode _wireless;
 	private GameEntry _publishedRom;
+	private GameEntry _joinedGame;
 	private bool _joinedGameRequested;
+	private bool _isSeated;
+	private bool _isStandInHost;
 	private bool _hostChanged;
 
 	private INetMode ActiveMode => Mode == SessionMode.LinkCable ? Link : _wireless;
@@ -60,7 +70,10 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 		if ( _hostChanged )
 		{
 			_hostChanged = false;
-			ActiveMode.OnHostChanged();
+			if ( IsSpectator )
+				StopSpectating();
+			else
+				ActiveMode.OnHostChanged();
 		}
 
 		PublishSession();
@@ -73,7 +86,7 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 			Current = null;
 	}
 
-	private static int CapFor( SessionMode mode ) => mode == SessionMode.LinkCable ? MaxLinkPlayers : MaxWirelessPlayers;
+	public static int CapFor( SessionMode mode ) => mode == SessionMode.LinkCable ? MaxLinkPlayers : MaxWirelessPlayers;
 
 	private void EnterSession()
 	{
@@ -85,21 +98,20 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 		}
 
 		State = SessionState.Joined;
-		ApplySession(
-			Networking.GetData( LobbyDataKeys.GameTitle ),
-			Networking.GetData( LobbyDataKeys.GameSha1 ),
-			Networking.GetData( LobbyDataKeys.GameCode ),
-			LobbyMetadata.ParseMode( Networking.GetData( LobbyDataKeys.Mode ) ) );
 	}
 
-	public void Host( GameEntry rom, SessionVisibility visibility )
+	public async Task HostAsync( GameEntry rom, SessionVisibility visibility )
 	{
 		if ( IsActive || rom is null )
 			return;
 
+		SessionMode mode = GameLibrary.DetectMode( rom.GameCode, await GameLibrary.IsOriginalAsync( rom ) );
+		if ( !this.IsValid() || IsActive )
+			return;
+
 		Networking.CreateLobby( new LobbyConfig
 		{
-			MaxPlayers = CapFor( GameLibrary.DetectMode( rom.GameCode ) ),
+			MaxPlayers = CapFor( mode ) + MaxSpectators,
 			Name = rom.DisplayTitle,
 			Privacy = ToLobbyPrivacy( visibility ),
 			Hidden = visibility == SessionVisibility.InviteOnly,
@@ -120,9 +132,43 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 		GameTitle = null;
 		GameSha1 = null;
 		GameCode = null;
+		IsOriginalGame = false;
 		_publishedRom = null;
+		_joinedGame = null;
 		_joinedGameRequested = false;
+		_isSeated = false;
+		_isStandInHost = false;
 		_hostChanged = false;
+	}
+
+	private void StopSpectating()
+	{
+		Leave();
+		Emulator?.Fail( "#error.host_left" );
+	}
+
+	public void DismissSpectators()
+	{
+		if ( !HasSpectators )
+			return;
+
+		using ( Rpc.FilterInclude( _roster.SpectatorConnections ) )
+			RpcDismissSpectators();
+	}
+
+	[Rpc.Broadcast( NetFlags.Reliable | NetFlags.SendImmediate | NetFlags.HostOnly )]
+	private void RpcDismissSpectators()
+	{
+		_hostChanged = true;
+	}
+
+	public async Task ReturnToMenuAsync()
+	{
+		RealTimeUntil timeout = SpectatorLeaveTimeoutSeconds;
+		while ( HasSpectators && !timeout )
+			await Task.Frame();
+
+		Game.ReturnToMenu();
 	}
 
 	private void PublishSession()
@@ -138,24 +184,26 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 		GameTitle = rom.DisplayTitle;
 		GameCode = rom.GameCode;
 		GameSha1 = null;
-		Mode = GameLibrary.DetectMode( rom.GameCode );
-		CommitRoster();
 		_ = PublishSessionAsync( rom );
 	}
 
 	private async Task PublishSessionAsync( GameEntry rom )
 	{
 		GameHashes hashes = await GameHasher.ComputeAsync( rom );
+		bool isOriginal = await GameLibrary.IsOriginalAsync( rom );
 		if ( !this.IsValid() || !IsHost || rom != _publishedRom || hashes is null )
 			return;
 
 		GameSha1 = hashes.Sha1;
+		IsOriginalGame = isOriginal;
+		Mode = GameLibrary.DetectMode( rom.GameCode, isOriginal );
+		CommitRoster();
 		Networking.SetData( LobbyDataKeys.GameTitle, GameTitle );
 		Networking.SetData( LobbyDataKeys.GameCode, GameCode );
 		Networking.SetData( LobbyDataKeys.GameSha1, GameSha1 );
 		Networking.SetData( LobbyDataKeys.Mode, ((int)Mode).ToString() );
 		Networking.SetData( LobbyDataKeys.HostName, Connection.Local.DisplayName );
-		RpcSyncSession( GameTitle, GameSha1, GameCode, (int)Mode );
+		RpcSyncSession( GameTitle, GameSha1, GameCode, IsOriginalGame, (int)Mode );
 	}
 
 	bool INetworkListener.AcceptConnection( Connection channel, ref string reason )
@@ -163,13 +211,19 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 		if ( channel == Connection.Local )
 			return true;
 
+		if ( _isStandInHost )
+		{
+			reason = Game.Language.GetPhrase( "error.host_left" );
+			return false;
+		}
+
 		if ( Emulator?.Profile is { HasLinkPort: false } )
 		{
 			reason = Game.Language.GetPhrase( "error.no_netplay" );
 			return false;
 		}
 
-		if ( _roster.PlayerCount >= PlayerCap )
+		if ( _roster.PlayerCount + _roster.Spectators.Count >= PlayerCap + MaxSpectators )
 		{
 			reason = Game.Language.GetPhrase( "error.session_full" );
 			return false;
@@ -180,19 +234,11 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 
 	void INetworkListener.OnActive( Connection connection )
 	{
-		if ( !Networking.IsHost )
+		if ( !Networking.IsHost || connection == Connection.Local || GameSha1 is null )
 			return;
 
-		_roster.AssignSlot( connection, PlayerCap );
-
-		if ( connection != Connection.Local && GameSha1 is not null )
-		{
-			using ( Rpc.FilterInclude( connection ) )
-				RpcSyncSession( GameTitle, GameSha1, GameCode, (int)Mode );
-		}
-
-		CommitRoster();
-		ActiveMode.OnPeerJoined( connection );
+		using ( Rpc.FilterInclude( connection ) )
+			RpcSyncSession( GameTitle, GameSha1, GameCode, IsOriginalGame, (int)Mode );
 	}
 
 	void INetworkListener.OnDisconnected( Connection connection )
@@ -209,18 +255,26 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 
 	void INetworkListener.OnBecameHost( Connection previousHost )
 	{
+		if ( IsSpectator )
+		{
+			_isStandInHost = true;
+			Emulator?.Fail( "#error.host_left" );
+			return;
+		}
+
 		State = SessionState.Hosting;
 		_publishedRom = null;
 
 		ActiveMode.OnBecameHost();
 
+		HashSet<Guid> spectators = [.. _roster.Spectators.Select( spectator => spectator.Id )];
 		_roster.Clear();
 		_roster.AssignSlot( Connection.Local, PlayerCap );
 		if ( Mode == SessionMode.WirelessAdapter )
 		{
 			foreach ( Connection connection in Connection.All )
 			{
-				if ( connection != previousHost )
+				if ( connection != previousHost && !spectators.Contains( connection.Id ) )
 					_roster.AssignSlot( connection, PlayerCap );
 			}
 		}
@@ -237,11 +291,12 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 
 	internal void CommitRoster()
 	{
-		if ( !Networking.IsHost )
+		if ( !Networking.IsHost || _isStandInHost )
 			return;
 
 		_roster.EnsureLocal( PlayerCap );
 		_roster.RebuildLocalView();
+		Networking.SetData( LobbyDataKeys.PlayerCount, _roster.PlayerCount.ToString() );
 		RpcSyncRoster( _roster.Serialize() );
 	}
 
@@ -252,10 +307,11 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 			return;
 
 		_roster.Apply( payload );
+		TakeSeat();
 	}
 
 	[Rpc.Broadcast( NetFlags.Reliable | NetFlags.SendImmediate )]
-	private void RpcSyncSession( string gameTitle, string gameSha1, string gameCode, int mode )
+	private void RpcSyncSession( string gameTitle, string gameSha1, string gameCode, bool isOriginal, int mode )
 	{
 		if ( Networking.IsHost )
 			return;
@@ -263,18 +319,11 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 		if ( State == SessionState.Solo )
 			State = SessionState.Joined;
 
-		ApplySession( gameTitle, gameSha1, gameCode, (SessionMode)mode );
-	}
-
-	private void ApplySession( string gameTitle, string gameSha1, string gameCode, SessionMode mode )
-	{
-		if ( string.IsNullOrEmpty( gameSha1 ) )
-			return;
-
 		GameTitle = gameTitle;
 		GameSha1 = gameSha1;
 		GameCode = gameCode;
-		Mode = mode;
+		IsOriginalGame = isOriginal;
+		Mode = (SessionMode)mode;
 
 		if ( _joinedGameRequested )
 			return;
@@ -285,26 +334,43 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 
 	private async Task LoadJoinedGameAsync()
 	{
-		GameEntry match = await GameLibrary.FindMatchAsync( GameSha1, GameCode );
-		if ( !this.IsValid() || !IsClient )
-			return;
+		_joinedGame = await GameLibrary.FindMatchAsync( GameSha1, GameCode, IsOriginalGame );
+		if ( this.IsValid() && IsClient )
+			RpcRequestSeat( _joinedGame is not null );
+	}
 
-		EmulatorComponent emulator = Emulator;
-		if ( !emulator.IsValid() )
-			return;
-
-		if ( match is null )
+	[Rpc.Host( NetFlags.Reliable | NetFlags.SendImmediate )]
+	private void RpcRequestSeat( bool hasGame )
+	{
+		Connection caller = Rpc.Caller;
+		int slot = hasGame ? _roster.AssignSlot( caller, PlayerCap ) : -1;
+		if ( slot < 0 && !_roster.AddSpectator( caller, MaxSpectators ) )
 		{
-			Log.Warning( $"[Emulotl] No match in the library for '{GameTitle}' ({GameCode}, {GameSha1})" );
-			Leave();
-			emulator.Fail( "#error.missing_rom" );
+			caller.Kick( Game.Language.GetPhrase( "error.session_full" ) );
 			return;
 		}
 
-		if ( Mode == SessionMode.LinkCable )
-			emulator.PrepareLinkedClient( match );
+		CommitRoster();
+		if ( slot >= 0 )
+			ActiveMode.OnPeerJoined( caller );
+	}
+
+	private void TakeSeat()
+	{
+		EmulatorComponent emulator = Emulator;
+		if ( _isSeated || !emulator.IsValid() )
+			return;
+
+		if ( IsSpectator )
+			emulator.BeginSpectating();
+		else if ( LocalPlayer is null )
+			return;
+		else if ( Mode == SessionMode.LinkCable )
+			emulator.PrepareLinkedClient( _joinedGame );
 		else
-			emulator.Restart( match );
+			emulator.Restart( _joinedGame );
+
+		_isSeated = true;
 	}
 
 	internal void BeginGame() => RpcBeginGame();
@@ -341,10 +407,23 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 		_outbox.Enqueue( (clientId, payload) );
 	}
 
+	internal void SendToSpectators( LinkCableAvPacket packet )
+	{
+		if ( HasSpectators )
+			_outbox.Enqueue( (SpectatorClientId, packet.Serialize()) );
+	}
+
 	private void DispatchSend( int slot, byte[] payload )
 	{
 		if ( !Networking.IsActive )
 			return;
+
+		if ( slot == SpectatorClientId )
+		{
+			using ( Rpc.FilterInclude( _roster.SpectatorConnections ) )
+				RpcReceiveSpectatorAv( payload );
+			return;
+		}
 
 		bool isAv = Mode == SessionMode.LinkCable && payload[0] == (byte)LinkCablePacketType.Av;
 
@@ -380,6 +459,13 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 	private void RpcReceiveAv( byte[] payload )
 	{
 		HandleReceive( payload );
+	}
+
+	[Rpc.Broadcast( NetFlags.UnreliableNoDelay | NetFlags.HostOnly )]
+	private void RpcReceiveSpectatorAv( byte[] payload )
+	{
+		if ( IsSpectator && LinkCableAvPacket.TryParse( payload, payload.Length, out LinkCableAvPacket packet ) )
+			Emulator?.OnSpectatorAvPacket( packet );
 	}
 
 	private void HandleReceive( byte[] payload )

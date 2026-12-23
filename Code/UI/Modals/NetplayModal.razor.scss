@@ -1,16 +1,6 @@
 @import "/UI/Styles/Page.scss";
 @import "/UI/Styles/Dialog.scss";
 
-.netplay-divider
-{
-	position: absolute;
-	left: 533px;
-	top: 79px;
-	bottom: 97px;
-	width: 1px;
-	background-color: $rule;
-}
-
 .netplay-tabs
 {
 	width: 480px;
@@ -28,7 +18,7 @@
 	align-items: center;
 	padding: 0 24px;
 	border-radius: 12px;
-	font-size: 28px;
+	font-size: 32px;
 	color: $text;
 	cursor: pointer;
 	transition: background-color 0.12s ease-out;
@@ -64,7 +54,7 @@
 	flex-grow: 1;
 	align-items: center;
 	justify-content: center;
-	font-size: 28px;
+	font-size: 32px;
 	color: $text-secondary;
 	text-align: center;
 }

@@ -9,7 +9,7 @@
 
 @code
 {
-	private const float FadeSeconds = 0.25f;
+	private const float FadeSeconds = 0.2f;
 	private const float MaxStep = 1f / 30f;
 
 	private static SceneFade Current { get; set; }
@@ -17,18 +17,20 @@
 	public static bool IsLeaving => Current?._change is not null;
 
 	private Action _change;
+	private RealTimeUntil _fadeStart;
 	private float _cover = 1f;
 	private bool _changed;
 
 	private static bool IsSceneReady => !LoadingScreen.IsVisible
 		&& (EmulatorComponent.Current is not { } emulator || emulator.IsReady || emulator.ErrorMessage != null);
 
-	public static void Leave( Action change )
+	public static void Leave( Action change, float delay = 0f )
 	{
 		if ( IsLeaving )
 			return;
 
 		Current._change = change;
+		Current._fadeStart = delay;
 	}
 
 	protected override void OnEnabled()
@@ -56,7 +58,7 @@
 			return;
 		}
 
-		if ( _change is null && !IsSceneReady )
+		if ( _change is null ? !IsSceneReady : !_fadeStart )
 			return;
 
 		float step = MathF.Min( RealTime.Delta, MaxStep ) / FadeSeconds;

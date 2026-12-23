@@ -1,16 +1,18 @@
+@using System.Threading.Tasks
+
 @namespace Emulotl
 
 @inherits PanelComponent
 
-<root>
+<root class="@(IsBusy ? "busy" : "")">
 	<HomeBackdrop Game=@HomeGame />
 
 	<div class="profile-avatar" style="background-image: url( avatar:@Connection.Local.SteamId )" />
 	<HomeClock />
 
-	<HomeCarousel Items=@_carouselItems Title=@HomeTitle SelectedIndex=@_selectedIndex NavFocused=@_navFocused Blocked=@ModalOpen OnActivate=@((int index) => ActivateCarouselItem( index )) />
+	<HomeCarousel Items=@_carouselItems Title=@HomeTitle SelectedIndex=@_selectedIndex NavFocused=@_navFocused Launching=@(_launching && !_allSoftwareOpen) ViewMorePressed=@(_pressedButton == ButtonViewMore) Blocked=@ModalOpen OnActivate=@((int index) => ActivateCarouselItem( index )) />
 
-	<HomeNavPill Items=@NavItems SelectedIndex=@(_navFocused ? _navSelection : -1) Blocked=@ModalOpen OnActivate=@((int index) => ActivateNavItemWithMouse( index )) />
+	<HomeNavPill Items=@NavItems SelectedIndex=@(_navFocused ? _navSelection : -1) PressedIndex=@_pressedButton Blocked=@ModalOpen OnActivate=@((int index) => ActivateNavItemWithMouse( index )) />
 
 	@if ( _allSoftwareOpen )
 	{
@@ -27,6 +29,7 @@
 						<AllSoftwareCard @key=@item.Game.Path
 							Game=@item.Game
 							Selected=@(_allSoftwareSelection == index)
+							Launching=@(_launching && _allSoftwareSelection == index)
 							PositionStyle=@AllSoftwareGridItemStyle( item.Row, item.Column )
 							CardLeft=@(item.Column * (AllSoftwareCardWidth + AllSoftwareColumnGap))
 							CardWidth=@AllSoftwareCardWidth
@@ -59,12 +62,16 @@
 	private const int NavNetplay = 0;
 	private const int NavControls = 1;
 	private const int NavSettings = 2;
+	private const int ButtonViewMore = 3;
+	private const float ButtonPressSeconds = 0.36f;
+	private const float ButtonReleaseSeconds = 0.3f;
+	private const float LaunchSeconds = 0.66f;
 
 	private static readonly NavItem[] NavItems =
 	[
-		new( "group", "orange", "#nav.netplay" ),
-		new( "sports_esports", "blue", "#nav.controls" ),
-		new( "settings", "gray", "#nav.settings" )
+		new( "netplay", "#nav.netplay", UiSound.Netplay, [new( "netplay-cable", false ), new( "netplay-left", true ), new( "netplay-right", true )] ),
+		new( "controls", "#nav.controls", UiSound.Controls, [new( "controls", true )] ),
+		new( "settings", "#nav.settings", UiSound.Settings, [new( "settings", false )] )
 	];
 
 	public static HomeScreen Current { get; private set; }
@@ -88,13 +95,16 @@
 	private int _selectedIndex;
 	private int _allSoftwareSelection;
 	private int _navSelection = NavControls;
+	private int _pressedButton = -1;
 	private bool _navFocused;
+	private bool _launching;
 	private bool _allSoftwareOpen;
 	private bool _wasBlocked;
 
 	public bool AllSoftwareOpen => _allSoftwareOpen;
 	public bool CanOpenDetails => !_navFocused && SelectedGame != null;
 
+	private bool IsBusy => _pressedButton >= 0 || _launching;
 	private int ViewMoreIndex => _homeGames.Count;
 	private GameEntry HomeGame => _selectedIndex < _homeGames.Count ? _homeGames[_selectedIndex] : null;
 	private string HomeTitle => _navFocused ? null : HomeGame?.DisplayTitle ?? "#home.viewmore";
@@ -156,7 +166,7 @@
 				LoadLibrary();
 		}
 
-		bool blocked = ModalOpen || FocusInput.IsSuspended;
+		bool blocked = ModalOpen || FocusInput.IsSuspended || IsBusy;
 		bool wasBlocked = _wasBlocked;
 		_wasBlocked = blocked;
 		if ( blocked || wasBlocked )
@@ -177,7 +187,7 @@
 		{
 			FocusInput.SetGamepad();
 			if ( _allSoftwareOpen ) ActivateAllSoftwareItem( _allSoftwareSelection );
-			else if ( _navFocused ) ActivateNavItem( _navSelection );
+			else if ( _navFocused ) PressButton( _navSelection );
 			else ActivateSelectedCarouselItem();
 		}
 		else if ( Input.Pressed( "UI_Back" ) )
@@ -220,7 +230,7 @@
 			return;
 
 		_navSelection = next;
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 	}
 
 	private void SetNavFocused( bool focused )
@@ -229,7 +239,7 @@
 			return;
 
 		_navFocused = focused;
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 	}
 
 	private void SelectCarouselItem( int index )
@@ -241,7 +251,7 @@
 		_selectedIndex = next;
 		_navFocused = false;
 		RebuildCarousel();
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 	}
 
 	private void ActivateCarouselItem( int index )
@@ -256,27 +266,49 @@
 	private void ActivateSelectedCarouselItem()
 	{
 		if ( _selectedIndex == ViewMoreIndex )
-			OpenAllSoftware();
+			PressButton( ButtonViewMore );
 		else
-			Launch( SelectedGame );
+			_ = LaunchAsync( SelectedGame );
 	}
 
-	private void Launch( GameEntry game )
+	private async Task LaunchAsync( GameEntry game )
 	{
-		Sound.Play( "ui.button.press" );
+		if ( game is null || IsBusy )
+			return;
+
+		_launching = true;
+		Sound.Play( UiSound.Start );
+		await Task.DelayRealtimeSeconds( LaunchSeconds );
 		GameLaunch.Start( game );
 	}
 
 	private void ActivateNavItemWithMouse( int index )
 	{
 		FocusInput.SetMouse();
-		ActivateNavItem( index );
+		PressButton( index );
 	}
 
-	private void ActivateNavItem( int index )
+	private void PressButton( int button )
 	{
-		Sound.Play( "ui.button.press" );
-		switch ( index )
+		if ( _pressedButton >= 0 )
+			return;
+
+		Sound.Play( button == ButtonViewMore ? UiSound.AllSoftware : NavItems[button].Sound );
+		_ = PressButtonAsync( button );
+	}
+
+	private async Task PressButtonAsync( int button )
+	{
+		_pressedButton = button;
+		await Task.DelayRealtimeSeconds( ButtonPressSeconds );
+		OpenButton( button );
+		await Task.DelayRealtimeSeconds( ButtonReleaseSeconds );
+		_pressedButton = -1;
+	}
+
+	private void OpenButton( int button )
+	{
+		switch ( button )
 		{
 			case NavNetplay:
 				NetplayModal.Current?.Show();
@@ -287,17 +319,16 @@
 			case NavSettings:
 				SettingsModal.Current?.Show();
 				break;
+			case ButtonViewMore:
+				OpenAllSoftware();
+				break;
 		}
 	}
 
-	private void OpenAddGames()
-	{
-		Sound.Play( "ui.button.press" );
-		AddGamesModal.Current?.Show();
-	}
+	private void OpenAddGames() => AddGamesModal.Current?.Show();
 
 	protected override int BuildHash() => HashCode.Combine(
-		HashCode.Combine( _selectedIndex, _navFocused, _navSelection, _carouselItems, FocusInput.UseGamepad ),
+		HashCode.Combine( _selectedIndex, _navFocused, _navSelection, _pressedButton, _launching, _carouselItems, FocusInput.UseGamepad ),
 		HashCode.Combine( _allSoftwareOpen, _allSoftwareSelection, _allSoftwareTitleDirection, (int)AllSoftwareScrollY, _allGames ),
 		ModalOpen );
 }

@@ -10,7 +10,7 @@
 	<div class="page-title">#netplay.title</div>
 	<div class="page-rule top" />
 	<div class="page-rule bottom" />
-	<div class="netplay-divider" />
+	<div class="page-divider" />
 
 	<div class="@(ChoosingOption ? "page-body selection-blocked" : "page-body")">
 		<div class="netplay-tabs">
@@ -43,7 +43,7 @@
 					{
 						int index = i;
 						LobbyInformation lobby = _lobbies[index];
-						<ListRow Label=@lobby.GetGameTitle() Detail=@lobby.GetHostName() Value=@($"{lobby.Members} / {lobby.MaxMembers}") Focused=@IsFocused( index ) Hovered=@(() => Hover( index )) Clicked=@(() => JoinLobby( index )) />
+						<ListRow Label=@lobby.GetGameTitle() Detail=@lobby.GetHostName() Value=@lobby.GetPlayerCount() Focused=@IsFocused( index ) Hovered=@(() => Hover( index )) Clicked=@(() => JoinLobby( index )) />
 					}
 				</div>
 				<ScrollFade />
@@ -98,7 +98,7 @@
 
 	public bool ChoosingOption { get; private set; }
 
-	protected override string RootName => "page-root";
+	protected override bool IsPage => true;
 
 	private Panel LobbyList { get; set; }
 	private Panel GameList { get; set; }
@@ -188,7 +188,7 @@
 
 		_tab = tab;
 		_row = 0;
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 	}
 
 	private void Hover( int row )
@@ -201,13 +201,16 @@
 	private void OpenOptions( int row )
 	{
 		if ( row == HostGameRow && _games.Count == 0 )
+		{
+			Sound.Play( UiSound.Denied );
 			return;
+		}
 
 		_optionRow = row;
 		_optionIndex = row == HostGameRow ? _hostGame : _visibility;
 		_gameScrollPending = row == HostGameRow;
 		ChoosingOption = true;
-		Sound.Play( "ui.popup.message.open" );
+		Sound.Play( UiSound.Open );
 	}
 
 	private void HoverOption( int index )
@@ -223,14 +226,14 @@
 		else
 			_visibility = index;
 
-		Sound.Play( "ui.button.press" );
+		Sound.Play( UiSound.Press );
 		ChoosingOption = false;
 	}
 
 	private void CloseOptions()
 	{
 		ChoosingOption = false;
-		Sound.Play( "ui.popup.message.close" );
+		Sound.Play( UiSound.Close );
 	}
 
 	private void CloseOptionsWithMouse()
@@ -244,21 +247,28 @@
 		if ( index >= _lobbies.Count )
 			return;
 
-		Sound.Play( "ui.button.press" );
+		Sound.Play( UiSound.Start );
 		ulong lobbyId = _lobbies[index].LobbyId;
-		SceneFade.Leave( () => Networking.Connect( lobbyId ) );
+		SceneFade.Leave( () => Networking.Connect( lobbyId ), GameLaunch.FadeDelaySeconds );
 	}
 
 	private void ActivateAction()
 	{
 		if ( IsActionDisabled )
+		{
+			Sound.Play( UiSound.Denied );
 			return;
+		}
 
-		Sound.Play( "ui.button.press" );
-		if ( _tab == TabBrowse )
-			_ = RefreshLobbiesAsync();
-		else
-			GameLaunch.Start( _games[_hostGame], (SessionVisibility)_visibility );
+		if ( _tab == TabHost )
+		{
+			Sound.Play( UiSound.Start );
+			GameLaunch.Start( _games[_hostGame], (SessionVisibility)_visibility, GameLaunch.FadeDelaySeconds );
+			return;
+		}
+
+		Sound.Play( UiSound.Press );
+		_ = RefreshLobbiesAsync();
 	}
 
 	protected override void OnUpdate()
@@ -300,13 +310,13 @@
 	{
 		_onTabs = false;
 		_row = 0;
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 	}
 
 	private void LeaveContent()
 	{
 		_onTabs = true;
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 	}
 
 	private void MoveOption( int direction )
@@ -316,7 +326,7 @@
 			return;
 
 		_optionIndex = next;
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 
 		if ( _optionRow == HostGameRow )
 			ScrollToRow( GameList, _optionIndex, _games.Count );
@@ -329,7 +339,7 @@
 			return;
 
 		_row = next;
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 
 		if ( _tab == TabBrowse && _row < _lobbies.Count )
 			ScrollToRow( LobbyList, _row, _lobbies.Count );
@@ -374,7 +384,7 @@
 	}
 
 	protected override int BuildHash() => HashCode.Combine(
-		HashCode.Combine( IsVisible, FocusInput.UseGamepad ),
+		HashCode.Combine( RootClass, FocusInput.UseGamepad ),
 		HashCode.Combine( _tab, _row, _onTabs, _loading, _searchFailed, _lobbies ),
 		HashCode.Combine( _games, _hostGame, _visibility, ChoosingOption, _optionRow, _optionIndex ) );
 }

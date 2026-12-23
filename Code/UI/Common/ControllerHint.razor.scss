@@ -1,15 +1,17 @@
+@import "/UI/Styles/Theme.scss";
+
 .controller-hint
 {
 	flex-direction: row;
 	align-items: center;
 	gap: 14px;
-	font-family: Poppins;
+	font-family: $font;
 
 	.hint-label
 	{
-		font-size: 25px;
+		font-size: 28px;
 		font-weight: 600;
-		color: rgba( 255, 255, 255, 0.94 );
+		color: #ffffff;
 	}
 
 	.hint-glyph

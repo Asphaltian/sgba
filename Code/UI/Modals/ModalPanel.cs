@@ -7,8 +7,9 @@ public abstract class ModalPanel : PanelComponent
 
 	public bool IsVisible { get; private set; }
 
-	protected virtual string RootName => "dialog-root";
-	protected string RootClass => IsVisible ? RootName + " visible" : RootName;
+	protected virtual bool IsPage => false;
+	protected virtual string RevealSound => UiSound.Open;
+	protected string RootClass => (IsPage ? "page-root" : "dialog-root") + (IsVisible ? " visible" : "") + (SceneFade.IsLeaving ? " busy" : "");
 
 	public void Hide()
 	{
@@ -16,7 +17,7 @@ public abstract class ModalPanel : PanelComponent
 			return;
 
 		IsVisible = false;
-		Sound.Play( "ui.popup.message.close" );
+		Sound.Play( IsPage ? UiSound.Back : UiSound.Close );
 		OnHidden();
 	}
 
@@ -25,7 +26,8 @@ public abstract class ModalPanel : PanelComponent
 		IsVisible = true;
 		_openedThisFrame = true;
 		_input.Begin();
-		Sound.Play( "ui.popup.message.open" );
+		if ( !IsPage )
+			Sound.Play( RevealSound );
 	}
 
 	protected void HideWithMouse()

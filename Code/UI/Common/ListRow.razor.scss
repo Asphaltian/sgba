@@ -12,7 +12,7 @@
 	padding: 16px 24px;
 	margin-top: -1px;
 	border-bottom: 1px solid $rule;
-	font-size: 28px;
+	font-size: 32px;
 	color: $text;
 	cursor: pointer;
 	transition: background-color 0.12s ease-out;
@@ -40,7 +40,7 @@
 	.list-row-detail
 	{
 		max-width: 100%;
-		font-size: 22px;
+		font-size: 24px;
 		color: $text-secondary;
 	}
 
@@ -56,9 +56,9 @@
 
 	.list-row-check
 	{
+		width: 40px;
+		height: 40px;
 		flex-shrink: 0;
-		font-size: 36px;
-		color: $text-action;
 	}
 
 	.list-row-switch

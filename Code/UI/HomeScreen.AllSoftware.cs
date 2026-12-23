@@ -92,7 +92,6 @@ public partial class HomeScreen
 
 	private void OpenAllSoftware()
 	{
-		Sound.Play( "ui.button.press" );
 		_allSoftwareOpen = true;
 		_allSoftwareSelection = _allGames.Count == 0 ? AllSoftwareAddIndex : 0;
 		SetAllSoftwareScrollY( 0f );
@@ -100,7 +99,7 @@ public partial class HomeScreen
 
 	private void CloseAllSoftware()
 	{
-		Sound.Play( "ui.popup.message.close" );
+		Sound.Play( UiSound.Back );
 		_allSoftwareOpen = false;
 	}
 
@@ -109,7 +108,7 @@ public partial class HomeScreen
 		if ( index == AllSoftwareAddIndex )
 			OpenAddGames();
 		else if ( index >= 0 && index < _allGames.Count )
-			Launch( _allGames[index] );
+			_ = LaunchAsync( _allGames[index] );
 	}
 
 	private void ActivateAllSoftwareItemWithMouse( int index )
@@ -141,7 +140,7 @@ public partial class HomeScreen
 
 		_allSoftwareSelection = next;
 		EnsureAllSoftwareSelectionVisible();
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 	}
 
 	private void NavigateAllSoftwareHorizontal( int direction )

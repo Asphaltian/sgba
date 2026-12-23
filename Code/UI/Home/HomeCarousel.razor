@@ -5,7 +5,7 @@
 @inherits Panel
 
 <root class="@(Blocked ? "carousel-window selection-blocked" : "carousel-window")">
-	<div class="@(IsViewMoreSelected ? "carousel-title view-more" : "carousel-title")">@Title</div>
+	<div class="@TitleClass">@Title</div>
 
 	@foreach ( var item in Items )
 	{
@@ -15,11 +15,15 @@
 			<SelectionRing Active=@(!NavFocused && index == SelectedIndex) Gap=@(6f) />
 			@if ( item.IsViewMore )
 			{
-				<ViewMoreCard class="carousel-face" />
+				<ViewMoreCard Pressed=@ViewMorePressed class="carousel-face" />
 			}
 			else
 			{
 				<GameCover Game=@item.Game class="carousel-face" />
+				@if ( Launching && index == SelectedIndex )
+				{
+					<GameCover Game=@item.Game class="launch-art" />
+				}
 			}
 		</div>
 	}
@@ -31,6 +35,8 @@
 	[Parameter] public string Title { get; set; }
 	[Parameter] public int SelectedIndex { get; set; }
 	[Parameter] public bool NavFocused { get; set; }
+	[Parameter] public bool Launching { get; set; }
+	[Parameter] public bool ViewMorePressed { get; set; }
 	[Parameter] public bool Blocked { get; set; }
 	[Parameter] public Action<int> OnActivate { get; set; }
 
@@ -40,6 +46,8 @@
 	private const float CardGap = 34f;
 
 	private bool IsViewMoreSelected => SelectedIndex == Items.Count - 1;
+
+	private string TitleClass => "carousel-title" + (IsViewMoreSelected ? " view-more" : "") + (Launching ? " launching" : "");
 
 	private float LeftFor( int offset )
 	{
@@ -55,8 +63,9 @@
 		string name = "carousel-item";
 		if ( item.IsViewMore ) name += " view-more";
 		if ( item.Index == SelectedIndex && !NavFocused ) name += " featured";
+		if ( item.Index == SelectedIndex && Launching ) name += " launching";
 		return name;
 	}
 
-	protected override int BuildHash() => HashCode.Combine( Items, Title, SelectedIndex, NavFocused, Blocked );
+	protected override int BuildHash() => HashCode.Combine( Items, Title, SelectedIndex, NavFocused, Launching, ViewMorePressed, Blocked );
 }

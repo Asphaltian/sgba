@@ -7,6 +7,10 @@
 <root class="@RootClass" style="@PositionStyle" onclick=@(() => OnActivate?.Invoke())>
 	<SelectionRing Active=@Selected Gap=@(4f) />
 	<GameCover Game=@Game class="all-card-face" />
+	@if ( Launching )
+	{
+		<GameCover Game=@Game class="launch-art" />
+	}
 	@if (Selected)
 	{
 		<div class="@TitleClass" style="@TitleStyle">
@@ -29,6 +33,7 @@
 {
 	[Parameter] public GameEntry Game { get; set; }
 	[Parameter] public bool Selected { get; set; }
+	[Parameter] public bool Launching { get; set; }
 	[Parameter] public string PositionStyle { get; set; }
 	[Parameter] public float CardLeft { get; set; }
 	[Parameter] public float CardWidth { get; set; }
@@ -44,13 +49,12 @@
 	private const float TitleFitSlack = 18f;
 	private const float TitleSafezoneInset = 66f;
 	private const float ViewportWidth = 1920f;
-	private const float TitleFontSize = 30f;
+	private const float TitleFontSize = 34f;
 	private const int TitleFontWeight = 400;
-	private const string TitleFontName = "Poppins";
 	private static readonly Color TitleColor = new( 0.12f, 0.46f, 0.68f, 1f );
 
 	private string Title => Game?.DisplayTitle;
-	private string RootClass => "all-card" + (Selected ? " selected" : "");
+	private string RootClass => "all-card" + (Selected ? " selected" : "") + (Launching ? " launching" : "");
 	private float Scale => MathF.Max( 0.001f, ScaleToScreen );
 	private float TitleClipMaxWidth => TitleMaxWidth - TitlePadding * 2f;
 	private bool Marquee => !string.IsNullOrWhiteSpace( Title ) && MeasureTitleWidth() > TitleClipMaxWidth;
@@ -66,7 +70,7 @@
 			return 1f;
 
 		float scale = Scale;
-		var scope = new TextRendering.Scope( Title, TitleColor, TitleFontSize * scale, TitleFontName, TitleFontWeight );
+		var scope = new TextRendering.Scope( Title, TitleColor, TitleFontSize * scale, UiFont.Family, TitleFontWeight );
 		return MathF.Ceiling( scope.Measure().x / scale );
 	}
 
@@ -103,5 +107,5 @@
 		}
 	}
 
-	protected override int BuildHash() => HashCode.Combine( Game?.Path, Selected, ShowTitleOnTop, CardLeft, CardWidth, GridWidth, (int)(Scale * 1000f) );
+	protected override int BuildHash() => HashCode.Combine( Game?.Path, HashCode.Combine( Selected, Launching ), ShowTitleOnTop, CardLeft, CardWidth, GridWidth, (int)(Scale * 1000f) );
 }

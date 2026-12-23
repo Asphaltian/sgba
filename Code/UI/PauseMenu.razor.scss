@@ -9,16 +9,30 @@ PauseMenu
 	height: 100%;
 	opacity: 0;
 	pointer-events: none;
-	font-family: Poppins;
+	font-family: $font;
 	z-index: 2;
-	transition: opacity 0.2s ease-out;
+	transition: opacity 0s linear 0.28s;
+
+	.pause-shade, .pause-slots, .pause-hints
+	{
+		opacity: 0;
+		transition: opacity 0.2s ease-out;
+	}
 
 	&.visible
 	{
 		opacity: 1;
 		pointer-events: all;
+		transition: opacity 0s linear 0s;
 
-		.pause-menu { transform: translateX( 0 ); }
+		.pause-shade, .pause-slots, .pause-hints { opacity: 1; }
+
+		.pause-menu
+		{
+			opacity: 1;
+			transform: translateX( 0 );
+			transition: opacity 0.2s ease-out, transform 0.25s cubic-bezier( 0.16, 1, 0.3, 1 );
+		}
 	}
 
 	.pause-shade
@@ -53,8 +67,9 @@ PauseMenu
 		width: 480px;
 		flex-direction: column;
 		gap: 4px;
+		opacity: 0;
 		transform: translateX( -24px );
-		transition: transform 0.25s cubic-bezier( 0.16, 1, 0.3, 1 );
+		transition: opacity 0.2s ease-out, transform 0s linear 0.22s;
 	}
 
 	.pause-item
@@ -63,7 +78,7 @@ PauseMenu
 		align-items: center;
 		justify-content: center;
 		border-radius: 4px;
-		font-size: 28px;
+		font-size: 32px;
 		color: #ffffff;
 		text-align: center;
 		cursor: pointer;
@@ -136,7 +151,7 @@ PauseMenu
 		align-items: center;
 		justify-content: center;
 		background-color: #24272d;
-		font-size: 20px;
+		font-size: 22px;
 		color: rgba( 255, 255, 255, 0.72 );
 	}
 
@@ -157,14 +172,14 @@ PauseMenu
 	.pause-slot-label
 	{
 		flex-direction: row;
-		font-size: 24px;
+		font-size: 26px;
 		font-weight: 500;
 	}
 
 	.pause-slot-time
 	{
 		height: 28px;
-		font-size: 20px;
+		font-size: 22px;
 		color: rgba( 255, 255, 255, 0.8 );
 	}
 

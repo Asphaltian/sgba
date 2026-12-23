@@ -7,18 +7,16 @@ InputHints
 	align-items: center;
 	gap: 34px;
 	opacity: 0;
-	transition: opacity 0.12s ease;
+	filter: brightness( 1 );
+	transition: opacity 0.12s ease, filter-brightness 0.12s ease-out 0.08s;
 	pointer-events: none;
 	z-index: 1000;
 
 	&.visible { opacity: 1; }
 
-	.hint-label { transition: color 0.16s ease-out; }
-	.hint-glyph { transition: filter 0.16s ease-out; }
-
 	&.on-page
 	{
-		.hint-label { color: #000000; }
-		.hint-glyph { filter: brightness( 0 ); }
+		filter: brightness( 0 );
+		transition: opacity 0.12s ease, filter-brightness 0.1s ease-out;
 	}
 }

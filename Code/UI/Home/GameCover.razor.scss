@@ -16,6 +16,14 @@
 	{
 		width: 100%;
 		height: 100%;
+		align-items: center;
+		justify-content: center;
 		background-image: linear-gradient( to bottom, #9c9da2 0%, #38393d 100% );
+	}
+
+	.game-cover-missing-icon
+	{
+		height: 54%;
+		aspect-ratio: 1;
 	}
 }

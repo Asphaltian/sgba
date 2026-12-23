@@ -1,3 +1,5 @@
+@import "/UI/Styles/Theme.scss";
+
 .all-card
 {
 	position: absolute;
@@ -88,8 +90,8 @@
 		height: 64px;
 		align-items: center;
 		justify-content: center;
-		font-family: Poppins;
-		font-size: 30px;
+		font-family: $font;
+		font-size: 34px;
 		font-weight: 400;
 		color: #1f76ad;
 		white-space: nowrap;

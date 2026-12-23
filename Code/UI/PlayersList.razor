@@ -1,3 +1,5 @@
+@using Sandbox.UI
+
 @namespace Emulotl
 
 @inherits PanelComponent
@@ -17,6 +19,18 @@
 					{
 						<div class="name">@player.DisplayName</div>
 					}
+				</div>
+			</div>
+		}
+		@if (Net.Spectators.Count > 0)
+		{
+			<div class="player filled">
+				<div class="avatar spectators">
+					<SvgPanel Src="/ui/spectator.svg" />
+				</div>
+				<div class="info">
+					<div class="tag">@(IsExpanded && Net.IsSpectator ? "#session.spectating" : Net.Spectators.Count.ToString())</div>
+					<div class="name">@string.Join( ", ", Net.Spectators.Select( spectator => spectator.DisplayName ) )</div>
 				</div>
 			</div>
 		}
@@ -44,8 +58,10 @@
 			return 0;
 
 		int hash = HashCode.Combine(IsShown, IsExpanded, SlotCount);
-		foreach (var player in net.Players)
-			hash = HashCode.Combine(hash, player.Slot, player.SteamId, player.DisplayName);
+		for (int i = 0; i < net.Players.Count; i++)
+			hash = HashCode.Combine(hash, net.Players[i].Slot, net.Players[i].SteamId, net.Players[i].DisplayName);
+		for (int i = 0; i < net.Spectators.Count; i++)
+			hash = HashCode.Combine(hash, net.Spectators[i].SteamId, net.Spectators[i].DisplayName, net.IsSpectator);
 		return hash;
 	}
 }

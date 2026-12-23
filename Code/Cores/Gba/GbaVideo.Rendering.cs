@@ -568,7 +568,8 @@ public partial class GbaVideo
 		{
 			FrameSource responseSource = DispatchClassicResponsePass( cmd, displaySource, scaledSize );
 			displaySource = DispatchClassicLcdPass( cmd, responseSource, scaledSize );
-			previewSource = responseSource;
+			if ( !RawPreview )
+				previewSource = responseSource;
 			_frameCount++;
 		}
 

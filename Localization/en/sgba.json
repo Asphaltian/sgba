@@ -17,6 +17,7 @@
 	"settings.classicfeel.detail": "Imitates the LCD screen of the Game Boy Advance.",
 	"settings.smallscreen": "Display with small screen",
 	"settings.smallscreen.detail": "Shows the game at half size.",
+	"settings.support": "Support",
 
 	"netplay.title": "Netplay",
 	"netplay.tab.browse": "Browse",
@@ -33,12 +34,14 @@
 	"netplay.vis.invite": "Invite Only",
 	"netplay.hostbtn": "Host Lobby",
 
-	"error.missing_rom": "You don't have the software that the host is playing.",
 	"error.corrupt": "This software could not be started because its file is damaged.",
 	"error.start_failed": "The software could not be started.",
 	"error.crashed": "The software was closed because an error occurred.",
 	"error.no_netplay": "This software does not support netplay.",
 	"error.session_full": "This lobby is full.",
+	"error.host_left": "The host has left the lobby.",
+
+	"session.spectating": "Spectating",
 
 	"details.info.developer": "Developer:",
 	"details.info.publisher": "Publisher:",

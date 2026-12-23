@@ -106,22 +106,11 @@ public sealed partial class EmulatorComponent
 			return;
 
 		TearDownCore();
-
-		_clientVideo = GbaVideo.CreatePresenter( 1 );
-		_clientVideo.SetReproduceClassicFeel( GamePreferences.ReproduceClassicFeel );
-		_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
-		if ( _camera.IsValid() && _clientVideo.RenderCommandList != null )
-			_camera.AddCommandList( _clientVideo.RenderCommandList, Stage.AfterOpaque, 0 );
-		ScreenTextures = [_clientVideo.OutputTexture];
-		_clientLastVideoFrame = -1;
+		StartClientPresenter();
 		_clientInputFrame = 0;
 		_clientSaveUploaded = false;
-		_clientPendingVideo = null;
-		_clientPendingFrame = -1;
 		_clientLatestState = null;
 		_timeSinceClientPacket = 0;
-
-		StartAudioStream();
 
 		_linkedClient = true;
 		IsReady = true;
@@ -132,6 +121,34 @@ public sealed partial class EmulatorComponent
 			net.Link.OnRemoteAv = OnRemoteAvPacket;
 			net.Link.OnRemoteState = OnRemoteStatePacket;
 		}
+	}
+
+	private void StartClientPresenter()
+	{
+		_clientVideo = GbaVideo.CreatePresenter( 1 );
+		_clientVideo.SetReproduceClassicFeel( GamePreferences.ReproduceClassicFeel );
+		_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
+		if ( _camera.IsValid() && _clientVideo.RenderCommandList != null )
+			_camera.AddCommandList( _clientVideo.RenderCommandList, Stage.AfterOpaque, 0 );
+		ScreenTextures = [_clientVideo.OutputTexture];
+		ResetClientVideoFrames();
+		StartAudioStream();
+	}
+
+	private void ResetClientVideoFrames()
+	{
+		_clientLastVideoFrame = -1;
+		_clientPendingVideo = null;
+		_clientPendingFrame = -1;
+	}
+
+	private void ApplyClientDisplaySettings()
+	{
+		if ( _appliedReproduceClassicFeel == GamePreferences.ReproduceClassicFeel )
+			return;
+
+		_clientVideo?.SetReproduceClassicFeel( GamePreferences.ReproduceClassicFeel );
+		_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
 	}
 
 	public void OnRemoteStatePacket( LinkCableStatePacket packet )
@@ -218,7 +235,7 @@ public sealed partial class EmulatorComponent
 
 	public void EndLinkedMode()
 	{
-		if ( !_linkedHost && !_linkedClient )
+		if ( !_linkedHost && !_linkedClient && !_spectating )
 			return;
 
 		var net = NetworkManager.Current;
@@ -248,11 +265,11 @@ public sealed partial class EmulatorComponent
 			ScreenTextures = [];
 		}
 
-		if ( _linkedClient )
+		if ( _linkedClient || _spectating )
 		{
 			_linkedClient = false;
-			_clientPendingVideo = null;
-			_clientPendingFrame = -1;
+			_spectating = false;
+			ResetClientVideoFrames();
 			_clientLatestState = null;
 			if ( _camera.IsValid() && _clientVideo?.RenderCommandList != null )
 				_camera.RemoveCommandList( _clientVideo.RenderCommandList );
@@ -361,6 +378,12 @@ public sealed partial class EmulatorComponent
 			return;
 
 		_timeSinceClientPacket = 0;
+		EnqueueClientAv( packet );
+		PersistSave( packet.SaveData );
+	}
+
+	private void EnqueueClientAv( LinkCableAvPacket packet )
+	{
 		EnqueuePacketAudio( packet );
 
 		if ( packet.Video != null && packet.Frame > _clientPendingFrame )
@@ -368,8 +391,6 @@ public sealed partial class EmulatorComponent
 			_clientPendingVideo = packet.Video;
 			_clientPendingFrame = packet.Frame;
 		}
-
-		PersistSave( packet.SaveData );
 	}
 
 	private void PresentClientVideo()
@@ -478,15 +499,19 @@ public sealed partial class EmulatorComponent
 
 			if ( slot == 0 )
 			{
+				CaptureSpectatorVideo( inst.Core.Video );
+
 				long h0 = inst.LastHarvestedFrame;
 				if ( h0 != inst.LastUploadedFrame )
 				{
 					inst.Core.Video.UploadAndBuildCommandList();
 					inst.LastUploadedFrame = h0;
+					_spectatorCapturePending = true;
 				}
 				while ( session.TryDequeueAv( inst, out var packet ) )
 				{
 					EnqueuePacketAudio( packet );
+					SendSpectatorAudio( packet.Audio, packet.AudioSamples );
 					PersistSave( packet.SaveData );
 				}
 				continue;

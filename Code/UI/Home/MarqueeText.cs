@@ -19,7 +19,7 @@ public sealed class MarqueeText : Panel
 	public string Title { get; set; }
 
 	[Parameter]
-	public float FontSize { get; set; } = 30f;
+	public float FontSize { get; set; } = 34f;
 
 	[Parameter]
 	public float Speed { get; set; } = 92f;
@@ -31,7 +31,7 @@ public sealed class MarqueeText : Panel
 	public float StartHold { get; set; } = 0.65f;
 
 	[Parameter]
-	public string FontName { get; set; } = "Poppins";
+	public string FontName { get; set; } = UiFont.Family;
 
 	[Parameter]
 	public int FontWeight { get; set; } = 400;

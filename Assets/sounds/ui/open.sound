@@ -1,0 +1,11 @@
+{
+  "UI": true,
+  "Volume": "0.3",
+  "Pitch": "1",
+  "SelectionMode": "Random",
+  "Sounds": [
+    "sounds/ui/open.vsnd"
+  ],
+  "__references": [],
+  "__version": 2
+}

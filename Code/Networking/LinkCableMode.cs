@@ -60,7 +60,7 @@ public sealed class LinkCableMode : INetMode
 
 		if ( _net.IsHost )
 			emu.BeginLinkedHost( _net.Roster.ActiveSlots() );
-		else if ( _net.IsClient )
+		else if ( _net.IsClient && !_net.IsSpectator )
 			emu.BeginLinkedClient();
 	}
 

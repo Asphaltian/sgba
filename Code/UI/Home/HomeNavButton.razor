@@ -5,20 +5,35 @@
 @inherits Panel
 
 <root class="@RootClass" onmouseenter=@FocusInput.SetMouse onclick=@(() => Clicked?.Invoke())>
+	<div class="nav-flash" />
 	<SelectionRing Active=@Selected />
-	<IconPanel Text="@Icon" class="nav-icon" />
-	<div class="nav-button-label">@Label</div>
+	<div class="nav-icon">
+		@foreach ( NavPart part in Item.Parts )
+		{
+			<div class="@(part.Fills ? $"nav-part fills {part.Name}" : $"nav-part {part.Name}")">
+				<div class="nav-outline">
+					<SvgPanel Src=@($"/ui/nav-{part.Name}.svg") class="nav-drawing" />
+				</div>
+				@if ( part.Fills )
+				{
+					<div class="nav-fill">
+						<SvgPanel Src=@($"/ui/nav-{part.Name}-fill.svg") class="nav-drawing" />
+					</div>
+				}
+			</div>
+		}
+	</div>
+	<div class="nav-button-label">@Item.Label</div>
 </root>
 
 @code
 {
-	[Parameter] public string Icon { get; set; }
-	[Parameter] public string ColorClass { get; set; }
-	[Parameter] public string Label { get; set; }
+	[Parameter] public NavItem Item { get; set; }
 	[Parameter] public bool Selected { get; set; }
+	[Parameter] public bool Pressed { get; set; }
 	[Parameter] public Action Clicked { get; set; }
 
-	private string RootClass => "nav-button " + ColorClass + (Selected ? " selected" : "");
+	private string RootClass => $"nav-button {Item.Name}" + (Selected ? " selected" : "") + (Pressed ? " pressed" : "");
 
-	protected override int BuildHash() => HashCode.Combine( Selected, Label );
+	protected override int BuildHash() => HashCode.Combine( Item, Selected, Pressed );
 }

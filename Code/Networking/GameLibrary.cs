@@ -21,10 +21,16 @@ public static class GameLibrary
 		return false;
 	}
 
-	public static SessionMode DetectMode( string gameCode ) =>
-		UsesWirelessAdapter( gameCode ) ? SessionMode.WirelessAdapter : SessionMode.LinkCable;
+	public static SessionMode DetectMode( string gameCode, bool isOriginal ) =>
+		isOriginal && UsesWirelessAdapter( gameCode ) ? SessionMode.WirelessAdapter : SessionMode.LinkCable;
 
-	public static async Task<GameEntry> FindMatchAsync( string sha1, string gameCode )
+	public static async Task<bool> IsOriginalAsync( GameEntry game )
+	{
+		GameHashes hashes = await GameHasher.ComputeAsync( game );
+		return hashes is not null && await LibretroDb.IsOriginalAsync( game, hashes );
+	}
+
+	public static async Task<GameEntry> FindMatchAsync( string sha1, string gameCode, bool isOriginal )
 	{
 		var candidates = GameEntry.Discover()
 			.Where( game => string.Equals( game.GameCode, gameCode ?? string.Empty, StringComparison.OrdinalIgnoreCase ) )
@@ -37,6 +43,15 @@ public static class GameLibrary
 				return game;
 		}
 
-		return string.IsNullOrEmpty( gameCode ) ? null : candidates.FirstOrDefault();
+		if ( !isOriginal || string.IsNullOrEmpty( gameCode ) )
+			return null;
+
+		foreach ( GameEntry game in candidates )
+		{
+			if ( await IsOriginalAsync( game ) )
+				return game;
+		}
+
+		return null;
 	}
 }

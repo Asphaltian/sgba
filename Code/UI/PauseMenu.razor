@@ -162,7 +162,7 @@
 			if ( !IsVisible )
 				Pause();
 			else if ( _dialog == Dialog.None )
-				Resume();
+				CloseMenu();
 			return;
 		}
 
@@ -191,7 +191,7 @@
 		if ( accept || (nav.Right && HasSlots) )
 			ActivateItem();
 		else if ( back )
-			Resume();
+			CloseMenu();
 	}
 
 	private void UpdateSlots( FocusInput.NavTriggers nav, bool accept, bool back )
@@ -205,7 +205,7 @@
 		}
 		else if ( back || nav.Left )
 		{
-			Sound.Play( "ui.button.press" );
+			Sound.Play( UiSound.Back );
 			_inSlots = false;
 		}
 	}
@@ -215,7 +215,7 @@
 		if ( (nav.Right && !_overwrite) || (nav.Left && _overwrite) )
 		{
 			_overwrite = !_overwrite;
-			Sound.Play( "ui.button.over" );
+			Sound.Play( UiSound.Move );
 		}
 
 		if ( accept )
@@ -232,7 +232,7 @@
 		_selectedSlot = 0;
 		_inSlots = false;
 		_input.Begin();
-		Sound.Play( "ui.popup.message.open" );
+		Sound.Play( UiSound.Open );
 		Emulator.SetPaused( true );
 		RefreshSlots();
 	}
@@ -240,22 +240,27 @@
 	private void Resume()
 	{
 		IsVisible = false;
-		Sound.Play( "ui.popup.message.close" );
 		Emulator.ApplyGameplayCursor();
 		Emulator.SetPaused( false );
+	}
+
+	private void CloseMenu()
+	{
+		Sound.Play( UiSound.Close );
+		Resume();
 	}
 
 	private void SelectItem( int index )
 	{
 		_selectedIndex = (index + _items.Length) % _items.Length;
 		_selectedSlot = 0;
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 	}
 
 	private void SelectSlot( int index )
 	{
 		_selectedSlot = (index + _slots.Length) % _slots.Length;
-		Sound.Play( "ui.button.over" );
+		Sound.Play( UiSound.Move );
 	}
 
 	private void HoverItem( int index )
@@ -288,12 +293,15 @@
 
 	private void ActivateItem()
 	{
-		Sound.Play( "ui.button.press" );
+		if ( SelectedItem == ItemContinue )
+		{
+			CloseMenu();
+			return;
+		}
+
+		Sound.Play( SelectedItem == ItemHome ? UiSound.Leave : UiSound.Press );
 		switch ( SelectedItem )
 		{
-			case ItemContinue:
-				Resume();
-				break;
 			case ItemLoad:
 			case ItemCreate:
 				_inSlots = true;
@@ -306,7 +314,8 @@
 				Resume();
 				break;
 			case ItemHome:
-				SceneFade.Leave( Game.ReturnToMenu );
+				NetworkManager.Current.DismissSpectators();
+				SceneFade.Leave( () => _ = NetworkManager.Current.ReturnToMenuAsync() );
 				break;
 		}
 	}
@@ -314,25 +323,29 @@
 	private void ActivateSlot()
 	{
 		if ( !CanUseSlot( _selectedSlot ) )
+		{
+			Sound.Play( UiSound.Denied );
 			return;
+		}
 
-		Sound.Play( "ui.button.press" );
 		bool occupied = _slots[_selectedSlot].Occupied;
 
 		if ( SelectedItem == ItemCreate )
 		{
 			if ( !occupied )
 			{
+				Sound.Play( UiSound.Press );
 				_ = SaveAsync();
 				return;
 			}
 
 			_overwrite = true;
 			OpenDialog( Dialog.Overwrite );
-			Sound.Play( "ui.popup.message.open" );
+			Sound.Play( UiSound.Open );
 		}
 		else
 		{
+			Sound.Play( UiSound.Press );
 			Emulator.LoadSuspendPoint( _selectedSlot + 1 );
 			Resume();
 		}
@@ -352,7 +365,7 @@
 
 	private void AnswerOverwrite( bool overwrite )
 	{
-		Sound.Play( "ui.button.press" );
+		Sound.Play( overwrite ? UiSound.Press : UiSound.Close );
 		_dialog = Dialog.None;
 		if ( overwrite )
 			_ = SaveAsync();

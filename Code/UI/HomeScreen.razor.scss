@@ -8,9 +8,38 @@ HomeScreen
 	width: 100%;
 	height: 100%;
 	pointer-events: all;
-	font-family: Poppins;
+	font-family: $font;
 	z-index: 3;
 	background-color: #07080a;
+
+	&.busy { pointer-events: none; }
+
+	.launching
+	{
+		.launch-art { animation: launch-art 0.5s linear 0.4s forwards; }
+
+		SelectionRing
+		{
+			opacity: 0;
+			transition: opacity 0.05s linear 0.25s;
+		}
+	}
+
+	.carousel-item.launching, .all-card.launching { animation: launch-press 0.16s linear; }
+
+	.launch-art
+	{
+		position: absolute;
+		left: 0;
+		top: 0;
+		width: 100%;
+		height: 100%;
+		border-radius: 14px;
+		filter: blur( 10px );
+		filter-tint: rgba( 255, 255, 255, 0 );
+		pointer-events: none;
+		z-index: 3;
+	}
 
 	.profile-avatar
 	{
@@ -38,9 +67,20 @@ HomeScreen
 		z-index: 8;
 		background-color: $surface;
 		filter-tint: #ffffff;
-		transition: filter-tint 0.2s ease-out;
+		transition: filter-tint 0.1s ease-out;
 
-		.all-software-scroll { transition: transform 0.25s cubic-bezier( 0.16, 1, 0.3, 1 ); }
+		.page-title, .page-rule, .all-scrollbar
+		{
+			opacity: 1;
+			transition: opacity 0.12s ease-out 0.09s;
+		}
+
+		.all-software-scroll
+		{
+			opacity: 1;
+			transition: opacity 0.12s ease-out 0.09s, transform 0.28s cubic-bezier( 0.16, 1, 0.3, 1 ) 0.09s;
+		}
+
 		.all-card-title
 		{
 			transition: opacity 0.16s ease-out;
@@ -50,20 +90,42 @@ HomeScreen
 
 		&.selection-blocked .all-card-title { opacity: 0; }
 
+		.launching .all-card-title
+		{
+			opacity: 0;
+			transition: opacity 0.05s linear 0.25s;
+		}
+
 		&:intro
 		{
 			filter-tint: rgba( 255, 255, 255, 0 );
 
-			.all-software-scroll { transform: translateY( 24px ); }
+			.page-title, .page-rule, .all-scrollbar { opacity: 0; }
+
+			.all-software-scroll
+			{
+				transform: translateY( 24px );
+				opacity: 0;
+			}
 		}
 
 		&:outro
 		{
 			filter-tint: rgba( 255, 255, 255, 0 );
 			pointer-events: none;
-			transition: filter-tint 0.16s ease-out;
+			transition: filter-tint 0.12s ease-out 0.08s;
 
-			.all-software-scroll { transform: translateY( 24px ); }
+			.page-title, .page-rule, .all-scrollbar
+			{
+				opacity: 0;
+				transition: opacity 0.08s ease-out;
+			}
+
+			.all-software-scroll
+			{
+				opacity: 0;
+				transition: opacity 0.08s ease-out;
+			}
 		}
 	}
 
@@ -123,4 +185,22 @@ HomeScreen
 		background-color: rgba( 135, 141, 150, 0.92 );
 		pointer-events: none;
 	}
+}
+
+@keyframes launch-press
+{
+	0% { transform: scale( 1 ); }
+	20% { transform: scale( 0.972 ); }
+	45% { transform: scale( 0.976 ); }
+	100% { transform: scale( 1 ); }
+}
+
+@keyframes launch-art
+{
+	0% { filter-tint: rgba( 255, 255, 255, 0 ); transform: scale( 1 ); }
+	9% { filter-tint: rgba( 255, 255, 255, 0.5 ); transform: scale( 1.17 ); }
+	25% { filter-tint: rgba( 255, 255, 255, 0.5 ); transform: scale( 1.21 ); }
+	55% { filter-tint: rgba( 255, 255, 255, 0.42 ); transform: scale( 1.24 ); }
+	85% { filter-tint: rgba( 255, 255, 255, 0 ); transform: scale( 1.27 ); }
+	100% { filter-tint: rgba( 255, 255, 255, 0 ); transform: scale( 1.27 ); }
 }
