@@ -36,4 +36,12 @@ public sealed class CartRetailIR : CartRetail
 			_ => 0,
 		};
 	}
+
+	public override void DoSavestate( Savestate file )
+	{
+		base.DoSavestate( file );
+
+		file.Var( ref IRCmd );
+		file.Var( ref IRPos );
+	}
 }

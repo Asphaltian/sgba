@@ -251,4 +251,15 @@ public class CartCommon
 	public virtual void SPISelect() { }
 	public virtual void SPIRelease() { }
 	public virtual byte SPITransmitReceive( byte val ) => 0xFF;
+
+	public virtual void DoSavestate( Savestate file )
+	{
+		file.Section( "NDCS" );
+
+		file.Var( ref ResetState );
+		file.Var( ref CmdEncMode );
+		file.Var( ref DSiMode );
+		file.VarArray( ROMCmd );
+		file.Var( ref ROMAddr );
+	}
 }

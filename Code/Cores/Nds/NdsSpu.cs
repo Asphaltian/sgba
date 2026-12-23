@@ -466,6 +466,38 @@ public sealed class SPUChannel
 		left += (int)(((long)in_ * (128 - Pan)) >> 10);
 		right += (int)(((long)in_ * Pan) >> 10);
 	}
+
+	public void DoSavestate( Savestate file )
+	{
+		file.Var( ref Cnt );
+		file.Var( ref SrcAddr );
+		file.Var( ref TimerReload );
+		file.Var( ref LoopPos );
+		file.Var( ref Length );
+
+		file.Var( ref Volume );
+		file.Var( ref VolumeShift );
+		file.Var( ref Pan );
+
+		file.Var( ref KeyOn );
+		file.Var( ref Timer );
+		file.Var( ref Pos );
+		file.VarArray( PrevSample );
+		file.Var( ref CurSample );
+		file.Var( ref NoiseVal );
+
+		file.Var( ref ADPCMVal );
+		file.Var( ref ADPCMIndex );
+		file.Var( ref ADPCMValLoop );
+		file.Var( ref ADPCMIndexLoop );
+		file.Var( ref ADPCMCurByte );
+
+		file.Var( ref FIFOReadPos );
+		file.Var( ref FIFOWritePos );
+		file.Var( ref FIFOReadOffset );
+		file.Var( ref FIFOLevel );
+		file.VarArray( FIFO );
+	}
 }
 
 public sealed class SPUCaptureUnit
@@ -627,6 +659,23 @@ public sealed class SPUCaptureUnit
 				}
 			}
 		}
+	}
+
+	public void DoSavestate( Savestate file )
+	{
+		file.Var( ref Cnt );
+		file.Var( ref DstAddr );
+		file.Var( ref TimerReload );
+		file.Var( ref Length );
+
+		file.Var( ref Timer );
+		file.Var( ref Pos );
+
+		file.Var( ref FIFOReadPos );
+		file.Var( ref FIFOWritePos );
+		file.Var( ref FIFOWriteOffset );
+		file.Var( ref FIFOLevel );
+		file.VarArray( FIFO );
 	}
 }
 
@@ -1116,5 +1165,24 @@ public sealed class SPU
 			0x502, 0x503, 0x504, 0x506, 0x507, 0x508, 0x50A, 0x50B, 0x50C, 0x50D, 0x50E, 0x50F, 0x510, 0x511, 0x511, 0x512,
 			0x513, 0x514, 0x514, 0x515, 0x516, 0x516, 0x517, 0x517, 0x517, 0x518, 0x518, 0x518, 0x518, 0x518, 0x519, 0x519
 		];
+	}
+
+	public void DoSavestate( Savestate file )
+	{
+		file.Section( "SPU." );
+
+		file.Var( ref Cnt );
+		file.Var( ref MasterVolume );
+		file.Var( ref Bias );
+
+		file.VarArray( OutputLastSamples );
+		file.Var( ref MixInterval );
+		file.Var( ref Mute );
+
+		foreach ( SPUChannel channel in Channels )
+			channel.DoSavestate( file );
+
+		foreach ( SPUCaptureUnit capture in Capture )
+			capture.DoSavestate( file );
 	}
 }

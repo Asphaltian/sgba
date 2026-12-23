@@ -72,8 +72,11 @@ public sealed partial class GPU3D
 	public Polygon[] RenderPolygonRAM = new Polygon[2048];
 	public uint RenderNumPolygons;
 
-	private readonly Vertex[] _clipTemp = new Vertex[10];
-	private readonly Vertex[] _clippedVertices = new Vertex[10];
+	private const int MaxPolygonVertices = 10;
+	private readonly Vertex[] _clipTemp = new Vertex[256];
+	private readonly Vertex[] _clippedVertices = new Vertex[256];
+	private readonly Vertex[] _boxCube = new Vertex[8];
+	private readonly Vertex[] _boxFace = new Vertex[256];
 
 	private void NextVertexSlot()
 	{
@@ -173,22 +176,22 @@ public sealed partial class GPU3D
 
 	private static void ClipSegment( ref Vertex outv, in Vertex vin, in Vertex vout, int comp, int plane, bool attribs )
 	{
-		long factor_num = vin.Pw - (long)plane * vin.GetPos( comp );
-		int factor_den = (int)(factor_num - (vout.Pw - (long)plane * vout.GetPos( comp )));
+		long factor_num = vin.Pw - plane * vin.GetPos( comp );
+		int factor_den = (int)(factor_num - (vout.Pw - plane * vout.GetPos( comp )));
 
-		if ( comp != 0 ) outv.Px = (int)(vin.Px + (vout.Px - (long)vin.Px) * factor_num / factor_den);
-		if ( comp != 1 ) outv.Py = (int)(vin.Py + (vout.Py - (long)vin.Py) * factor_num / factor_den);
-		if ( comp != 2 ) outv.Pz = (int)(vin.Pz + (vout.Pz - (long)vin.Pz) * factor_num / factor_den);
-		outv.Pw = (int)(vin.Pw + (vout.Pw - (long)vin.Pw) * factor_num / factor_den);
+		if ( comp != 0 ) outv.Px = (int)(vin.Px + (vout.Px - vin.Px) * factor_num / factor_den);
+		if ( comp != 1 ) outv.Py = (int)(vin.Py + (vout.Py - vin.Py) * factor_num / factor_den);
+		if ( comp != 2 ) outv.Pz = (int)(vin.Pz + (vout.Pz - vin.Pz) * factor_num / factor_den);
+		outv.Pw = (int)(vin.Pw + (vout.Pw - vin.Pw) * factor_num / factor_den);
 		outv.SetPos( comp, plane * outv.Pw );
 
 		if ( attribs )
 		{
-			outv.Cr = (int)(vin.Cr + (vout.Cr - (long)vin.Cr) * factor_num / factor_den);
-			outv.Cg = (int)(vin.Cg + (vout.Cg - (long)vin.Cg) * factor_num / factor_den);
-			outv.Cb = (int)(vin.Cb + (vout.Cb - (long)vin.Cb) * factor_num / factor_den);
-			outv.Tu = (short)(vin.Tu + (vout.Tu - (long)vin.Tu) * factor_num / factor_den);
-			outv.Tv = (short)(vin.Tv + (vout.Tv - (long)vin.Tv) * factor_num / factor_den);
+			outv.Cr = (int)(vin.Cr + (vout.Cr - vin.Cr) * factor_num / factor_den);
+			outv.Cg = (int)(vin.Cg + (vout.Cg - vin.Cg) * factor_num / factor_den);
+			outv.Cb = (int)(vin.Cb + (vout.Cb - vin.Cb) * factor_num / factor_den);
+			outv.Tu = (short)(vin.Tu + (vout.Tu - vin.Tu) * factor_num / factor_den);
+			outv.Tv = (short)(vin.Tv + (vout.Tv - vin.Tv) * factor_num / factor_den);
 		}
 
 		outv.Clipped = true;
@@ -380,7 +383,7 @@ public sealed partial class GPU3D
 		}
 
 		nverts = ClipPolygon( clippedvertices, nverts, clipstart, true );
-		if ( nverts == 0 )
+		if ( nverts == 0 || nverts > MaxPolygonVertices )
 		{
 			LastStripPolygon = -1;
 			return;
@@ -728,20 +731,20 @@ public sealed partial class GPU3D
 			TexCoords[1] = (short)(RawTexCoords[1] + (((long)Normal[0] * TexMatrix[1] + (long)Normal[1] * TexMatrix[5] + (long)Normal[2] * TexMatrix[9]) >> 21));
 		}
 
-		int[] normaltrans =
-		[
+		Span<int> normaltrans = stackalloc int[]
+		{
 			((Normal[0] * VecMatrix[0] + Normal[1] * VecMatrix[4] + Normal[2] * VecMatrix[8]) << 9) >> 21,
 			((Normal[0] * VecMatrix[1] + Normal[1] * VecMatrix[5] + Normal[2] * VecMatrix[9]) << 9) >> 21,
 			((Normal[0] * VecMatrix[2] + Normal[1] * VecMatrix[6] + Normal[2] * VecMatrix[10]) << 9) >> 21,
-		];
+		};
 
 		int c = 0;
-		uint[] vtxbuff =
-		[
+		Span<uint> vtxbuff = stackalloc uint[]
+		{
 			(uint)MatEmission[0] << 14,
 			(uint)MatEmission[1] << 14,
 			(uint)MatEmission[2] << 14
-		];
+		};
 		for ( int i = 0; i < 4; i++ )
 		{
 			if ( (CurPolygonAttr & (1 << i)) == 0 )
@@ -801,8 +804,8 @@ public sealed partial class GPU3D
 
 	private void BoxTest( int[] paramArr )
 	{
-		Vertex[] cube = new Vertex[8];
-		Vertex[] face = new Vertex[10];
+		Vertex[] cube = _boxCube;
+		Vertex[] face = _boxFace;
 
 		AddCycles( 254 );
 		GXStat &= ~(1u << 1);
@@ -872,12 +875,12 @@ public sealed partial class GPU3D
 
 	private void VecTest( uint param )
 	{
-		short[] normal =
-		[
+		Span<short> normal = stackalloc short[]
+		{
 			(short)((short)((param & 0x000003FF) << 6) >> 6),
 			(short)((short)((param & 0x000FFC00) >> 4) >> 6),
 			(short)((short)((param & 0x3FF00000) >> 14) >> 6),
-		];
+		};
 
 		VecTestResult[0] = (short)((normal[0] * VecMatrix[0] + normal[1] * VecMatrix[4] + normal[2] * VecMatrix[8]) >> 9);
 		VecTestResult[1] = (short)((normal[0] * VecMatrix[1] + normal[1] * VecMatrix[5] + normal[2] * VecMatrix[9]) >> 9);

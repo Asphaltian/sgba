@@ -1,10 +1,12 @@
+using System.Buffers.Binary;
+
 namespace Emulotl.Nds;
 
 public sealed partial class ARMv5
 {
 	private const uint ItcmMask = NdsConstants.Arm9ItcmSize - 1;
 	private const uint DtcmMask = NdsConstants.Arm9DtcmSize - 1;
-	private const int CodeCacheTiming = 3;
+	public const int CodeCacheTiming = 3;
 
 	public void CP15Reset()
 	{
@@ -50,19 +52,19 @@ public sealed partial class ARMv5
 			uint bt2 = NDS.ARM9MemTimings[i >> 2, 2];
 			uint bt3 = NDS.ARM9MemTimings[i >> 2, 3];
 
-			MemTimings[i, 0] = (pu & 0x40) != 0 ? (byte)0xFF : (byte)(bt2 << 1);
+			MemTimings[(i << 2)] = (pu & 0x40) != 0 ? (byte)0xFF : (byte)(bt2 << 1);
 
 			if ( (pu & 0x10) != 0 )
 			{
-				MemTimings[i, 1] = 3;
-				MemTimings[i, 2] = 3;
-				MemTimings[i, 3] = 1;
+				MemTimings[(i << 2) | 1] = 3;
+				MemTimings[(i << 2) | 2] = 3;
+				MemTimings[(i << 2) | 3] = 1;
 			}
 			else
 			{
-				MemTimings[i, 1] = (byte)(bt0 << 1);
-				MemTimings[i, 2] = (byte)(bt2 << 1);
-				MemTimings[i, 3] = (byte)(bt3 << 1);
+				MemTimings[(i << 2) | 1] = (byte)(bt0 << 1);
+				MemTimings[(i << 2) | 2] = (byte)(bt2 << 1);
+				MemTimings[(i << 2) | 3] = (byte)(bt3 << 1);
 			}
 		}
 	}
@@ -92,10 +94,14 @@ public sealed partial class ARMv5
 
 	public void UpdateITCMSetting()
 	{
+		uint oldSize = ITCMSize;
 		if ( (CP15Control & (1 << 18)) != 0 )
 			ITCMSize = 0x200u << (int)((ITCMSetting >> 1) & 0x1F);
 		else
 			ITCMSize = 0;
+
+		if ( ITCMSize != oldSize )
+			NDS.JIT.InvalidateARM9();
 	}
 
 	public void UpdatePURegion( uint n )
@@ -211,6 +217,17 @@ public sealed partial class ARMv5
 		}
 
 		PU_Map = (CPSR & 0x1F) == 0x10 ? PU_UserMap : PU_PrivMap;
+		NDS.JIT.InvalidateARM9();
+	}
+
+	private void UpdateChangedRegions( uint diff, uint mask, int stride )
+	{
+		for ( int i = 0; i < 8; i++ )
+			if ( (diff & (mask << (i * stride))) != 0 )
+				UpdatePURegion( (uint)i );
+
+		if ( diff != 0 )
+			NDS.JIT.InvalidateARM9();
 	}
 
 	public void CP15Write( uint id, uint val )
@@ -231,36 +248,77 @@ public sealed partial class ARMv5
 					return;
 				}
 
-			case 0x200: PU_DataCacheable = val; return;
-			case 0x201: PU_CodeCacheable = val; return;
-			case 0x300: PU_DataCacheWrite = val; return;
+			case 0x200:
+				{
+					uint diff = PU_DataCacheable ^ val;
+					PU_DataCacheable = val;
+					UpdateChangedRegions( diff, 0x1, 1 );
+					return;
+				}
+
+			case 0x201:
+				{
+					uint diff = PU_CodeCacheable ^ val;
+					PU_CodeCacheable = val;
+					UpdateChangedRegions( diff, 0x1, 1 );
+					return;
+				}
+
+			case 0x300:
+				{
+					uint diff = PU_DataCacheWrite ^ val;
+					PU_DataCacheWrite = val;
+					UpdateChangedRegions( diff, 0x1, 1 );
+					return;
+				}
 
 			case 0x500:
-				PU_DataRW = 0;
-				PU_DataRW |= val & 0x0003;
-				PU_DataRW |= (val & 0x000C) << 2;
-				PU_DataRW |= (val & 0x0030) << 4;
-				PU_DataRW |= (val & 0x00C0) << 6;
-				PU_DataRW |= (val & 0x0300) << 8;
-				PU_DataRW |= (val & 0x0C00) << 10;
-				PU_DataRW |= (val & 0x3000) << 12;
-				PU_DataRW |= (val & 0xC000) << 14;
-				return;
+				{
+					uint old = PU_DataRW;
+					PU_DataRW = 0;
+					PU_DataRW |= val & 0x0003;
+					PU_DataRW |= (val & 0x000C) << 2;
+					PU_DataRW |= (val & 0x0030) << 4;
+					PU_DataRW |= (val & 0x00C0) << 6;
+					PU_DataRW |= (val & 0x0300) << 8;
+					PU_DataRW |= (val & 0x0C00) << 10;
+					PU_DataRW |= (val & 0x3000) << 12;
+					PU_DataRW |= (val & 0xC000) << 14;
+					UpdateChangedRegions( old ^ PU_DataRW, 0xF, 4 );
+					return;
+				}
 
 			case 0x501:
-				PU_CodeRW = 0;
-				PU_CodeRW |= val & 0x0003;
-				PU_CodeRW |= (val & 0x000C) << 2;
-				PU_CodeRW |= (val & 0x0030) << 4;
-				PU_CodeRW |= (val & 0x00C0) << 6;
-				PU_CodeRW |= (val & 0x0300) << 8;
-				PU_CodeRW |= (val & 0x0C00) << 10;
-				PU_CodeRW |= (val & 0x3000) << 12;
-				PU_CodeRW |= (val & 0xC000) << 14;
-				return;
+				{
+					uint old = PU_CodeRW;
+					PU_CodeRW = 0;
+					PU_CodeRW |= val & 0x0003;
+					PU_CodeRW |= (val & 0x000C) << 2;
+					PU_CodeRW |= (val & 0x0030) << 4;
+					PU_CodeRW |= (val & 0x00C0) << 6;
+					PU_CodeRW |= (val & 0x0300) << 8;
+					PU_CodeRW |= (val & 0x0C00) << 10;
+					PU_CodeRW |= (val & 0x3000) << 12;
+					PU_CodeRW |= (val & 0xC000) << 14;
+					UpdateChangedRegions( old ^ PU_CodeRW, 0xF, 4 );
+					return;
+				}
 
-			case 0x502: PU_DataRW = val; return;
-			case 0x503: PU_CodeRW = val; return;
+			case 0x502:
+				{
+					uint diff = PU_DataRW ^ val;
+					PU_DataRW = val;
+					UpdateChangedRegions( diff, 0xF, 4 );
+					return;
+				}
+
+			case 0x503:
+				{
+					uint diff = PU_CodeRW ^ val;
+					PU_CodeRW = val;
+					UpdateChangedRegions( diff, 0xF, 4 );
+					return;
+				}
 
 			case 0x600:
 			case 0x601:
@@ -381,10 +439,10 @@ public sealed partial class ARMv5
 		return 0;
 	}
 
-	private static ushort RdU16( byte[] m, uint o ) => (ushort)(m[o] | (m[o + 1] << 8));
-	private static uint RdU32( byte[] m, uint o ) => (uint)(m[o] | (m[o + 1] << 8) | (m[o + 2] << 16) | (m[o + 3] << 24));
-	private static void WrU16( byte[] m, uint o, ushort v ) { m[o] = (byte)v; m[o + 1] = (byte)(v >> 8); }
-	private static void WrU32( byte[] m, uint o, uint v ) { m[o] = (byte)v; m[o + 1] = (byte)(v >> 8); m[o + 2] = (byte)(v >> 16); m[o + 3] = (byte)(v >> 24); }
+	private static ushort RdU16( byte[] mem, uint offset ) => BinaryPrimitives.ReadUInt16LittleEndian( mem.AsSpan( (int)offset ) );
+	private static uint RdU32( byte[] mem, uint offset ) => BinaryPrimitives.ReadUInt32LittleEndian( mem.AsSpan( (int)offset ) );
+	private static void WrU16( byte[] mem, uint offset, ushort val ) => BinaryPrimitives.WriteUInt16LittleEndian( mem.AsSpan( (int)offset ), val );
+	private static void WrU32( byte[] mem, uint offset, uint val ) => BinaryPrimitives.WriteUInt32LittleEndian( mem.AsSpan( (int)offset ), val );
 
 	public uint CodeRead32( uint addr, bool branch )
 	{
@@ -416,7 +474,7 @@ public sealed partial class ARMv5
 		if ( (addr & DTCMMask) == DTCMBase ) { DataCycles = 1; val = DTCM[addr & DtcmMask]; return; }
 
 		val = BusRead8( addr );
-		DataCycles = MemTimings[addr >> 12, 1];
+		DataCycles = MemTimings[(addr >> 12) << 2 | 1];
 	}
 
 	public override void DataRead16( uint addr, ref uint val )
@@ -430,7 +488,7 @@ public sealed partial class ARMv5
 
 		if ( (addr & 0xFF000000) == 0x02000000 ) val = RdU16( NDS.MainRAM, addr & NDS.MainRAMMask );
 		else val = BusRead16( addr );
-		DataCycles = MemTimings[addr >> 12, 1];
+		DataCycles = MemTimings[(addr >> 12) << 2 | 1];
 	}
 
 	public override void DataRead32( uint addr, ref uint val )
@@ -444,7 +502,7 @@ public sealed partial class ARMv5
 
 		if ( (addr & 0xFF000000) == 0x02000000 ) val = RdU32( NDS.MainRAM, addr & NDS.MainRAMMask );
 		else val = BusRead32( addr );
-		DataCycles = MemTimings[addr >> 12, 2];
+		DataCycles = MemTimings[(addr >> 12) << 2 | 2];
 	}
 
 	public override void DataRead32S( uint addr, ref uint val )
@@ -456,7 +514,7 @@ public sealed partial class ARMv5
 
 		if ( (addr & 0xFF000000) == 0x02000000 ) val = RdU32( NDS.MainRAM, addr & NDS.MainRAMMask );
 		else val = BusRead32( addr );
-		DataCycles += MemTimings[addr >> 12, 3];
+		DataCycles += MemTimings[(addr >> 12) << 2 | 3];
 	}
 
 	public override void DataWrite8( uint addr, byte val )
@@ -464,11 +522,11 @@ public sealed partial class ARMv5
 		if ( (PU_Map[addr >> 12] & 0x02) == 0 ) { DataAbort(); return; }
 		DataRegion = addr;
 
-		if ( addr < ITCMSize ) { DataCycles = 1; ITCM[addr & ItcmMask] = val; return; }
+		if ( addr < ITCMSize ) { DataCycles = 1; NDS.JIT.Written( NDS.JIT.ITCM, addr & ItcmMask ); ITCM[addr & ItcmMask] = val; return; }
 		if ( (addr & DTCMMask) == DTCMBase ) { DataCycles = 1; DTCM[addr & DtcmMask] = val; return; }
 
 		BusWrite8( addr, val );
-		DataCycles = MemTimings[addr >> 12, 1];
+		DataCycles = MemTimings[(addr >> 12) << 2 | 1];
 	}
 
 	public override void DataWrite16( uint addr, ushort val )
@@ -477,12 +535,12 @@ public sealed partial class ARMv5
 		DataRegion = addr;
 		addr &= ~1u;
 
-		if ( addr < ITCMSize ) { DataCycles = 1; WrU16( ITCM, addr & ItcmMask, val ); return; }
+		if ( addr < ITCMSize ) { DataCycles = 1; NDS.JIT.Written( NDS.JIT.ITCM, addr & ItcmMask ); WrU16( ITCM, addr & ItcmMask, val ); return; }
 		if ( (addr & DTCMMask) == DTCMBase ) { DataCycles = 1; WrU16( DTCM, addr & DtcmMask, val ); return; }
 
-		if ( (addr & 0xFF000000) == 0x02000000 ) WrU16( NDS.MainRAM, addr & NDS.MainRAMMask, val );
+		if ( (addr & 0xFF000000) == 0x02000000 ) { NDS.JIT.Written( NDS.JIT.MainRAM, addr & NDS.MainRAMMask ); WrU16( NDS.MainRAM, addr & NDS.MainRAMMask, val ); }
 		else BusWrite16( addr, val );
-		DataCycles = MemTimings[addr >> 12, 1];
+		DataCycles = MemTimings[(addr >> 12) << 2 | 1];
 	}
 
 	public override void DataWrite32( uint addr, uint val )
@@ -491,28 +549,176 @@ public sealed partial class ARMv5
 		DataRegion = addr;
 		addr &= ~3u;
 
-		if ( addr < ITCMSize ) { DataCycles = 1; WrU32( ITCM, addr & ItcmMask, val ); return; }
+		if ( addr < ITCMSize ) { DataCycles = 1; NDS.JIT.Written( NDS.JIT.ITCM, addr & ItcmMask ); WrU32( ITCM, addr & ItcmMask, val ); return; }
 		if ( (addr & DTCMMask) == DTCMBase ) { DataCycles = 1; WrU32( DTCM, addr & DtcmMask, val ); return; }
 
-		if ( (addr & 0xFF000000) == 0x02000000 ) WrU32( NDS.MainRAM, addr & NDS.MainRAMMask, val );
+		if ( (addr & 0xFF000000) == 0x02000000 ) { NDS.JIT.Written( NDS.JIT.MainRAM, addr & NDS.MainRAMMask ); WrU32( NDS.MainRAM, addr & NDS.MainRAMMask, val ); }
 		else BusWrite32( addr, val );
-		DataCycles = MemTimings[addr >> 12, 2];
+		DataCycles = MemTimings[(addr >> 12) << 2 | 2];
 	}
 
 	public override void DataWrite32S( uint addr, uint val )
 	{
 		addr &= ~3u;
 
-		if ( addr < ITCMSize ) { DataCycles += 1; WrU32( ITCM, addr & ItcmMask, val ); return; }
+		if ( addr < ITCMSize ) { DataCycles += 1; NDS.JIT.Written( NDS.JIT.ITCM, addr & ItcmMask ); WrU32( ITCM, addr & ItcmMask, val ); return; }
 		if ( (addr & DTCMMask) == DTCMBase ) { DataCycles += 1; WrU32( DTCM, addr & DtcmMask, val ); return; }
 
-		if ( (addr & 0xFF000000) == 0x02000000 ) WrU32( NDS.MainRAM, addr & NDS.MainRAMMask, val );
+		if ( (addr & 0xFF000000) == 0x02000000 ) { NDS.JIT.Written( NDS.JIT.MainRAM, addr & NDS.MainRAMMask ); WrU32( NDS.MainRAM, addr & NDS.MainRAMMask, val ); }
 		else BusWrite32( addr, val );
-		DataCycles += MemTimings[addr >> 12, 3];
+		DataCycles += MemTimings[(addr >> 12) << 2 | 3];
+	}
+
+	public int FastRead8( uint addr, out uint val )
+	{
+		val = 0;
+		if ( (PU_Map[addr >> 12] & 0x01) == 0 ) return -1;
+		if ( addr < ITCMSize ) { val = ITCM[addr & ItcmMask]; return 1; }
+		if ( (addr & DTCMMask) == DTCMBase ) { val = DTCM[addr & DtcmMask]; return 1; }
+		if ( addr >> 24 != 0x02 ) return -1;
+		val = NDS.MainRAM[addr & NDS.MainRAMMask];
+		return MemTimings[((addr >> 12) << 2) | 1];
+	}
+
+	public int FastWrite8( uint addr, byte val )
+	{
+		if ( (PU_Map[addr >> 12] & 0x02) == 0 ) return -1;
+		if ( addr < ITCMSize )
+		{
+			if ( NDS.JIT.ITCM.HasCode( addr & ItcmMask ) ) return -1;
+			ITCM[addr & ItcmMask] = val;
+			return 1;
+		}
+		if ( (addr & DTCMMask) == DTCMBase ) { DTCM[addr & DtcmMask] = val; return 1; }
+		if ( addr >> 24 != 0x02 || NDS.JIT.MainRAM.HasCode( addr & NDS.MainRAMMask ) ) return -1;
+		NDS.MainRAM[addr & NDS.MainRAMMask] = val;
+		return MemTimings[((addr >> 12) << 2) | 1];
+	}
+
+	public int FastRead16( uint addr, out uint val )
+	{
+		val = 0;
+		if ( (PU_Map[addr >> 12] & 0x01) == 0 ) return -1;
+		addr &= ~1u;
+		if ( addr < ITCMSize ) { val = RdU16( ITCM, addr & ItcmMask ); return 1; }
+		if ( (addr & DTCMMask) == DTCMBase ) { val = RdU16( DTCM, addr & DtcmMask ); return 1; }
+		if ( addr >> 24 != 0x02 ) return -1;
+		val = RdU16( NDS.MainRAM, addr & NDS.MainRAMMask );
+		return MemTimings[((addr >> 12) << 2) | 1];
+	}
+
+	public int FastWrite16( uint addr, ushort val )
+	{
+		if ( (PU_Map[addr >> 12] & 0x02) == 0 ) return -1;
+		addr &= ~1u;
+		if ( addr < ITCMSize )
+		{
+			if ( NDS.JIT.ITCM.HasCode( addr & ItcmMask ) ) return -1;
+			WrU16( ITCM, addr & ItcmMask, val );
+			return 1;
+		}
+		if ( (addr & DTCMMask) == DTCMBase ) { WrU16( DTCM, addr & DtcmMask, val ); return 1; }
+		if ( addr >> 24 != 0x02 || NDS.JIT.MainRAM.HasCode( addr & NDS.MainRAMMask ) ) return -1;
+		WrU16( NDS.MainRAM, addr & NDS.MainRAMMask, val );
+		return MemTimings[((addr >> 12) << 2) | 1];
+	}
+
+	public int FastRead32( uint addr, out uint val )
+	{
+		val = 0;
+		if ( (PU_Map[addr >> 12] & 0x01) == 0 ) return -1;
+		addr &= ~3u;
+		if ( addr < ITCMSize ) { val = RdU32( ITCM, addr & ItcmMask ); return 1; }
+		if ( (addr & DTCMMask) == DTCMBase ) { val = RdU32( DTCM, addr & DtcmMask ); return 1; }
+		if ( addr >> 24 != 0x02 ) return -1;
+		val = RdU32( NDS.MainRAM, addr & NDS.MainRAMMask );
+		return MemTimings[((addr >> 12) << 2) | 2];
+	}
+
+	public int FastWrite32( uint addr, uint val )
+	{
+		if ( (PU_Map[addr >> 12] & 0x02) == 0 ) return -1;
+		addr &= ~3u;
+		if ( addr < ITCMSize )
+		{
+			if ( NDS.JIT.ITCM.HasCode( addr & ItcmMask ) ) return -1;
+			WrU32( ITCM, addr & ItcmMask, val );
+			return 1;
+		}
+		if ( (addr & DTCMMask) == DTCMBase ) { WrU32( DTCM, addr & DtcmMask, val ); return 1; }
+		if ( addr >> 24 != 0x02 || NDS.JIT.MainRAM.HasCode( addr & NDS.MainRAMMask ) ) return -1;
+		WrU32( NDS.MainRAM, addr & NDS.MainRAMMask, val );
+		return MemTimings[((addr >> 12) << 2) | 2];
+	}
+
+	public override bool FastRange( uint addr, int count, bool write, out byte[] mem, out uint offset )
+	{
+		mem = null;
+		offset = 0;
+		uint last = addr + (uint)(count - 1) * 4;
+		if ( (addr ^ last) >> 12 != 0 || (PU_Map[addr >> 12] & (write ? 0x02 : 0x01)) == 0 ) return false;
+
+		JitMemory code = null;
+		if ( last < ITCMSize )
+		{
+			mem = ITCM;
+			offset = addr & ItcmMask;
+			code = NDS.JIT.ITCM;
+			DataCycles = count;
+		}
+		else if ( addr < ITCMSize )
+		{
+			return false;
+		}
+		else if ( (addr & DTCMMask) == DTCMBase )
+		{
+			mem = DTCM;
+			offset = addr & DtcmMask;
+			DataCycles = count;
+		}
+		else if ( addr >> 24 == 0x02 )
+		{
+			mem = NDS.MainRAM;
+			offset = addr & NDS.MainRAMMask;
+			code = NDS.JIT.MainRAM;
+			DataCycles = MemTimings[((addr >> 12) << 2) | 2] + (count - 1) * MemTimings[((addr >> 12) << 2) | 3];
+		}
+		else
+		{
+			return false;
+		}
+
+		DataRegion = addr;
+		return !write || code == null || !code.HasCode( offset, (uint)count * 4 );
 	}
 
 	public void GetCodeMemRegion( uint addr, ref MemRegion region )
 	{
 		NDS.GetARM9CodeMem( addr, ref region );
+	}
+
+	private void DoSavestateCP15( Savestate file )
+	{
+		file.Section( "CP15" );
+
+		file.Var( ref CP15Control );
+		file.Var( ref DTCMSetting );
+		file.Var( ref ITCMSetting );
+		file.VarArray( ITCM );
+		file.VarArray( DTCM );
+
+		file.Var( ref PU_CodeCacheable );
+		file.Var( ref PU_DataCacheable );
+		file.Var( ref PU_DataCacheWrite );
+		file.Var( ref PU_CodeRW );
+		file.Var( ref PU_DataRW );
+		file.VarArray( PU_Region );
+
+		if ( file.Saving )
+			return;
+
+		UpdateDTCMSetting();
+		UpdateITCMSetting();
+		UpdatePURegions( true );
 	}
 }

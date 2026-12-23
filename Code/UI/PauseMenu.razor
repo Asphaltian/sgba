@@ -383,7 +383,8 @@
 
 	private void RefreshSlots()
 	{
-		int count = Emulator.Profile.StateSlotCount;
+		SystemProfile profile = Emulator.Profile;
+		int count = profile.StateSlotCount;
 		if ( _slots.Length != count )
 		{
 			foreach ( Slot slot in _slots )
@@ -392,12 +393,12 @@
 		}
 
 		for ( int i = 0; i < count; i++ )
-			RefreshSlot( ref _slots[i], Emulator.GetStatePath( i + 1 ) );
+			RefreshSlot( ref _slots[i], Emulator.GetStatePath( i + 1 ), profile );
 
 		_slotVersion++;
 	}
 
-	private static void RefreshSlot( ref Slot slot, string path )
+	private static void RefreshSlot( ref Slot slot, string path, SystemProfile profile )
 	{
 		slot.Preview?.Dispose();
 		slot = default;
@@ -406,12 +407,13 @@
 
 		byte[] data = FileSystem.Data.ReadAllBytes( path ).ToArray();
 		slot.Occupied = true;
-		slot.Created = GbaSerialize.ReadTimestamp( data );
+		slot.Created = SuspendPoint.ReadTimestamp( data, profile.StateMagic );
 
-		byte[] screenshot = GbaSerialize.ReadScreenshot( data );
+		ScreenSpec screen = profile.Screens[0];
+		byte[] screenshot = SuspendPoint.ReadScreenshot( data, profile.StateMagic, screen.Width * screen.Height * 4 );
 		if ( screenshot != null )
 		{
-			slot.Preview = Texture.Create( GbaConstants.ScreenWidth, GbaConstants.ScreenHeight, ImageFormat.RGBA8888 )
+			slot.Preview = Texture.Create( screen.Width, screen.Height, ImageFormat.RGBA8888 )
 				.WithName( "suspend-preview" )
 				.WithData( screenshot )
 				.Finish();

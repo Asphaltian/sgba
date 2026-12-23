@@ -41,6 +41,10 @@ public sealed partial class NDS
 	private void ResetScheduler()
 	{
 		SysTimestamp = 0;
+		ARM9Timestamp = 0;
+		ARM9Target = 0;
+		ARM7Timestamp = 0;
+		ARM7Target = 0;
 		CurCPU = 0;
 		Array.Clear( _schedList );
 		_schedMask = 0;

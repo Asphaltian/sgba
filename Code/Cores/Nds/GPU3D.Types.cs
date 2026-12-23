@@ -14,6 +14,29 @@ public struct Vertex
 
 	public readonly int GetPos( int i ) => i switch { 0 => Px, 1 => Py, 2 => Pz, _ => Pw };
 	public void SetPos( int i, int v ) { switch ( i ) { case 0: Px = v; break; case 1: Py = v; break; case 2: Pz = v; break; default: Pw = v; break; } }
+
+	public void DoSavestate( Savestate file )
+	{
+		file.Var( ref Px );
+		file.Var( ref Py );
+		file.Var( ref Pz );
+		file.Var( ref Pw );
+		file.Var( ref Cr );
+		file.Var( ref Cg );
+		file.Var( ref Cb );
+		file.Var( ref Tu );
+		file.Var( ref Tv );
+
+		file.Var( ref Clipped );
+
+		file.Var( ref Fx );
+		file.Var( ref Fy );
+		file.Var( ref Fcr );
+		file.Var( ref Fcg );
+		file.Var( ref Fcb );
+		file.Var( ref Hx );
+		file.Var( ref Hy );
+	}
 }
 
 public sealed class Polygon

@@ -4,23 +4,16 @@ namespace Emulotl.Gba;
 
 public static class GbaSerialize
 {
-	private const uint Magic = 0x53474241;
+	public const uint Magic = 0x53474241;
 	public const int SlotCount = 4;
-	public const int ScreenshotSize = GbaConstants.ScreenWidth * GbaConstants.ScreenHeight * 4;
-	private const int HeaderSize = sizeof( uint ) + sizeof( long );
+	private const int ScreenshotSize = GbaConstants.ScreenWidth * GbaConstants.ScreenHeight * 4;
 
 	public static byte[] Save( Gba gba, byte[] screenshot )
 	{
 		using var ms = new MemoryStream();
 		using var w = new BinaryWriter( ms );
 
-		w.Write( Magic );
-		w.Write( DateTime.UtcNow.Ticks );
-
-		if ( screenshot != null && screenshot.Length == ScreenshotSize )
-			w.Write( screenshot );
-		else
-			w.Write( new byte[ScreenshotSize] );
+		SuspendPoint.WriteHeader( w, Magic, screenshot, ScreenshotSize );
 
 		WriteCpu( w, gba.Cpu );
 		WriteMemory( w, gba.Memory );
@@ -48,8 +41,7 @@ public static class GbaSerialize
 		using var ms = new MemoryStream( data );
 		using var r = new BinaryReader( ms );
 
-		ValidateHeader( r );
-		r.BaseStream.Position = HeaderSize + ScreenshotSize;
+		r.BaseStream.Position = SuspendPoint.ReadHeader( data, Magic, ScreenshotSize );
 
 		ReadCpu( r, gba.Cpu );
 		ReadMemory( r, gba.Memory );
@@ -87,46 +79,6 @@ public static class GbaSerialize
 		gba.Video._oldCharBase[1] = (uint)((gba.Video.BgCnt[3] >> 2) & 3) * 0x4000u;
 		gba.Video._oldCharBaseFirstY[0] = 0;
 		gba.Video._oldCharBaseFirstY[1] = 0;
-	}
-
-	public static byte[] ReadScreenshot( byte[] data )
-	{
-		if ( data == null || data.Length < HeaderSize + ScreenshotSize )
-			return null;
-
-		using var ms = new MemoryStream( data );
-		using var r = new BinaryReader( ms );
-
-		if ( !TryValidateHeader( r ) )
-			return null;
-
-		r.BaseStream.Position = HeaderSize;
-		return r.ReadBytes( ScreenshotSize );
-	}
-
-	public static DateTime? ReadTimestamp( byte[] data )
-	{
-		if ( data == null || data.Length < HeaderSize )
-			return null;
-
-		using var ms = new MemoryStream( data );
-		using var r = new BinaryReader( ms );
-
-		if ( !TryValidateHeader( r ) )
-			return null;
-
-		return new DateTime( r.ReadInt64(), DateTimeKind.Utc ).ToLocalTime();
-	}
-
-	private static void ValidateHeader( BinaryReader r )
-	{
-		if ( !TryValidateHeader( r ) )
-			throw new Exception( "Invalid suspend point." );
-	}
-
-	private static bool TryValidateHeader( BinaryReader r )
-	{
-		return r.ReadUInt32() == Magic;
 	}
 
 	private static void WriteCpu( BinaryWriter w, ArmCore cpu )

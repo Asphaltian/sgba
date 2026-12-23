@@ -278,4 +278,24 @@ public sealed partial class GPU
 	{
 		TotalScanlines = 263;
 	}
+
+	private void DoSavestateLcd( Savestate file )
+	{
+		file.Var( ref ScreensEnabled );
+		file.Var( ref ScreenSwap );
+
+		file.Var( ref VCount );
+		file.Var( ref VCountOverride );
+		file.Var( ref NextVCount );
+		file.Var( ref TotalScanlines );
+
+		file.VarArray( DispStat );
+		file.VarArray( VMatch );
+
+		file.Var( ref RunFIFO );
+		file.VarArray( DispFIFO );
+		file.Var( ref DispFIFOReadPtr );
+		file.Var( ref DispFIFOWritePtr );
+		file.VarArray( DispFIFOBuffer );
+	}
 }

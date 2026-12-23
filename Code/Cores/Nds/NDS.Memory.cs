@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace Emulotl.Nds;
 
 public sealed partial class NDS
@@ -7,8 +9,8 @@ public sealed partial class NDS
 
 	public uint MainRAMMask = NdsConstants.MainRamSize - 1;
 	public byte WRAMCnt;
-	private MemRegion SWRAM_ARM9;
-	private MemRegion SWRAM_ARM7;
+	internal MemRegion SWRAM_ARM9;
+	internal MemRegion SWRAM_ARM7;
 
 	public ushort[] ExMemCnt = new ushort[2];
 	public ushort WifiWaitCnt;
@@ -72,6 +74,8 @@ public sealed partial class NDS
 				SWRAM_ARM7 = new MemRegion { Mem = SharedWRAM, Offset = 0, Mask = 0x7FFF };
 				break;
 		}
+
+		JIT.InvalidateRegion( 0x03 );
 	}
 
 	public void GetARM9CodeMem( uint addr, ref MemRegion region )
@@ -189,10 +193,14 @@ public sealed partial class NDS
 
 	private bool WifiPowered => (PowerControl7 & (1 << 1)) != 0;
 
-	internal static ushort Read16( byte[] mem, uint offset ) => (ushort)(mem[offset] | (mem[offset + 1] << 8));
-	internal static uint Read32( byte[] mem, uint offset ) => (uint)(mem[offset] | (mem[offset + 1] << 8) | (mem[offset + 2] << 16) | (mem[offset + 3] << 24));
-	internal static void Write16( byte[] mem, uint offset, ushort val ) { mem[offset] = (byte)val; mem[offset + 1] = (byte)(val >> 8); }
-	internal static void Write32( byte[] mem, uint offset, uint val ) { mem[offset] = (byte)val; mem[offset + 1] = (byte)(val >> 8); mem[offset + 2] = (byte)(val >> 16); mem[offset + 3] = (byte)(val >> 24); }
+	internal static ushort Read16( byte[] mem, uint offset ) => BinaryPrimitives.ReadUInt16LittleEndian( mem.AsSpan( (int)offset ) );
+	internal static uint Read32( byte[] mem, uint offset ) => BinaryPrimitives.ReadUInt32LittleEndian( mem.AsSpan( (int)offset ) );
+	internal static void Write16( byte[] mem, uint offset, ushort val ) => BinaryPrimitives.WriteUInt16LittleEndian( mem.AsSpan( (int)offset ), val );
+	internal static void Write32( byte[] mem, uint offset, uint val ) => BinaryPrimitives.WriteUInt32LittleEndian( mem.AsSpan( (int)offset ), val );
+
+	private void WriteCode8( JitMemory code, byte[] mem, uint offset, byte val ) { JIT.Written( code, offset ); mem[offset] = val; }
+	private void WriteCode16( JitMemory code, byte[] mem, uint offset, ushort val ) { JIT.Written( code, offset ); Write16( mem, offset, val ); }
+	private void WriteCode32( JitMemory code, byte[] mem, uint offset, uint val ) { JIT.Written( code, offset ); Write32( mem, offset, val ); }
 
 	public byte ARM9Read8( uint addr )
 	{
@@ -284,8 +292,8 @@ public sealed partial class NDS
 	{
 		switch ( addr & 0xFF000000 )
 		{
-			case 0x02000000: MainRAM[addr & MainRAMMask] = val; return;
-			case 0x03000000: if ( SWRAM_ARM9.Mem != null ) SWRAM_ARM9.Mem[SWRAM_ARM9.Offset + (addr & SWRAM_ARM9.Mask)] = val; return;
+			case 0x02000000: WriteCode8( JIT.MainRAM, MainRAM, addr & MainRAMMask, val ); return;
+			case 0x03000000: if ( SWRAM_ARM9.Mem != null ) WriteCode8( JIT.SharedWRAM, SWRAM_ARM9.Mem, SWRAM_ARM9.Offset + (addr & SWRAM_ARM9.Mask), val ); return;
 			case 0x04000000: ARM9IOWrite8( addr, val ); return;
 		}
 	}
@@ -295,8 +303,8 @@ public sealed partial class NDS
 		addr &= ~0x1u;
 		switch ( addr & 0xFF000000 )
 		{
-			case 0x02000000: Write16( MainRAM, addr & MainRAMMask, val ); return;
-			case 0x03000000: if ( SWRAM_ARM9.Mem != null ) Write16( SWRAM_ARM9.Mem, SWRAM_ARM9.Offset + (addr & SWRAM_ARM9.Mask), val ); return;
+			case 0x02000000: WriteCode16( JIT.MainRAM, MainRAM, addr & MainRAMMask, val ); return;
+			case 0x03000000: if ( SWRAM_ARM9.Mem != null ) WriteCode16( JIT.SharedWRAM, SWRAM_ARM9.Mem, SWRAM_ARM9.Offset + (addr & SWRAM_ARM9.Mask), val ); return;
 			case 0x04000000: ARM9IOWrite16( addr, val ); return;
 			case 0x05000000: if ( PaletteEnabled9( addr ) ) GPU.WritePalette( addr, val, 2 ); return;
 			case 0x06000000: WriteVRAM9( addr, val, 2 ); return;
@@ -310,8 +318,8 @@ public sealed partial class NDS
 		switch ( addr & 0xFF000000 )
 		{
 			case 0x02000000:
-				Write32( MainRAM, addr & MainRAMMask, val ); return;
-			case 0x03000000: if ( SWRAM_ARM9.Mem != null ) Write32( SWRAM_ARM9.Mem, SWRAM_ARM9.Offset + (addr & SWRAM_ARM9.Mask), val ); return;
+				WriteCode32( JIT.MainRAM, MainRAM, addr & MainRAMMask, val ); return;
+			case 0x03000000: if ( SWRAM_ARM9.Mem != null ) WriteCode32( JIT.SharedWRAM, SWRAM_ARM9.Mem, SWRAM_ARM9.Offset + (addr & SWRAM_ARM9.Mask), val ); return;
 			case 0x04000000: ARM9IOWrite32( addr, val ); return;
 			case 0x05000000: if ( PaletteEnabled9( addr ) ) GPU.WritePalette( addr, val, 4 ); return;
 			case 0x06000000: WriteVRAM9( addr, val, 4 ); return;
@@ -415,12 +423,12 @@ public sealed partial class NDS
 		switch ( addr & 0xFF800000 )
 		{
 			case 0x02000000:
-			case 0x02800000: MainRAM[addr & MainRAMMask] = val; return;
+			case 0x02800000: WriteCode8( JIT.MainRAM, MainRAM, addr & MainRAMMask, val ); return;
 			case 0x03000000:
-				if ( SWRAM_ARM7.Mem != null ) SWRAM_ARM7.Mem[SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask)] = val;
-				else ARM7WRAM[addr & (NdsConstants.Arm7WramSize - 1)] = val;
+				if ( SWRAM_ARM7.Mem != null ) WriteCode8( JIT.SharedWRAM, SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask), val );
+				else WriteCode8( JIT.ARM7WRAM, ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val );
 				return;
-			case 0x03800000: ARM7WRAM[addr & (NdsConstants.Arm7WramSize - 1)] = val; return;
+			case 0x03800000: WriteCode8( JIT.ARM7WRAM, ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val ); return;
 			case 0x04000000: ARM7IOWrite8( addr, val ); return;
 			case 0x06000000:
 			case 0x06800000: GPU.WriteVRAM_ARM7( addr, val, 1 ); return;
@@ -433,12 +441,12 @@ public sealed partial class NDS
 		switch ( addr & 0xFF800000 )
 		{
 			case 0x02000000:
-			case 0x02800000: Write16( MainRAM, addr & MainRAMMask, val ); return;
+			case 0x02800000: WriteCode16( JIT.MainRAM, MainRAM, addr & MainRAMMask, val ); return;
 			case 0x03000000:
-				if ( SWRAM_ARM7.Mem != null ) Write16( SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask), val );
-				else Write16( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val );
+				if ( SWRAM_ARM7.Mem != null ) WriteCode16( JIT.SharedWRAM, SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask), val );
+				else WriteCode16( JIT.ARM7WRAM, ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val );
 				return;
-			case 0x03800000: Write16( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val ); return;
+			case 0x03800000: WriteCode16( JIT.ARM7WRAM, ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val ); return;
 			case 0x04000000: ARM7IOWrite16( addr, val ); return;
 			case 0x04800000: if ( addr < 0x04810000 && WifiPowered ) Wifi.Write( addr, val ); return;
 			case 0x06000000:
@@ -453,13 +461,13 @@ public sealed partial class NDS
 		{
 			case 0x02000000:
 			case 0x02800000:
-				Write32( MainRAM, addr & MainRAMMask, val ); return;
+				WriteCode32( JIT.MainRAM, MainRAM, addr & MainRAMMask, val ); return;
 			case 0x03000000:
-				if ( SWRAM_ARM7.Mem != null ) Write32( SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask), val );
-				else Write32( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val );
+				if ( SWRAM_ARM7.Mem != null ) WriteCode32( JIT.SharedWRAM, SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask), val );
+				else WriteCode32( JIT.ARM7WRAM, ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val );
 				return;
 			case 0x03800000:
-				Write32( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val ); return;
+				WriteCode32( JIT.ARM7WRAM, ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1), val ); return;
 			case 0x04000000: ARM7IOWrite32( addr, val ); return;
 			case 0x04800000: if ( addr < 0x04810000 && WifiPowered ) { Wifi.Write( addr, (ushort)val ); Wifi.Write( addr + 2, (ushort)(val >> 16) ); } return;
 			case 0x06000000:

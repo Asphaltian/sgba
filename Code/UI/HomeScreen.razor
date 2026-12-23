@@ -10,7 +10,7 @@
 	<div class="profile-avatar" style="background-image: url( avatar:@Connection.Local.SteamId )" />
 	<HomeClock />
 
-	<HomeCarousel Items=@_carouselItems Title=@HomeTitle SelectedIndex=@_selectedIndex NavFocused=@_navFocused Launching=@(_launching && !_allSoftwareOpen) ViewMorePressed=@(_pressedButton == ButtonViewMore) Blocked=@ModalOpen OnActivate=@((int index) => ActivateCarouselItem( index )) />
+	<HomeCarousel Items=@_carouselItems Title=@HomeGame?.DisplayTitle SelectedIndex=@_selectedIndex NavFocused=@_navFocused Launching=@(_launching && !_allSoftwareOpen) ViewMorePressed=@(_pressedButton == ButtonViewMore) Blocked=@ModalOpen OnActivate=@((int index) => ActivateCarouselItem( index )) />
 
 	<HomeNavPill Items=@NavItems SelectedIndex=@(_navFocused ? _navSelection : -1) PressedIndex=@_pressedButton Blocked=@ModalOpen OnActivate=@((int index) => ActivateNavItemWithMouse( index )) />
 
@@ -106,7 +106,6 @@
 	private bool IsBusy => _pressedButton >= 0 || _launching;
 	private int ViewMoreIndex => _homeGames.Count;
 	private GameEntry HomeGame => _selectedIndex < _homeGames.Count ? _homeGames[_selectedIndex] : null;
-	private string HomeTitle => _navFocused ? null : HomeGame?.DisplayTitle ?? "#home.viewmore";
 
 	private GameEntry SelectedGame
 	{

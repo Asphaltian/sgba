@@ -101,6 +101,10 @@ public sealed class Wifi
 	private const int W_RXTXAddr = 0x268;
 
 	private readonly NDS _nds;
+	private readonly WifiAP AP = new();
+
+	private LocalMP MP;
+	private int MPInstance;
 
 	private readonly byte[] RAM = new byte[0x2000];
 	private readonly ushort[] IO = new ushort[0x1000 >> 1];
@@ -108,6 +112,9 @@ public sealed class Wifi
 	private static readonly byte[] MPCmdMAC = { 0x03, 0x09, 0xBF, 0x00, 0x00, 0x00 };
 	private static readonly byte[] MPReplyMAC = { 0x03, 0x09, 0xBF, 0x00, 0x00, 0x10 };
 	private static readonly byte[] MPAckMAC = { 0x03, 0x09, 0xBF, 0x00, 0x00, 0x03 };
+
+	private static readonly ushort[] RFPinsByStatus = { 0x04, 0x84, 0, 0x46, 0, 0x84, 0x87, 0, 0x46, 0x04 };
+	private static readonly int[] BssidOffset = { 16, 4, 10, 0 };
 
 	private const int kTimerInterval = 8;
 	private const uint kTimeCheckMask = 0xFFFFFFF8;
@@ -151,7 +158,7 @@ public sealed class Wifi
 	private readonly TXSlot[] TXSlots = new TXSlot[6];
 	private readonly byte[] TXBuffer = new byte[0x2000];
 
-	private readonly byte[] RXBuffer = new byte[2048];
+	private readonly byte[] RXBuffer = new byte[LocalMP.MaxFrameSize + 64];
 	private uint RXBufferPtr;
 	private int RXTime;
 	private uint RXHalfwordTimeMask;
@@ -163,7 +170,8 @@ public sealed class Wifi
 	private int MPReplyTimer;
 	private ushort MPClientMask, MPClientFail;
 
-	private readonly byte[] MPClientReplies = new byte[15 * 1024];
+	private readonly byte[] MPClientReplies = new byte[15 * 1024 + LocalMP.MaxFrameSize];
+	private readonly byte[] MPFrame = new byte[12 + 32];
 
 	private ushort MPLastSeqno;
 
@@ -177,6 +185,18 @@ public sealed class Wifi
 	public Wifi( NDS nds )
 	{
 		_nds = nds;
+	}
+
+	public void SetMultiplayer( LocalMP mp, int instance )
+	{
+		if ( PowerOn )
+			MP?.End( MPInstance );
+
+		MP = mp;
+		MPInstance = instance;
+
+		if ( PowerOn )
+			MP?.Begin( MPInstance );
 	}
 
 	private ref ushort IOPORT( int x ) => ref IO[x >> 1];
@@ -273,7 +293,8 @@ public sealed class Wifi
 
 		CurChannel = 0;
 
-		IOPORT( 0x000 ) = 0x1440;
+		byte consoleType = fw[0x1D];
+		IOPORT( W_ID ) = consoleType is 0x20 or 0x63 ? (ushort)0xC340 : (ushort)0x1440;
 
 		IO[0x018 >> 1] = 0xFFFF; IO[0x01A >> 1] = 0xFFFF; IO[0x01C >> 1] = 0xFFFF;
 		IO[0x020 >> 1] = 0xFFFF; IO[0x022 >> 1] = 0xFFFF; IO[0x024 >> 1] = 0xFFFF;
@@ -312,6 +333,8 @@ public sealed class Wifi
 		NextSync = 0;
 		RXTimestamp = 0;
 
+		AP.Reset();
+
 		_nds.CancelEvent( SysEvent.Wifi );
 	}
 
@@ -337,9 +360,15 @@ public sealed class Wifi
 
 		PowerOn = on;
 		if ( on )
+		{
 			ScheduleTimer( true );
+			MP?.Begin( MPInstance );
+		}
 		else
+		{
 			_nds.CancelEvent( SysEvent.Wifi );
+			MP?.End( MPInstance );
+		}
 	}
 
 	public void SetPowerCnt( uint val )
@@ -405,9 +434,8 @@ public sealed class Wifi
 
 	private void SetStatus( uint status )
 	{
-		ushort[] rfpins = { 0x04, 0x84, 0, 0x46, 0, 0x84, 0x87, 0, 0x46, 0x04 };
 		IOPORT( W_RFStatus ) = (ushort)status;
-		IOPORT( W_RFPins ) = rfpins[status];
+		IOPORT( W_RFPins ) = RFPinsByStatus[status];
 	}
 
 	private void UpdatePowerStatus( int power )
@@ -558,6 +586,32 @@ public sealed class Wifi
 
 		if ( CurChannel == 0 ) return;
 		TXBuffer[9] = (byte)CurChannel;
+
+		switch ( num )
+		{
+			case 0:
+			case 2:
+			case 3:
+				MP?.SendPacket( MPInstance, TXBuffer.AsSpan( 0, 12 + len ), USTimestamp );
+				if ( !IsMP ) AP.SendPacket( TXBuffer.AsSpan( 0, 12 + len ) );
+				break;
+
+			case 1:
+				W16( TXBuffer, 12 + 24 + 2, MPClientMask );
+				MP?.SendCmd( MPInstance, TXBuffer.AsSpan( 0, 12 + len ), USTimestamp );
+				break;
+
+			case 5:
+				IncrementTXCount( ref slot );
+				MP?.SendReply( MPInstance, TXBuffer.AsSpan( 0, 12 + len ), USTimestamp, IOPORT( W_AIDLow ) );
+				break;
+
+			case 4:
+				W32( TXBuffer, 0xC + 24, (uint)USCounter );
+				W32( TXBuffer, 0xC + 28, (uint)(USCounter >> 32) );
+				MP?.SendPacket( MPInstance, TXBuffer.AsSpan( 0, 12 + len ), USTimestamp );
+				break;
+		}
 	}
 
 	private void StartTX_LocN( int nslot, int loc )
@@ -646,6 +700,83 @@ public sealed class Wifi
 		if ( (txstart & 0x0001) != 0 ) { StartTX_LocN( 0, 0 ); return; }
 	}
 
+	private void SendMPDefaultReply()
+	{
+		byte[] reply = MPFrame;
+		Array.Clear( reply );
+
+		W16( reply, 0xA, 28 );
+		reply[0x8] = 0x14;
+
+		if ( CurChannel == 0 ) return;
+		reply[0x9] = (byte)CurChannel;
+
+		W16( reply, 0xC + 0x00, 0x0158 );
+		W16( reply, 0xC + 0x02, 0x00F0 );
+		W16( reply, 0xC + 0x04, IOPORT( W_BSSID0 ) );
+		W16( reply, 0xC + 0x06, IOPORT( W_BSSID1 ) );
+		W16( reply, 0xC + 0x08, IOPORT( W_BSSID2 ) );
+		W16( reply, 0xC + 0x0A, IOPORT( W_MACAddr0 ) );
+		W16( reply, 0xC + 0x0C, IOPORT( W_MACAddr1 ) );
+		W16( reply, 0xC + 0x0E, IOPORT( W_MACAddr2 ) );
+		W16( reply, 0xC + 0x10, 0x0903 );
+		W16( reply, 0xC + 0x12, 0x00BF );
+		W16( reply, 0xC + 0x14, 0x1000 );
+		W16( reply, 0xC + 0x16, (ushort)(IOPORT( W_TXSeqNo ) << 4) );
+		W32( reply, 0xC + 0x18, 0 );
+
+		MP?.SendReply( MPInstance, reply.AsSpan( 0, 12 + 28 ), USTimestamp, IOPORT( W_AIDLow ) );
+	}
+
+	private void SendMPAck( ushort cmdcount, ushort clientfail )
+	{
+		byte[] ack = MPFrame;
+		Array.Clear( ack );
+
+		int rate = TXSlots[1].Rate;
+
+		W16( ack, 0xA, 32 );
+		ack[0x8] = rate == 2 ? (byte)0x14 : (byte)0xA;
+
+		if ( CurChannel == 0 ) return;
+		ack[0x9] = (byte)CurChannel;
+
+		W16( ack, 0xC + 0x00, 0x0218 );
+		W16( ack, 0xC + 0x02, 0 );
+		W16( ack, 0xC + 0x04, 0x0903 );
+		W16( ack, 0xC + 0x06, 0x00BF );
+		W16( ack, 0xC + 0x08, 0x0300 );
+		W16( ack, 0xC + 0x0A, IOPORT( W_BSSID0 ) );
+		W16( ack, 0xC + 0x0C, IOPORT( W_BSSID1 ) );
+		W16( ack, 0xC + 0x0E, IOPORT( W_BSSID2 ) );
+		W16( ack, 0xC + 0x10, IOPORT( W_MACAddr0 ) );
+		W16( ack, 0xC + 0x12, IOPORT( W_MACAddr1 ) );
+		W16( ack, 0xC + 0x14, IOPORT( W_MACAddr2 ) );
+		W16( ack, 0xC + 0x16, (ushort)(IOPORT( W_TXSeqNo ) << 4) );
+		W16( ack, 0xC + 0x18, cmdcount );
+		W16( ack, 0xC + 0x1A, clientfail );
+		W32( ack, 0xC + 0x1C, 0 );
+
+		if ( clientfail == 0 )
+		{
+			uint nextbeacon;
+			if ( (IOPORT( W_TXBusy ) & 0x0010) != 0 )
+				nextbeacon = 0;
+			else
+				nextbeacon = (uint)((IOPORT( W_BeaconCount1 ) - 1) << 10) + (0x400 - (uint)(USCounter & 0x3FF));
+
+			int runahead = (int)Math.Min( CmdCounter, nextbeacon );
+			if ( CmdCounter < 1000 ) runahead -= 210;
+			W32( ack, 0, (uint)Math.Max( runahead - (32 * (rate == 2 ? 4 : 8)), 0 ) );
+		}
+		else
+		{
+			W32( ack, 0, (uint)PreambleLen( rate ) );
+		}
+
+		MP?.SendAck( MPInstance, ack.AsSpan( 0, 12 + 32 ), USTimestamp );
+	}
+
 	private void SendMPReply( ushort clienttime, ushort clientmask )
 	{
 		ref TXSlot slot = ref TXSlots[5];
@@ -681,6 +812,7 @@ public sealed class Wifi
 		else
 		{
 			slot.CurPhase = 10;
+			SendMPDefaultReply();
 		}
 
 		ushort clientnum = 0;
@@ -712,6 +844,9 @@ public sealed class Wifi
 
 					uint curclient = 1u << nclient;
 
+					if ( (MPClientFail & curclient) == 0 )
+						MPClientReplyRX( nclient );
+
 					MPReplyTimer += 10 + IOPORT( W_CmdReplyTime );
 					MPClientMask &= (ushort)~curclient;
 				}
@@ -738,6 +873,16 @@ public sealed class Wifi
 
 					if ( num != 5 )
 						TXSendFrame( ref slot, num );
+
+					if ( num == 0 || num == 2 || num == 3 )
+					{
+						ushort framectl = R16( RAM, slot.Addr + 0xC );
+						if ( (framectl & 0x00FF) == 0x00C0 && IsMPClient )
+						{
+							IsMP = false;
+							IsMPClient = false;
+						}
+					}
 				}
 				break;
 
@@ -767,6 +912,11 @@ public sealed class Wifi
 						SetStatus( 5 );
 
 						MPReplyTimer = 16 + PreambleLen( slot.Rate );
+
+						ushort res = 0;
+						if ( MPClientMask != 0 && MP != null )
+							res = MP.RecvReplies( MPInstance, MPClientReplies, USTimestamp, MPClientMask );
+						MPClientFail &= (ushort)~res;
 
 						slot.CurPhase = 2;
 						slot.CurPhaseTime = (int)(112 + ((10 + IOPORT( W_CmdReplyTime )) * NumClients( MPClientMask )));
@@ -832,6 +982,8 @@ public sealed class Wifi
 					else slot.CurPhaseTime = 32 * 8;
 
 					ReportMPReplyErrors( MPClientFail );
+
+					SendMPAck( (ushort)((CmdCounter + 9) / 10), MPClientFail );
 
 					slot.CurPhase = 3;
 				}
@@ -1005,10 +1157,9 @@ public sealed class Wifi
 					if ( (IOPORT( W_RXFilter2 ) & (1 << fromto)) != 0 )
 						return;
 
-					int[] bssidoffset = { 16, 4, 10, 0 };
-					if ( bssidoffset[fromto] != 0 )
+					if ( BssidOffset[fromto] != 0 )
 					{
-						if ( MACEqualIO( RXBuffer, 12 + bssidoffset[fromto], W_BSSID0 ) )
+						if ( MACEqualIO( RXBuffer, 12 + BssidOffset[fromto], W_BSSID0 ) )
 							rxflags |= 0x8000;
 					}
 
@@ -1117,6 +1268,8 @@ public sealed class Wifi
 			ushort clientmask = R16( RXBuffer, 0xC + 26 );
 			if ( IOPORT( W_AIDLow ) != 0 && (clientmask & (1 << IOPORT( W_AIDLow ))) != 0 )
 				SendMPReply( R16( RXBuffer, 0xC + 24 ), clientmask );
+			else
+				MP?.SendReply( MPInstance, default, USTimestamp, 0 );
 		}
 		else if ( (rxflags & 0x800F) == 0x8001 )
 		{
@@ -1132,9 +1285,173 @@ public sealed class Wifi
 		}
 	}
 
+	private int CropFrame( int framelen )
+	{
+		if ( (R16( RXBuffer, 12 ) & (1 << 14)) != 0 )
+		{
+			framelen -= (IOPORT( W_RXLenCrop ) >> 7) & 0x1FE;
+			if ( framelen > 24 ) Array.Copy( RXBuffer, 12 + 28, RXBuffer, 12 + 24, framelen );
+		}
+		else
+			framelen -= (IOPORT( W_RXLenCrop ) << 1) & 0x1FE;
+
+		return Math.Max( framelen, 0 );
+	}
+
+	private void MPClientReplyRX( int client )
+	{
+		if ( (IOPORT( W_PowerState ) & (1 << 9)) != 0 )
+			return;
+
+		if ( (IOPORT( W_RXCnt ) & 0x8000) == 0 )
+			return;
+
+		if ( IOPORT( W_RXBufBegin ) == IOPORT( W_RXBufEnd ) )
+			return;
+
+		int reply = (client - 1) * 1024;
+		int framelen = R16( MPClientReplies, reply + 10 );
+		byte txrate = MPClientReplies[reply + 8];
+
+		ushort framectl = R16( MPClientReplies, reply + 12 );
+		if ( (framectl & (1 << 14)) != 0 )
+		{
+			framelen -= (IOPORT( W_RXLenCrop ) >> 7) & 0x1FE;
+			if ( framelen > 24 ) Array.Copy( RXBuffer, 12 + 28, RXBuffer, 12 + 24, framelen );
+		}
+		else
+			framelen -= (IOPORT( W_RXLenCrop ) << 1) & 0x1FE;
+
+		if ( framelen < 0 ) framelen = 0;
+
+		Array.Copy( MPClientReplies, reply, RXBuffer, 0, 12 + framelen );
+
+		W16( RXBuffer, 6, txrate );
+		W16( RXBuffer, 8, (ushort)framelen );
+
+		RXTimestamp = 0;
+		StartRX();
+	}
+
 	private bool CheckRX( int type )
 	{
-		return false;
+		if ( (IOPORT( W_PowerState ) & (1 << 9)) != 0 )
+			return false;
+
+		if ( (IOPORT( W_RXCnt ) & 0x8000) == 0 )
+			return false;
+
+		if ( IOPORT( W_RXBufBegin ) == IOPORT( W_RXBufEnd ) )
+			return false;
+
+		int framelen;
+		ulong timestamp;
+
+		for ( ; ; )
+		{
+			timestamp = 0;
+			int rxlen;
+
+			if ( type == 0 )
+			{
+				rxlen = MP?.RecvPacket( MPInstance, RXBuffer, ref timestamp ) ?? 0;
+				if ( rxlen <= 0 && !IsMP )
+					rxlen = AP.RecvPacket( RXBuffer );
+			}
+			else
+			{
+				rxlen = MP?.RecvHostPacket( MPInstance, RXBuffer, ref timestamp ) ?? 0;
+				if ( rxlen < 0 )
+				{
+					IsMP = false;
+					IsMPClient = false;
+				}
+			}
+
+			if ( rxlen <= 0 ) return false;
+			if ( rxlen < 12 + 24 ) continue;
+
+			framelen = R16( RXBuffer, 10 );
+			if ( framelen != rxlen - 12 )
+				continue;
+
+			if ( RXBuffer[9] != CurChannel || CurChannel == 0 )
+				continue;
+
+			if ( type == 0 && !IsMP )
+			{
+				if ( MACEqual( RXBuffer, 12 + 16, MPReplyMAC, 0 ) ||
+					MACEqual( RXBuffer, 12 + 4, MPCmdMAC, 0 ) ||
+					MACEqual( RXBuffer, 12 + 4, MPReplyMAC, 0 ) )
+					continue;
+			}
+
+			break;
+		}
+
+		ushort framectl = R16( RXBuffer, 12 );
+		byte txrate = RXBuffer[8];
+		framelen = CropFrame( framelen );
+
+		W16( RXBuffer, 6, txrate );
+		W16( RXBuffer, 8, (ushort)framelen );
+
+		int frametype = framectl & 0x00FF;
+		bool macgood = (RXBuffer[12 + 4] & 0x01) != 0 || MACEqualIO( RXBuffer, 12 + 4, W_MACAddr0 );
+		ulong airtime = (ulong)(framelen * (txrate == 0x14 ? 4 : 8));
+
+		if ( (frametype == 0x00B0 || frametype == 0x0010 || frametype == 0x0000) && timestamp != 0 && macgood )
+		{
+			if ( IOPORT( W_BeaconCount2 ) != 0 )
+				IOPORT( W_BeaconCount2 ) += 10;
+		}
+
+		if ( frametype == 0x0010 && timestamp != 0 && macgood )
+		{
+			ushort aid = R16( RXBuffer, 12 + 24 + 4 );
+			if ( aid != 0 )
+			{
+				IsMP = true;
+				IsMPClient = true;
+				USTimestamp = timestamp;
+				NextSync = RXTimestamp + airtime;
+			}
+
+			RXTimestamp = 0;
+			StartRX();
+		}
+		else if ( frametype == 0x00C0 && timestamp != 0 && macgood && IsMPClient )
+		{
+			IsMP = false;
+			IsMPClient = false;
+			NextSync = 0;
+
+			RXTimestamp = 0;
+			StartRX();
+		}
+		else if ( macgood && IsMPClient )
+		{
+			RXTimestamp = Math.Max( timestamp, USTimestamp );
+			NextSync = RXTimestamp + airtime;
+
+			if ( MACEqual( RXBuffer, 12 + 4, MPCmdMAC, 0 ) )
+			{
+				ushort clienttime = R16( RXBuffer, 12 + 24 );
+				ushort clientmask = R16( RXBuffer, 12 + 26 );
+				NextSync += 112 + ((uint)(clienttime + 10) * NumClients( clientmask ));
+			}
+			else if ( MACEqual( RXBuffer, 12 + 4, MPAckMAC, 0 ) )
+			{
+				NextSync += R32( RXBuffer, 0 );
+			}
+		}
+		else
+		{
+			RXTimestamp = 0;
+			StartRX();
+		}
+
+		return true;
 	}
 
 	private void MSTimer()
@@ -1178,6 +1495,9 @@ public sealed class Wifi
 			if ( USTimestamp >= NextSync )
 				CheckRX( 2 );
 		}
+
+		if ( (USTimestamp & 0x3FF & kTimeCheckMask) == 0 )
+			AP.MSTimer();
 
 		if ( USUntilPowerOn < 0 )
 		{
@@ -1806,5 +2126,65 @@ public sealed class Wifi
 		}
 
 		IOPORT( (int)(addr & 0xFFF) ) = val;
+	}
+
+	public void DoSavestate( Savestate file )
+	{
+		file.Section( "WIFI" );
+
+		file.VarArray( RAM );
+		file.VarArray( IO );
+
+		file.Var( ref Enabled );
+		file.Var( ref PowerOn );
+
+		file.Var( ref Random );
+		file.Var( ref TimerError );
+
+		file.VarArray( BBRegs );
+		file.VarArray( BBRegsRO );
+		file.Var( ref RFVersion );
+		file.VarArray( RFRegs );
+		file.Var( ref CurChannel );
+
+		file.Var( ref USCounter );
+		file.Var( ref USCompare );
+		file.Var( ref BlockBeaconIRQ14 );
+		file.Var( ref CmdCounter );
+		file.Var( ref USTimestamp );
+
+		foreach ( ref TXSlot slot in TXSlots.AsSpan() )
+		{
+			file.Var( ref slot.Valid );
+			file.Var( ref slot.Addr );
+			file.Var( ref slot.Length );
+			file.Var( ref slot.Rate );
+			file.Var( ref slot.CurPhase );
+			file.Var( ref slot.CurPhaseTime );
+			file.Var( ref slot.HalfwordTimeMask );
+		}
+
+		file.VarArray( TXBuffer );
+		file.VarArray( RXBuffer );
+		file.Var( ref RXBufferPtr );
+		file.Var( ref RXTime );
+		file.Var( ref RXHalfwordTimeMask );
+
+		file.Var( ref ComStatus );
+		file.Var( ref TXCurSlot );
+		file.Var( ref RXCounter );
+
+		file.Var( ref MPReplyTimer );
+		file.Var( ref MPClientMask );
+		file.Var( ref MPClientFail );
+		file.VarArray( MPClientReplies );
+		file.Var( ref MPLastSeqno );
+
+		file.Var( ref USUntilPowerOn );
+
+		file.Var( ref IsMP );
+		file.Var( ref IsMPClient );
+		file.Var( ref NextSync );
+		file.Var( ref RXTimestamp );
 	}
 }

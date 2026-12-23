@@ -2,6 +2,7 @@ namespace Emulotl.Nds;
 
 public sealed partial class NDS : IEmulatorCore
 {
+	public readonly ARMJIT JIT;
 	public ARMv5 ARM9 { get; }
 	public ARMv4 ARM7 { get; }
 	public GPU GPU { get; }
@@ -26,6 +27,7 @@ public sealed partial class NDS : IEmulatorCore
 
 	public NDS()
 	{
+		JIT = new ARMJIT( this );
 		ARM9 = new ARMv5( this );
 		ARM7 = new ARMv4( this );
 		GPU = new GPU( this );
@@ -37,6 +39,7 @@ public sealed partial class NDS : IEmulatorCore
 		_screens = [new NdsScreen( Renderer, 0 ), new NdsScreen( Renderer, 1 )];
 
 		InitDmas();
+		InitRtc();
 	}
 
 	public SystemProfile Profile => NdsSystem.Profile;
@@ -52,6 +55,7 @@ public sealed partial class NDS : IEmulatorCore
 
 	public void Reset()
 	{
+		JIT.Reset();
 		ARM9.CP15Reset();
 
 		ResetScheduler();
@@ -101,6 +105,7 @@ public sealed partial class NDS : IEmulatorCore
 		if ( !Running )
 			return;
 
+		JIT.Update();
 		GPU.TotalScanlines = 0;
 
 		while ( Running && GPU.TotalScanlines == 0 )
@@ -214,8 +219,4 @@ public sealed partial class NDS : IEmulatorCore
 			ReleaseScreen();
 		}
 	}
-
-	public byte[] SaveState( byte[] screenshot ) => [];
-
-	public void LoadState( byte[] data ) { }
 }

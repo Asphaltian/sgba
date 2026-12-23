@@ -33,6 +33,7 @@ public static class GbaSystem
 		],
 		HasLinkPort = true,
 		StateSlotCount = GbaSerialize.SlotCount,
+		StateMagic = GbaSerialize.Magic,
 		LibretroPlatform = "Nintendo - Game Boy Advance",
 		ReadGameCode = ReadGameCode,
 		CreateCore = () => new Gba(),

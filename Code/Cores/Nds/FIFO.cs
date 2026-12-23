@@ -63,4 +63,14 @@ public sealed class FIFO<T>
 	public uint Level() => NumOccupied;
 	public bool IsEmpty() => NumOccupied == 0;
 	public bool IsFull() => NumOccupied >= NumEntries;
+
+	public void DoSavestate( Savestate file, Savestate.EntryState<T> entry )
+	{
+		file.Var( ref NumOccupied );
+		file.Var( ref ReadPos );
+		file.Var( ref WritePos );
+
+		for ( int i = 0; i < Entries.Length; i++ )
+			entry( file, ref Entries[i] );
+	}
 }

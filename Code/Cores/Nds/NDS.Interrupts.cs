@@ -70,11 +70,6 @@ public sealed partial class NDS
 
 	private void InitTimings()
 	{
-		ARM9Timestamp = 0;
-		ARM9Target = 0;
-		ARM7Timestamp = 0;
-		ARM7Target = 0;
-
 		SetARM9RegionTimings( 0x00000, 0x100000, 0, 32, 1, 1 );
 
 		SetARM9RegionTimings( 0xFFFF0, 0x100000, Mem9.BIOS, 32, 1, 1 );

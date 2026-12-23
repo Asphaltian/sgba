@@ -5,7 +5,7 @@
 @inherits Panel
 
 <root class="@(Blocked ? "carousel-window selection-blocked" : "carousel-window")">
-	<div class="@TitleClass">@Title</div>
+	<div class="@TitleClass">@_shownTitle</div>
 
 	@foreach ( var item in Items )
 	{
@@ -15,6 +15,7 @@
 			<SelectionRing Active=@(!NavFocused && index == SelectedIndex) Gap=@(6f) />
 			@if ( item.IsViewMore )
 			{
+				<div class="view-more-title">#home.viewmore</div>
 				<ViewMoreCard Pressed=@ViewMorePressed class="carousel-face" />
 			}
 			else
@@ -45,9 +46,19 @@
 	private const float FeaturedCardWidth = 420f;
 	private const float CardGap = 34f;
 
+	private string _shownTitle;
+
 	private bool IsViewMoreSelected => SelectedIndex == Items.Count - 1;
 
-	private string TitleClass => "carousel-title" + (IsViewMoreSelected ? " view-more" : "") + (Launching ? " launching" : "");
+	private string TitleClass => "carousel-title" + (NavFocused || IsViewMoreSelected ? " hidden" : "") + (Launching ? " launching" : "");
+
+	protected override void OnParametersSet()
+	{
+		base.OnParametersSet();
+
+		if ( Title != null )
+			_shownTitle = Title;
+	}
 
 	private float LeftFor( int offset )
 	{

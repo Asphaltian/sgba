@@ -48,6 +48,7 @@ public abstract class ARM
 
 	public uint CodeRegion;
 	public int CodeCycles;
+	public int RegionCodeCycles;
 
 	public uint DataRegion;
 	public int DataCycles;
@@ -105,6 +106,8 @@ public abstract class ARM
 
 		JumpTo( ExceptionBase );
 	}
+
+	public abstract void Step();
 
 	public abstract void FillPipeline();
 
@@ -260,6 +263,16 @@ public abstract class ARM
 
 	public uint CodeMemBase = 0xFFFFFFFF;
 
+	public long Budget
+	{
+		get => (Num == 0 ? NDS.ARM9Target - NDS.ARM9Timestamp : NDS.ARM7Target - NDS.ARM7Timestamp) << JitSteps.BudgetShift;
+		set
+		{
+			if ( Num == 0 ) NDS.ARM9Timestamp = NDS.ARM9Target - (value >> JitSteps.BudgetShift);
+			else NDS.ARM7Timestamp = NDS.ARM7Target - (value >> JitSteps.BudgetShift);
+		}
+	}
+
 	public void SetupCodeMem( uint addr )
 	{
 		if ( Num == 0 )
@@ -269,6 +282,8 @@ public abstract class ARM
 
 		CodeMemBase = addr & 0xFF800000;
 	}
+
+	public abstract bool FastRange( uint addr, int count, bool write, out byte[] mem, out uint offset );
 
 	public abstract void DataRead8( uint addr, ref uint val );
 	public abstract void DataRead16( uint addr, ref uint val );
@@ -294,5 +309,38 @@ public abstract class ARM
 	private static void Swap( ref uint a, ref uint b )
 	{
 		(a, b) = (b, a);
+	}
+
+	public virtual void DoSavestate( Savestate file )
+	{
+		file.Section( Num == 0 ? "ARM9" : "ARM7" );
+
+		file.Var( ref Cycles );
+
+		byte halted = Halted;
+		file.Var( ref halted );
+		Halted = halted;
+
+		file.VarArray( R );
+		file.Var( ref CPSR );
+		file.VarArray( R_FIQ );
+		file.VarArray( R_SVC );
+		file.VarArray( R_ABT );
+		file.VarArray( R_IRQ );
+		file.VarArray( R_UND );
+		file.Var( ref CurInstr );
+		file.VarArray( NextInstr );
+
+		file.Var( ref ExceptionBase );
+
+		if ( file.Saving )
+			return;
+
+		CPSR |= 0x10;
+		R_FIQ[7] |= 0x10;
+		R_SVC[2] |= 0x10;
+		R_ABT[2] |= 0x10;
+		R_IRQ[2] |= 0x10;
+		R_UND[2] |= 0x10;
 	}
 }

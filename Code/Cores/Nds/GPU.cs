@@ -395,4 +395,60 @@ public sealed partial class GPU
 			}
 		}
 	}
+
+	public void DoSavestate( Savestate file )
+	{
+		file.Section( "GPUG" );
+
+		if ( file.Saving )
+			SyncAllVRAMCaptures();
+		Array.Clear( VRAMCaptureBlockFlags );
+
+		DoSavestateLcd( file );
+
+		file.Var( ref MasterBrightnessA );
+		file.Var( ref MasterBrightnessB );
+		file.Var( ref CaptureCnt );
+		file.Var( ref CaptureEnable );
+
+		file.VarArray( Palette );
+		file.VarArray( OAM );
+
+		foreach ( byte[] bank in VRAM )
+			file.VarArray( bank );
+
+		file.VarArray( VRAMCNT );
+		file.Var( ref VRAMSTAT );
+
+		file.Var( ref VRAMMap_LCDC );
+		file.VarArray( VRAMMap_ABG );
+		file.VarArray( VRAMMap_AOBJ );
+		file.VarArray( VRAMMap_BBG );
+		file.VarArray( VRAMMap_BOBJ );
+		file.VarArray( VRAMMap_ABGExtPal );
+		file.VarArray( VRAMMap_AOBJExtPal );
+		file.VarArray( VRAMMap_BBGExtPal );
+		file.VarArray( VRAMMap_BOBJExtPal );
+		file.VarArray( VRAMMap_Texture );
+		file.VarArray( VRAMMap_TexPal );
+		file.VarArray( VRAMMap_ARM7 );
+
+		if ( !file.Saving )
+		{
+			SetRangeCBF( VRAMCBF_ABG, VRAMMap_ABG, 0, VRAMCBF_ABG.Length );
+			SetRangeCBF( VRAMCBF_AOBJ, VRAMMap_AOBJ, 0, VRAMCBF_AOBJ.Length );
+			SetRangeCBF( VRAMCBF_BBG, VRAMMap_BBG, 0, VRAMCBF_BBG.Length );
+			SetRangeCBF( VRAMCBF_BOBJ, VRAMMap_BOBJ, 0, VRAMCBF_BOBJ.Length );
+		}
+
+		GPU2D_A.DoSavestate( file );
+		GPU2D_B.DoSavestate( file );
+		NDS.GPU3D.DoSavestate( file );
+
+		if ( file.Saving )
+			return;
+
+		ResetVRAMCache();
+		NDS.Renderer.Reset();
+	}
 }

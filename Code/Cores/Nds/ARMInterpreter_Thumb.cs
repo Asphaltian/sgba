@@ -419,9 +419,7 @@ public static partial class ARMInterpreter
 	public static void T_LDR_PCREL( ARM cpu )
 	{
 		uint addr = (cpu.R[15] & ~0x2u) + ((cpu.CurInstr & 0xFF) << 2);
-		uint val = 0;
-		cpu.DataRead32( addr, ref val );
-		cpu.R[(cpu.CurInstr >> 8) & 0x7] = val;
+		cpu.DataRead32( addr, ref cpu.R[(cpu.CurInstr >> 8) & 0x7] );
 		cpu.AddCycles_CDI();
 	}
 
@@ -451,9 +449,7 @@ public static partial class ARMInterpreter
 	public static void T_LDRB_REG( ARM cpu )
 	{
 		uint addr = cpu.R[(cpu.CurInstr >> 3) & 0x7] + cpu.R[(cpu.CurInstr >> 6) & 0x7];
-		uint val = 0;
-		cpu.DataRead8( addr, ref val );
-		cpu.R[cpu.CurInstr & 0x7] = val;
+		cpu.DataRead8( addr, ref cpu.R[cpu.CurInstr & 0x7] );
 		cpu.AddCycles_CDI();
 	}
 
@@ -467,27 +463,25 @@ public static partial class ARMInterpreter
 	public static void T_LDRSB_REG( ARM cpu )
 	{
 		uint addr = cpu.R[(cpu.CurInstr >> 3) & 0x7] + cpu.R[(cpu.CurInstr >> 6) & 0x7];
-		uint val = 0;
-		cpu.DataRead8( addr, ref val );
-		cpu.R[cpu.CurInstr & 0x7] = (uint)(sbyte)val;
+		ref uint rd = ref cpu.R[cpu.CurInstr & 0x7];
+		cpu.DataRead8( addr, ref rd );
+		rd = (uint)(sbyte)rd;
 		cpu.AddCycles_CDI();
 	}
 
 	public static void T_LDRH_REG( ARM cpu )
 	{
 		uint addr = cpu.R[(cpu.CurInstr >> 3) & 0x7] + cpu.R[(cpu.CurInstr >> 6) & 0x7];
-		uint val = 0;
-		cpu.DataRead16( addr, ref val );
-		cpu.R[cpu.CurInstr & 0x7] = val;
+		cpu.DataRead16( addr, ref cpu.R[cpu.CurInstr & 0x7] );
 		cpu.AddCycles_CDI();
 	}
 
 	public static void T_LDRSH_REG( ARM cpu )
 	{
 		uint addr = cpu.R[(cpu.CurInstr >> 3) & 0x7] + cpu.R[(cpu.CurInstr >> 6) & 0x7];
-		uint val = 0;
-		cpu.DataRead16( addr, ref val );
-		cpu.R[cpu.CurInstr & 0x7] = (uint)(short)val;
+		ref uint rd = ref cpu.R[cpu.CurInstr & 0x7];
+		cpu.DataRead16( addr, ref rd );
+		rd = (uint)(short)rd;
 		cpu.AddCycles_CDI();
 	}
 
@@ -521,9 +515,7 @@ public static partial class ARMInterpreter
 	{
 		uint offset = (cpu.CurInstr >> 6) & 0x1F;
 		offset += cpu.R[(cpu.CurInstr >> 3) & 0x7];
-		uint val = 0;
-		cpu.DataRead8( offset, ref val );
-		cpu.R[cpu.CurInstr & 0x7] = val;
+		cpu.DataRead8( offset, ref cpu.R[cpu.CurInstr & 0x7] );
 		cpu.AddCycles_CDI();
 	}
 
@@ -539,9 +531,7 @@ public static partial class ARMInterpreter
 	{
 		uint offset = (cpu.CurInstr >> 5) & 0x3E;
 		offset += cpu.R[(cpu.CurInstr >> 3) & 0x7];
-		uint val = 0;
-		cpu.DataRead16( offset, ref val );
-		cpu.R[cpu.CurInstr & 0x7] = val;
+		cpu.DataRead16( offset, ref cpu.R[cpu.CurInstr & 0x7] );
 		cpu.AddCycles_CDI();
 	}
 
@@ -557,9 +547,7 @@ public static partial class ARMInterpreter
 	{
 		uint offset = (cpu.CurInstr << 2) & 0x3FC;
 		offset += cpu.R[13];
-		uint val = 0;
-		cpu.DataRead32( offset, ref val );
-		cpu.R[(cpu.CurInstr >> 8) & 0x7] = val;
+		cpu.DataRead32( offset, ref cpu.R[(cpu.CurInstr >> 8) & 0x7] );
 		cpu.AddCycles_CDI();
 	}
 
@@ -601,10 +589,8 @@ public static partial class ARMInterpreter
 		{
 			if ( (cpu.CurInstr & (1 << i)) != 0 )
 			{
-				uint v = 0;
-				if ( first ) cpu.DataRead32( @base, ref v );
-				else cpu.DataRead32S( @base, ref v );
-				cpu.R[i] = v;
+				if ( first ) cpu.DataRead32( @base, ref cpu.R[i] );
+				else cpu.DataRead32S( @base, ref cpu.R[i] );
 				first = false;
 				@base += 4;
 			}
@@ -653,10 +639,8 @@ public static partial class ARMInterpreter
 		{
 			if ( (cpu.CurInstr & (1 << i)) != 0 )
 			{
-				uint v = 0;
-				if ( first ) cpu.DataRead32( @base, ref v );
-				else cpu.DataRead32S( @base, ref v );
-				cpu.R[i] = v;
+				if ( first ) cpu.DataRead32( @base, ref cpu.R[i] );
+				else cpu.DataRead32S( @base, ref cpu.R[i] );
 				first = false;
 				@base += 4;
 			}

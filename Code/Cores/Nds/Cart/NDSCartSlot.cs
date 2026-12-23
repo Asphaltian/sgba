@@ -218,4 +218,21 @@ public sealed class NDSCartSlot
 				NDS.Write32( output, i, 0xE7FFDEFF );
 		}
 	}
+
+	public void DoSavestate( Savestate file )
+	{
+		file.Section( "NDSC" );
+
+		file.Var( ref Key2_X );
+		file.Var( ref Key2_Y );
+
+		uint cpuSelect = CPUSelect;
+		file.Var( ref cpuSelect );
+		CPUSelect = cpuSelect;
+
+		foreach ( CartInterface cartInterface in Interfaces )
+			cartInterface.DoSavestate( file );
+
+		Cart.DoSavestate( file );
+	}
 }

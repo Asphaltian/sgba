@@ -13,11 +13,13 @@ public sealed partial class ComputeRenderer
 	private Texture _captureSync;
 	private Texture _screenOutput;
 	private readonly Texture[] _frontOutput = new Texture[2];
+	private readonly Texture[] _screenshot = new Texture[2];
 
 	private ComputeShader _csFinalPass;
 	private ComputeShader _csCapture;
 	private ComputeShader _csCaptureDownscale;
 	private ComputeShader _csCopy;
+	private ComputeShader _csScreenshot;
 
 	public bool GpuReady { get; private set; }
 	public int Scale { get; private set; } = 1;
@@ -54,11 +56,14 @@ public sealed partial class ComputeRenderer
 		_screenOutput = CreateTextureArray( width, height, 2 );
 		_frontOutput[0] = CreateTexture( width, height );
 		_frontOutput[1] = CreateTexture( width, height );
+		_screenshot[0] = CreateTexture( ScreenWidth, ScreenHeight );
+		_screenshot[1] = CreateTexture( ScreenWidth, ScreenHeight );
 
 		_csFinalPass = new ComputeShader( "shaders/nds2d_finalpass.shader" );
 		_csCapture = new ComputeShader( "shaders/nds2d_capture.shader" );
 		_csCaptureDownscale = new ComputeShader( "shaders/nds2d_capturedownscale.shader" );
 		_csCopy = new ComputeShader( "shaders/nds2d_copy.shader" );
+		_csScreenshot = new ComputeShader( "shaders/nds2d_screenshot.shader" );
 
 		Rend2D_A.InitGpu( scale );
 		Rend2D_B.InitGpu( scale );
@@ -107,6 +112,8 @@ public sealed partial class ComputeRenderer
 			_auxInput[i] = null;
 			_frontOutput[i].Dispose();
 			_frontOutput[i] = null;
+			_screenshot[i].Dispose();
+			_screenshot[i] = null;
 		}
 
 		_screenSwap.Dispose();
@@ -128,6 +135,7 @@ public sealed partial class ComputeRenderer
 		_csCapture = null;
 		_csCaptureDownscale = null;
 		_csCopy = null;
+		_csScreenshot = null;
 
 		Rend2D_A.DisposeGpu();
 		Rend2D_B.DisposeGpu();
@@ -266,6 +274,16 @@ public sealed partial class ComputeRenderer
 		attributes.Set( "uWidth", target.Width );
 		attributes.Set( "uHeight", yend * Scale );
 		_csCopy.Dispatch( target.Width, (yend - ystart) * Scale, 1 );
+	}
+
+	public Texture RenderScreenshot( int screen )
+	{
+		RenderAttributes attributes = _csScreenshot.Attributes;
+		attributes.Set( "Source", _frontOutput[screen] );
+		attributes.Set( "Target", _screenshot[screen] );
+		attributes.Set( "uScaleFactor", Scale );
+		_csScreenshot.Dispatch( ScreenWidth, ScreenHeight, 1 );
+		return _screenshot[screen];
 	}
 
 	private void DownscaleCapture( int size, int layer )

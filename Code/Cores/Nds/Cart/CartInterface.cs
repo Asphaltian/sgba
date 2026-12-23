@@ -354,4 +354,29 @@ public sealed class CartInterface
 	}
 
 	public void SPITransferDone() => SPICnt = (ushort)(SPICnt & ~(1 << 7));
+
+	public void DoSavestate( Savestate file )
+	{
+		ushort spiCnt = SPICnt;
+		file.Var( ref spiCnt );
+		SPICnt = spiCnt;
+		file.Var( ref SPIData );
+
+		file.Var( ref ROMCnt );
+		file.VarArray( ROMCommand );
+
+		file.Var( ref Key2_Seed0 );
+		file.Var( ref Key2_Seed1 );
+
+		file.Var( ref ROMTransferPos );
+		file.Var( ref ROMTransferLen );
+
+		file.VarArray( ROMData );
+		file.Var( ref ROMDataPosCPU );
+		file.Var( ref ROMDataPosCart );
+		file.Var( ref ROMDataCount );
+		file.Var( ref ROMDataLate );
+
+		file.Var( ref SPISelected );
+	}
 }

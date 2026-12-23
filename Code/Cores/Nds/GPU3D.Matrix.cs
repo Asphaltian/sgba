@@ -25,8 +25,8 @@ public sealed partial class GPU3D
 
 	private static void MatrixMult4x4( int[] m, int[] s )
 	{
-		int[] tmp = new int[16];
-		for ( int i = 0; i < 16; i++ ) tmp[i] = m[i];
+		Span<int> tmp = stackalloc int[16];
+		m.AsSpan( 0, 16 ).CopyTo( tmp );
 
 		m[0] = (int)(((long)s[0] * tmp[0] + (long)s[1] * tmp[4] + (long)s[2] * tmp[8] + (long)s[3] * tmp[12]) >> 12);
 		m[1] = (int)(((long)s[0] * tmp[1] + (long)s[1] * tmp[5] + (long)s[2] * tmp[9] + (long)s[3] * tmp[13]) >> 12);
@@ -51,8 +51,8 @@ public sealed partial class GPU3D
 
 	private static void MatrixMult4x3( int[] m, int[] s )
 	{
-		int[] tmp = new int[16];
-		for ( int i = 0; i < 16; i++ ) tmp[i] = m[i];
+		Span<int> tmp = stackalloc int[16];
+		m.AsSpan( 0, 16 ).CopyTo( tmp );
 
 		m[0] = (int)(((long)s[0] * tmp[0] + (long)s[1] * tmp[4] + (long)s[2] * tmp[8]) >> 12);
 		m[1] = (int)(((long)s[0] * tmp[1] + (long)s[1] * tmp[5] + (long)s[2] * tmp[9]) >> 12);
@@ -77,8 +77,8 @@ public sealed partial class GPU3D
 
 	private static void MatrixMult3x3( int[] m, int[] s )
 	{
-		int[] tmp = new int[12];
-		for ( int i = 0; i < 12; i++ ) tmp[i] = m[i];
+		Span<int> tmp = stackalloc int[12];
+		m.AsSpan( 0, 12 ).CopyTo( tmp );
 
 		m[0] = (int)(((long)s[0] * tmp[0] + (long)s[1] * tmp[4] + (long)s[2] * tmp[8]) >> 12);
 		m[1] = (int)(((long)s[0] * tmp[1] + (long)s[1] * tmp[5] + (long)s[2] * tmp[9]) >> 12);

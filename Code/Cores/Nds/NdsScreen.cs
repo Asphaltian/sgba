@@ -35,7 +35,27 @@ public sealed class NdsScreen : IVideoOutput
 	}
 
 	public void PresentExternalFrame( ReadOnlySpan<byte> pixels ) { }
-	public byte[] CaptureScreenshot() => new byte[Width * Height * 4];
-	public void CaptureScreenshotAsync( Action<byte[]> callback ) => callback?.Invoke( CaptureScreenshot() );
+
+	public byte[] CaptureScreenshot()
+	{
+		if ( !GpuReady )
+			return null;
+
+		byte[] pixels = new byte[Width * Height * 4];
+		_renderer.RenderScreenshot( _screen ).GetPixels( (0, 0, Width, Height), 0, 0, pixels.AsSpan(), ImageFormat.RGBA8888 );
+		return pixels;
+	}
+
+	public void CaptureScreenshotAsync( Action<byte[]> callback )
+	{
+		if ( !GpuReady )
+		{
+			callback?.Invoke( null );
+			return;
+		}
+
+		_renderer.RenderScreenshot( _screen ).GetPixelsAsync<byte>( pixels => callback?.Invoke( pixels.ToArray() ), ImageFormat.RGBA8888, (0, 0, Width, Height) );
+	}
+
 	public void ApplyDisplayOptions( in DisplayOptions options ) { }
 }

@@ -333,6 +333,8 @@ public sealed partial class GPU3D
 	private void FinishWork( long cycles )
 	{
 		AddCycles( (int)cycles );
+		if ( NormalPipeline != 0 )
+			NormalPipeline -= (int)Math.Min( NormalPipeline, cycles );
 
 		CycleCount = 0;
 
@@ -634,14 +636,12 @@ public sealed partial class GPU3D
 
 		if ( addr >= 0x04000640 && addr < 0x04000680 )
 		{
-			Run();
 			UpdateClipMatrix();
 			return (uint)ClipMatrix[(addr - 0x04000640) >> 2];
 		}
 
 		if ( addr >= 0x04000680 && addr < 0x040006A4 )
 		{
-			Run();
 			int i = (int)((addr - 0x04000680) >> 2);
 			i += i >= 6 ? 2 : i >= 3 ? 1 : 0;
 			return (uint)VecMatrix[i];

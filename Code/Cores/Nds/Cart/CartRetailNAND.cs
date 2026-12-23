@@ -208,4 +208,18 @@ public sealed class CartRetailNAND : CartRetail
 		SRAMID[4] = 0x40;
 		Array.Copy( iddata, 0, SRAMID, 0x18, iddata.Length );
 	}
+
+	public override void DoSavestate( Savestate file )
+	{
+		base.DoSavestate( file );
+
+		file.Var( ref SRAMBase );
+		file.Var( ref SRAMWindow );
+		file.VarArray( SRAMWriteBuffer );
+		file.Var( ref SRAMWritePos );
+		file.Var( ref SRAMWriteLen );
+
+		if ( !file.Saving )
+			BuildSRAMID();
+	}
 }

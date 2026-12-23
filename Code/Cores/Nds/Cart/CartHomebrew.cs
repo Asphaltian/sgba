@@ -45,4 +45,12 @@ public sealed class CartHomebrew : CartCommon
 		NDS.Write32( SectorBuffer, SectorPos, val );
 		SectorPos = (SectorPos + 4) & 0x1FF;
 	}
+
+	public override void DoSavestate( Savestate file )
+	{
+		base.DoSavestate( file );
+
+		file.VarArray( SectorBuffer );
+		file.Var( ref SectorPos );
+	}
 }

@@ -332,4 +332,20 @@ public class CartRetail : CartCommon
 			default:
 				return 0xFF;
 		}
-	}}
+	}
+
+	public override void DoSavestate( Savestate file )
+	{
+		base.DoSavestate( file );
+
+		file.VarArray( SRAM );
+		file.Var( ref SRAMPos );
+		file.Var( ref SRAMCmd );
+		file.Var( ref SRAMAddr );
+		file.Var( ref SRAMStatus );
+		file.Var( ref SRAMSaveLen );
+
+		if ( !file.Saving )
+			WriteSave();
+	}
+}

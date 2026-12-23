@@ -434,4 +434,51 @@ public sealed partial class GPU2D
 		if ( line == Win1Coords[3] ) Win1Active &= 0xFE;
 		else if ( line == Win1Coords[2] ) Win1Active |= 0x1;
 	}
+
+	public void DoSavestate( Savestate file )
+	{
+		file.Section( Num == 0 ? "GP2A" : "GP2B" );
+
+		file.Var( ref DispCnt );
+		file.VarArray( DispCntLatch );
+		file.Var( ref LayerEnable );
+		file.Var( ref OBJEnable );
+		file.Var( ref ForcedBlank );
+		file.VarArray( BGCnt );
+		file.VarArray( BGXPos );
+		file.VarArray( BGYPos );
+		file.VarArray( BGXRef );
+		file.VarArray( BGYRef );
+		file.VarArray( BGXRefInternal );
+		file.VarArray( BGYRefInternal );
+		file.VarArray( BGXRefReload );
+		file.VarArray( BGYRefReload );
+		file.VarArray( BGRotA );
+		file.VarArray( BGRotB );
+		file.VarArray( BGRotC );
+		file.VarArray( BGRotD );
+
+		file.VarArray( Win0Coords );
+		file.VarArray( Win1Coords );
+		file.VarArray( WinCnt );
+
+		file.VarArray( BGMosaicSize );
+		file.VarArray( OBJMosaicSize );
+		file.Var( ref BGMosaicY );
+		file.Var( ref BGMosaicYMax );
+		file.Var( ref OBJMosaicY );
+		file.Var( ref BGMosaicLatch );
+		file.Var( ref OBJMosaicLatch );
+		file.Var( ref BGMosaicLine );
+		file.Var( ref OBJMosaicLine );
+
+		file.Var( ref BlendCnt );
+		file.Var( ref BlendAlpha );
+		file.Var( ref EVA );
+		file.Var( ref EVB );
+		file.Var( ref EVY );
+
+		file.Var( ref Win0Active );
+		file.Var( ref Win1Active );
+	}
 }

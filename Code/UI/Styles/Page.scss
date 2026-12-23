@@ -46,7 +46,7 @@
 		{
 			transform: translateY( 0 );
 			opacity: 1;
-			transition: opacity 0.12s ease-out 0.09s, transform 0.28s cubic-bezier( 0.16, 1, 0.3, 1 ) 0.09s;
+			transition: opacity 0.12s ease-out 0.09s, transform 0.28s cubic-bezier(0.16, 1, 0.3, 1) 0.09s;
 		}
 
 		&.busy { pointer-events: none; }

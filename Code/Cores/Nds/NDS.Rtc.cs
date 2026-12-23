@@ -26,51 +26,61 @@ public sealed partial class NDS
 	private uint RtcMinuteCount;
 	private uint RtcClockCount;
 	private int RtcTimerError;
+	private long RtcOffset;
 
-	private void ResetRtc()
+	private void InitRtc()
 	{
-		RtcIO = 0;
-		RtcInput = 0;
-		RtcInputBit = 0;
-		RtcInputPos = 0;
-		Array.Clear( RtcOutput );
-		RtcOutputBit = 0;
-		RtcOutputPos = 0;
-		RtcCurCmd = 0;
+		ResetRtcState();
+		RtcStatusReg1 = 0x80 | (1 << 1);
+	}
 
-		RtcStatusReg1 = 0x02;
+	private void ResetRtcState()
+	{
+		RtcStatusReg1 = 0;
 		RtcStatusReg2 = 0;
+		Array.Clear( RtcDateTime );
 		Array.Clear( RtcAlarm1 );
 		Array.Clear( RtcAlarm2 );
 		RtcClockAdjust = 0;
 		RtcFreeReg = 0;
-
 		RtcIRQFlag = 0;
 		RtcMinuteCount = 0;
 
-		RtcSyncToHost();
+		RtcDateTime[1] = 1;
+		RtcDateTime[2] = 1;
+	}
+
+	private void ResetRtc()
+	{
+		RtcInput = 0;
+		RtcInputBit = 0;
+		RtcInputPos = 0;
+
+		Array.Clear( RtcOutput );
+		RtcOutputPos = 0;
+
+		RtcCurCmd = 0;
 
 		RtcClockCount = 0;
 		ScheduleRtcTimer( true );
+
+		SetRtcDateTime( DateTime.Now.AddSeconds( RtcOffset ) );
 	}
 
-	private void RtcSyncToHost()
+	private void SetRtcDateTime( DateTime time )
 	{
-		DateTime now = DateTime.Now;
-		int year = now.Year % 100;
-		int month = now.Month;
-		int day = now.Day;
-		int hour = now.Hour;
-		int minute = now.Minute;
-		int second = now.Second;
+		int[] monthdays = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
-		int[] monthdays = { 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+		int year = time.Year % 100;
+		int hour = time.Hour;
+
 		if ( (year & 3) == 0 ) monthdays[2] = 29;
 
 		int numdays = (year * 365) + ((year + 3) / 4);
-		for ( int m = 1; m < month; m++ )
+		for ( int m = 1; m < time.Month; m++ )
 			numdays += monthdays[m];
-		numdays += day - 1;
+		numdays += time.Day - 1;
+
 		int dayofweek = (6 + numdays) % 7;
 
 		int pm = hour >= 12 ? 0x40 : 0;
@@ -78,15 +88,44 @@ public sealed partial class NDS
 			hour -= 12;
 
 		RtcDateTime[0] = BCD( year );
-		RtcDateTime[1] = BCD( month );
-		RtcDateTime[2] = BCD( day );
+		RtcDateTime[1] = BCD( time.Month );
+		RtcDateTime[2] = BCD( time.Day );
 		RtcDateTime[3] = (byte)dayofweek;
 		RtcDateTime[4] = (byte)(BCD( hour ) | pm);
-		RtcDateTime[5] = BCD( minute );
-		RtcDateTime[6] = BCD( second );
+		RtcDateTime[5] = BCD( time.Minute );
+		RtcDateTime[6] = BCD( time.Second );
+
+		RtcStatusReg1 = (byte)(RtcStatusReg1 & ~0x80);
+	}
+
+	private DateTime? GetRtcDateTime()
+	{
+		int year = 2000 + FromBCD( RtcDateTime[0] );
+		int month = FromBCD( (byte)(RtcDateTime[1] & 0x3F) );
+		int day = FromBCD( (byte)(RtcDateTime[2] & 0x3F) );
+		int hour = FromBCD( (byte)(RtcDateTime[4] & 0x3F) );
+
+		if ( (RtcStatusReg1 & (1 << 1)) == 0 && (RtcDateTime[4] & 0x40) != 0 )
+			hour += 12;
+
+		int minute = FromBCD( (byte)(RtcDateTime[5] & 0x7F) );
+		int second = FromBCD( (byte)(RtcDateTime[6] & 0x7F) );
+
+		if ( month is < 1 or > 12 || day < 1 || day > DateTime.DaysInMonth( year, month ) || hour > 23 || minute > 59 || second > 59 )
+			return null;
+
+		return new DateTime( year, month, day, hour, minute, second );
+	}
+
+	private void SaveRtcDateTime()
+	{
+		if ( GetRtcDateTime() is DateTime time )
+			RtcOffset = (long)(time - DateTime.Now).TotalSeconds;
 	}
 
 	private static byte BCD( int val ) => (byte)((val % 10) | ((val / 10) << 4));
+
+	private static int FromBCD( byte val ) => (val & 0xF) + ((val >> 4) * 10);
 
 	private static byte BCDIncrement( byte val )
 	{
@@ -367,8 +406,13 @@ public sealed partial class NDS
 
 	private static byte BCDSanitize( byte val, byte min, byte max )
 	{
-		if ( val > max ) val = min;
-		else if ( (val & 0x0F) >= 0x0A ) val = (byte)((val & 0xF0) + 0x10);
+		if ( val < min || val > max )
+			val = min;
+		else if ( (val & 0x0F) >= 0x0A )
+			val = min;
+		else if ( (val & 0xF0) >= 0xA0 )
+			val = min;
+
 		return val;
 	}
 
@@ -378,7 +422,10 @@ public sealed partial class NDS
 		{
 			case 1: RtcDateTime[0] = BCDSanitize( val, 0x00, 0x99 ); break;
 			case 2: RtcDateTime[1] = BCDSanitize( (byte)(val & 0x1F), 0x01, 0x12 ); break;
-			case 3: RtcDateTime[2] = BCDSanitize( (byte)(val & 0x3F), 0x01, 0x31 ); break;
+			case 3:
+				RtcDateTime[2] = BCDSanitize( (byte)(val & 0x3F), 0x01, 0x31 );
+				CheckEndOfMonth();
+				break;
 			case 4: RtcDateTime[3] = BCDSanitize( (byte)(val & 0x07), 0x00, 0x06 ); break;
 			case 5:
 				{
@@ -435,6 +482,53 @@ public sealed partial class NDS
 		}
 	}
 
+	private void RtcWriteStatusReg1( byte val )
+	{
+		byte oldval = RtcStatusReg1;
+
+		if ( (val & (1 << 0)) != 0 )
+			ResetRtcState();
+
+		RtcStatusReg1 = (byte)((RtcStatusReg1 & 0xF0) | (val & 0x0E));
+
+		if ( ((RtcStatusReg1 ^ oldval) & (1 << 1)) == 0 )
+			return;
+
+		byte hour = (byte)(RtcDateTime[4] & 0x3F);
+		byte pm = (byte)(RtcDateTime[4] & 0x40);
+
+		if ( (RtcStatusReg1 & (1 << 1)) != 0 )
+		{
+			if ( pm != 0 )
+			{
+				hour += 0x12;
+				if ( (hour & 0x0F) >= 0x0A )
+					hour += 0x06;
+			}
+
+			hour = BCDSanitize( hour, 0x00, 0x23 );
+		}
+		else
+		{
+			if ( hour >= 0x12 )
+			{
+				pm = 0x40;
+
+				hour -= 0x12;
+				if ( (hour & 0x0F) >= 0x0A )
+					hour -= 0x06;
+			}
+			else
+			{
+				pm = 0;
+			}
+
+			hour = BCDSanitize( hour, 0x00, 0x11 );
+		}
+
+		RtcDateTime[4] = (byte)(hour | pm);
+	}
+
 	private void RtcCmdWrite( byte val )
 	{
 		if ( (RtcCurCmd & 0x0F) != 0x06 )
@@ -444,7 +538,7 @@ public sealed partial class NDS
 		{
 			case 0x00:
 				if ( RtcInputPos == 1 )
-					RtcStatusReg1 = (byte)((RtcStatusReg1 & 0xF0) | (val & 0x0E));
+					RtcWriteStatusReg1( val );
 				break;
 			case 0x40:
 				if ( RtcInputPos == 1 )
@@ -456,10 +550,14 @@ public sealed partial class NDS
 			case 0x20:
 				if ( RtcInputPos <= 7 )
 					RtcWriteDateTime( RtcInputPos, val );
+				if ( RtcInputPos == 7 )
+					SaveRtcDateTime();
 				break;
 			case 0x60:
 				if ( RtcInputPos <= 3 )
 					RtcWriteDateTime( RtcInputPos + 4, val );
+				if ( RtcInputPos == 3 )
+					SaveRtcDateTime();
 				break;
 			case 0x10:
 				if ( (RtcStatusReg2 & 0x04) != 0 )
@@ -564,5 +662,35 @@ public sealed partial class NDS
 			RtcIO = val;
 		else
 			RtcIO = (ushort)((RtcIO & 0x0001) | (val & 0xFFFE));
+	}
+
+	private void DoSavestateRtc( Savestate file )
+	{
+		file.Section( "RTC." );
+
+		file.Var( ref RtcIO );
+
+		file.Var( ref RtcInput );
+		file.Var( ref RtcInputBit );
+		file.Var( ref RtcInputPos );
+
+		file.VarArray( RtcOutput );
+		file.Var( ref RtcOutputBit );
+		file.Var( ref RtcOutputPos );
+
+		file.Var( ref RtcCurCmd );
+
+		file.Var( ref RtcStatusReg1 );
+		file.Var( ref RtcStatusReg2 );
+		file.VarArray( RtcDateTime );
+		file.VarArray( RtcAlarm1 );
+		file.VarArray( RtcAlarm2 );
+		file.Var( ref RtcClockAdjust );
+		file.Var( ref RtcFreeReg );
+		file.Var( ref RtcIRQFlag );
+		file.Var( ref RtcMinuteCount );
+
+		file.Var( ref RtcTimerError );
+		file.Var( ref RtcClockCount );
 	}
 }

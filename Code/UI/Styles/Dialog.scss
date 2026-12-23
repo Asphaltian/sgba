@@ -31,7 +31,7 @@
 		{
 			opacity: 1;
 			transform: translateY( 0 );
-			transition: opacity 0.16s ease-out, transform 0.2s cubic-bezier( 0.16, 1, 0.3, 1 );
+			transition: opacity 0.16s ease-out, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 		}
 	}
 
@@ -118,17 +118,27 @@
 	flex-grow: 1;
 	align-items: center;
 	justify-content: center;
-	border-left: 1px solid $rule;
 	font-size: 32px;
 	font-weight: 500;
 	color: $text-action;
 	cursor: pointer;
 	transition: background-color 0.12s ease-out;
 
+	&::before
+	{
+		position: absolute;
+		left: 0;
+		top: 0;
+		width: 1px;
+		height: 100%;
+		background-color: $rule;
+	}
+
 	&:first-child
 	{
-		border-left: 0px solid $rule;
 		border-bottom-left-radius: 40px;
+
+		&::before { display: none; }
 	}
 
 	&:last-child { border-bottom-right-radius: 40px; }

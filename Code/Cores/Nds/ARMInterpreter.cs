@@ -22,6 +22,9 @@ public static partial class ARMInterpreter
 		BuildThumbTable();
 	}
 
+	public static InstrFunc Lookup( ARM cpu, uint instr )
+		=> (cpu.CPSR & 0x20) != 0 ? THUMBInstrTable[(int)((instr >> 6) & 0x3FF)] : ARMInstrTable[(int)(((instr >> 4) & 0xF) | ((instr >> 16) & 0xFF0))];
+
 	private static void BuildSpecialsTable()
 	{
 		for ( int low = 0; low < 16; low++ )

@@ -11,7 +11,6 @@ public sealed partial class ARMv5 : ARM
 
 	public uint ITCMSize;
 	public uint DTCMBase, DTCMMask;
-	public int RegionCodeCycles;
 
 	public byte[] ITCM = new byte[NdsConstants.Arm9ItcmSize];
 	public byte[] DTCM = new byte[NdsConstants.Arm9DtcmSize];
@@ -33,7 +32,7 @@ public sealed partial class ARMv5 : ARM
 	public byte[] PU_UserMap = new byte[0x100000];
 	public byte[] PU_Map;
 
-	public byte[,] MemTimings = new byte[0x100000, 4];
+	public byte[] MemTimings = new byte[0x400000];
 
 	public ARMv5( NDS nds ) : base( 0, nds )
 	{
@@ -83,7 +82,7 @@ public sealed partial class ARMv5 : ARM
 		uint oldregion = R[15] >> 24;
 		uint newregion = addr >> 24;
 
-		RegionCodeCycles = MemTimings[addr >> 12, 0];
+		RegionCodeCycles = MemTimings[(addr >> 12) << 2];
 
 		if ( (addr & 0x1) != 0 )
 		{
@@ -131,6 +130,20 @@ public sealed partial class ARMv5 : ARM
 
 	}
 
+	public int FetchCycles( uint addr, bool branch, int timing )
+	{
+		if ( addr < ITCMSize ) return 1;
+		if ( timing != 0xFF ) return timing;
+		return branch || (addr & 0x1F) == 0 ? CodeCacheTiming : 1;
+	}
+
+	public int JumpCycles( uint addr, bool thumb, int timing )
+	{
+		if ( !thumb ) return FetchCycles( addr, true, timing ) + FetchCycles( addr + 4, false, timing );
+		if ( (addr & 2) != 0 ) return FetchCycles( addr - 2, true, timing ) + FetchCycles( addr + 2, false, timing );
+		return FetchCycles( addr, true, timing );
+	}
+
 	public void PrefetchAbort()
 	{
 		Platform.Log( LogLevel.Warn, $"ARM9: prefetch abort ({R[15]:X8})" );
@@ -148,7 +161,7 @@ public sealed partial class ARMv5 : ARM
 		}
 
 		R_ABT[2] = oldcpsr;
-		R[14] = R[15] + ((oldcpsr & 0x20) != 0 ? 4u : 0u);
+		R[14] = R[15] + ((oldcpsr & 0x20) != 0 ? 2u : 0u);
 		JumpTo( ExceptionBase + 0x0C );
 	}
 
@@ -189,38 +202,8 @@ public sealed partial class ARMv5 : ARM
 
 		while ( NDS.ARM9Timestamp < NDS.ARM9Target )
 		{
-			if ( (CPSR & 0x20) != 0 )
-			{
-				R[15] += 2;
-				CurInstr = NextInstr[0];
-				NextInstr[0] = NextInstr[1];
-				if ( (R[15] & 0x2) != 0 ) { NextInstr[1] >>= 16; CodeCycles = 0; }
-				else NextInstr[1] = CodeRead32( R[15], false );
-
-				uint icode = (CurInstr >> 6) & 0x3FF;
-				ARMInterpreter.THUMBInstrTable[(int)icode]( this );
-			}
-			else
-			{
-				R[15] += 4;
-				CurInstr = NextInstr[0];
-				NextInstr[0] = NextInstr[1];
-				NextInstr[1] = CodeRead32( R[15], false );
-
-				if ( CheckCondition( CurInstr >> 28 ) )
-				{
-					uint icode = ((CurInstr >> 4) & 0xF) | ((CurInstr >> 16) & 0xFF0);
-					ARMInterpreter.ARMInstrTable[(int)icode]( this );
-				}
-				else if ( (CurInstr & 0xFE000000) == 0xFA000000 )
-				{
-					ARMInterpreter.A_BLX_IMM( this );
-				}
-				else
-				{
-					AddCycles_C();
-				}
-			}
+			if ( Cycles != 0 || !NDS.JIT.Execute( this ) )
+				Step();
 
 			if ( Halted != 0 )
 			{
@@ -238,6 +221,42 @@ public sealed partial class ARMv5 : ARM
 
 		if ( Halted == 2 )
 			Halted = 0;
+	}
+
+	public override void Step()
+	{
+		if ( (CPSR & 0x20) != 0 )
+		{
+			R[15] += 2;
+			CurInstr = NextInstr[0];
+			NextInstr[0] = NextInstr[1];
+			if ( (R[15] & 0x2) != 0 ) { NextInstr[1] >>= 16; CodeCycles = 0; }
+			else NextInstr[1] = CodeRead32( R[15], false );
+
+			uint icode = (CurInstr >> 6) & 0x3FF;
+			ARMInterpreter.THUMBInstrTable[(int)icode]( this );
+		}
+		else
+		{
+			R[15] += 4;
+			CurInstr = NextInstr[0];
+			NextInstr[0] = NextInstr[1];
+			NextInstr[1] = CodeRead32( R[15], false );
+
+			if ( CheckCondition( CurInstr >> 28 ) )
+			{
+				uint icode = ((CurInstr >> 4) & 0xF) | ((CurInstr >> 16) & 0xFF0);
+				ARMInterpreter.ARMInstrTable[(int)icode]( this );
+			}
+			else if ( (CurInstr & 0xFE000000) == 0xFA000000 )
+			{
+				ARMInterpreter.A_BLX_IMM( this );
+			}
+			else
+			{
+				AddCycles_C();
+			}
+		}
 	}
 
 	public override void AddCycles_C()
@@ -272,4 +291,16 @@ public sealed partial class ARMv5 : ARM
 	protected override void BusWrite8( uint addr, byte val ) => NDS.ARM9Write8( addr, val );
 	protected override void BusWrite16( uint addr, ushort val ) => NDS.ARM9Write16( addr, val );
 	protected override void BusWrite32( uint addr, uint val ) => NDS.ARM9Write32( addr, val );
+
+	public override void DoSavestate( Savestate file )
+	{
+		base.DoSavestate( file );
+		DoSavestateCP15( file );
+		if ( file.Saving )
+			return;
+
+		SetupCodeMem( R[15] );
+		RegionCodeCycles = MemTimings[(R[15] >> 12) << 2];
+		PU_Map = (CPSR & 0x1F) == 0x10 ? PU_UserMap : PU_PrivMap;
+	}
 }

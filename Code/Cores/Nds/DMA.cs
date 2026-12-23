@@ -578,4 +578,34 @@ public sealed class DMA
 		if ( StartMode == 0x12 )
 			NDS.CartSlot.Interfaces[CPU].CheckDMA();
 	}
+
+	public void DoSavestate( Savestate file )
+	{
+		file.Section( $"DMA{Num + (CPU * 4)}" );
+
+		file.Var( ref SrcAddr );
+		file.Var( ref DstAddr );
+		file.Var( ref Cnt );
+
+		file.Var( ref StartMode );
+		file.Var( ref CurSrcAddr );
+		file.Var( ref CurDstAddr );
+		file.Var( ref RemCount );
+		file.Var( ref IterCount );
+		file.Var( ref SrcAddrInc );
+		file.Var( ref DstAddrInc );
+
+		file.Var( ref Running );
+		file.Var( ref InProgress );
+		file.Var( ref IsGXFIFODMA );
+		file.Var( ref MRAMBurstCount );
+		file.Var( ref Executing );
+		file.Var( ref Stall );
+
+		byte[] burstTable = new byte[DMATiming.MRAMDummy.Length];
+		if ( file.Saving )
+			MRAMBurstTable.CopyTo( burstTable, 0 );
+		file.VarArray( burstTable );
+		MRAMBurstTable = burstTable;
+	}
 }

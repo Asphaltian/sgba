@@ -32,7 +32,7 @@ public static partial class ARMInterpreter
 		return (int)res != fullResult;
 	}
 
-	private static void Shift( ARM cpu, ref uint x, uint s, int mode, bool isReg, bool setC )
+	public static void Shift( ARM cpu, ref uint x, uint s, int mode, bool isReg, bool setC )
 	{
 		if ( !isReg )
 		{

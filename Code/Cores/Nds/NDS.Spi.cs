@@ -438,4 +438,31 @@ public sealed partial class NDS
 
 	public void TouchScreen( int x, int y ) => SetTouchCoords( (ushort)x, (ushort)y );
 	public void ReleaseScreen() => SetTouchCoords( 0, 0xFFF );
+
+	private void DoSavestateSpi( Savestate file )
+	{
+		file.Section( "SPIG" );
+		file.Var( ref SpiCnt );
+
+		file.Section( "SPFW" );
+		file.Var( ref _fwHold );
+		file.Var( ref _fwCmd );
+		file.Var( ref _fwDataPos );
+		file.Var( ref _fwData );
+		file.Var( ref _fwStatus );
+		file.Var( ref _fwAddr );
+
+		file.Section( "SPPW" );
+		file.Var( ref _pmHold );
+		file.Var( ref _pmDataPos );
+		file.Var( ref _pmIndex );
+		file.Var( ref _pmData );
+		file.VarArray( _pmRegisters );
+
+		file.Section( "SPTS" );
+		file.Var( ref _tscDataPos );
+		file.Var( ref _tscControlByte );
+		file.Var( ref _tscData );
+		file.Var( ref _tscConvResult );
+	}
 }

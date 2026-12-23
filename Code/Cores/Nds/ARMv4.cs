@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace Emulotl.Nds;
 
 public sealed class ARMv4 : ARM
@@ -81,33 +83,8 @@ public sealed class ARMv4 : ARM
 
 		while ( NDS.ARM7Timestamp < NDS.ARM7Target )
 		{
-			if ( (CPSR & 0x20) != 0 )
-			{
-				R[15] += 2;
-				CurInstr = NextInstr[0];
-				NextInstr[0] = NextInstr[1];
-				NextInstr[1] = CodeRead16( R[15] );
-
-				uint icode = CurInstr >> 6;
-				ARMInterpreter.THUMBInstrTable[(int)icode]( this );
-			}
-			else
-			{
-				R[15] += 4;
-				CurInstr = NextInstr[0];
-				NextInstr[0] = NextInstr[1];
-				NextInstr[1] = CodeRead32( R[15] );
-
-				if ( CheckCondition( CurInstr >> 28 ) )
-				{
-					uint icode = ((CurInstr >> 4) & 0xF) | ((CurInstr >> 16) & 0xFF0);
-					ARMInterpreter.ARMInstrTable[(int)icode]( this );
-				}
-				else
-				{
-					AddCycles_C();
-				}
-			}
+			if ( Cycles != 0 || !NDS.JIT.Execute( this ) )
+				Step();
 
 			if ( Halted != 0 )
 			{
@@ -125,6 +102,37 @@ public sealed class ARMv4 : ARM
 
 		if ( Halted == 2 )
 			Halted = 0;
+	}
+
+	public override void Step()
+	{
+		if ( (CPSR & 0x20) != 0 )
+		{
+			R[15] += 2;
+			CurInstr = NextInstr[0];
+			NextInstr[0] = NextInstr[1];
+			NextInstr[1] = CodeRead16( R[15] );
+
+			uint icode = CurInstr >> 6;
+			ARMInterpreter.THUMBInstrTable[(int)icode]( this );
+		}
+		else
+		{
+			R[15] += 4;
+			CurInstr = NextInstr[0];
+			NextInstr[0] = NextInstr[1];
+			NextInstr[1] = CodeRead32( R[15] );
+
+			if ( CheckCondition( CurInstr >> 28 ) )
+			{
+				uint icode = ((CurInstr >> 4) & 0xF) | ((CurInstr >> 16) & 0xFF0);
+				ARMInterpreter.ARMInstrTable[(int)icode]( this );
+			}
+			else
+			{
+				AddCycles_C();
+			}
+		}
 	}
 
 	public ushort CodeRead16( uint addr )
@@ -159,10 +167,10 @@ public sealed class ARMv4 : ARM
 	}
 
 	private static bool IsMainRam( uint addr ) => (addr & 0xFF000000) == 0x02000000;
-	private static ushort RdRam16( byte[] m, uint o ) => (ushort)(m[o] | (m[o + 1] << 8));
-	private static uint RdRam32( byte[] m, uint o ) => (uint)(m[o] | (m[o + 1] << 8) | (m[o + 2] << 16) | (m[o + 3] << 24));
-	private static void WrRam16( byte[] m, uint o, ushort v ) { m[o] = (byte)v; m[o + 1] = (byte)(v >> 8); }
-	private static void WrRam32( byte[] m, uint o, uint v ) { m[o] = (byte)v; m[o + 1] = (byte)(v >> 8); m[o + 2] = (byte)(v >> 16); m[o + 3] = (byte)(v >> 24); }
+	private static ushort RdRam16( byte[] mem, uint offset ) => BinaryPrimitives.ReadUInt16LittleEndian( mem.AsSpan( (int)offset ) );
+	private static uint RdRam32( byte[] mem, uint offset ) => BinaryPrimitives.ReadUInt32LittleEndian( mem.AsSpan( (int)offset ) );
+	private static void WrRam16( byte[] mem, uint offset, ushort val ) => BinaryPrimitives.WriteUInt16LittleEndian( mem.AsSpan( (int)offset ), val );
+	private static void WrRam32( byte[] mem, uint offset, uint val ) => BinaryPrimitives.WriteUInt32LittleEndian( mem.AsSpan( (int)offset ), val );
 
 	public override void DataRead16( uint addr, ref uint val )
 	{
@@ -200,7 +208,7 @@ public sealed class ARMv4 : ARM
 	public override void DataWrite16( uint addr, ushort val )
 	{
 		addr &= ~1u;
-		if ( IsMainRam( addr ) ) WrRam16( NDS.MainRAM, addr & NDS.MainRAMMask, val );
+		if ( IsMainRam( addr ) ) { NDS.JIT.Written( NDS.JIT.MainRAM, addr & NDS.MainRAMMask ); WrRam16( NDS.MainRAM, addr & NDS.MainRAMMask, val ); }
 		else BusWrite16( addr, val );
 		DataRegion = addr;
 		DataCycles = NDS.ARM7MemTimings[addr >> 15, 0];
@@ -209,7 +217,7 @@ public sealed class ARMv4 : ARM
 	public override void DataWrite32( uint addr, uint val )
 	{
 		addr &= ~3u;
-		if ( IsMainRam( addr ) ) WrRam32( NDS.MainRAM, addr & NDS.MainRAMMask, val );
+		if ( IsMainRam( addr ) ) { NDS.JIT.Written( NDS.JIT.MainRAM, addr & NDS.MainRAMMask ); WrRam32( NDS.MainRAM, addr & NDS.MainRAMMask, val ); }
 		else BusWrite32( addr, val );
 		DataRegion = addr;
 		DataCycles = NDS.ARM7MemTimings[addr >> 15, 2];
@@ -218,9 +226,129 @@ public sealed class ARMv4 : ARM
 	public override void DataWrite32S( uint addr, uint val )
 	{
 		addr &= ~3u;
-		if ( IsMainRam( addr ) ) WrRam32( NDS.MainRAM, addr & NDS.MainRAMMask, val );
+		if ( IsMainRam( addr ) ) { NDS.JIT.Written( NDS.JIT.MainRAM, addr & NDS.MainRAMMask ); WrRam32( NDS.MainRAM, addr & NDS.MainRAMMask, val ); }
 		else BusWrite32( addr, val );
 		DataCycles += NDS.ARM7MemTimings[addr >> 15, 3];
+	}
+
+	private int LoadCycles( uint addr, int timing )
+	{
+		DataRegion = addr;
+		DataCycles = NDS.ARM7MemTimings[addr >> 15, timing];
+		AddCycles_CDI();
+		int cycles = Cycles;
+		Cycles = 0;
+		return cycles;
+	}
+
+	private int StoreCycles( uint addr, int timing )
+	{
+		DataRegion = addr;
+		DataCycles = NDS.ARM7MemTimings[addr >> 15, timing];
+		AddCycles_CD();
+		int cycles = Cycles;
+		Cycles = 0;
+		return cycles;
+	}
+
+	private byte[] Resolve( ref uint addr, out JitMemory code )
+	{
+		uint region = addr >> 23;
+		if ( region == 0x04 )
+		{
+			code = NDS.JIT.MainRAM;
+			addr &= NDS.MainRAMMask;
+			return NDS.MainRAM;
+		}
+
+		if ( region == 0x06 && NDS.SWRAM_ARM7.Mem != null )
+		{
+			code = NDS.JIT.SharedWRAM;
+			addr = NDS.SWRAM_ARM7.Offset + (addr & NDS.SWRAM_ARM7.Mask);
+			return NDS.SharedWRAM;
+		}
+
+		if ( region is 0x06 or 0x07 )
+		{
+			code = NDS.JIT.ARM7WRAM;
+			addr &= NdsConstants.Arm7WramSize - 1;
+			return NDS.ARM7WRAM;
+		}
+
+		code = null;
+		return null;
+	}
+
+	public int FastRead8( uint addr, out uint val )
+	{
+		uint offset = addr;
+		byte[] mem = Resolve( ref offset, out _ );
+		if ( mem == null ) { val = 0; return -1; }
+		val = mem[offset];
+		return LoadCycles( addr, 0 );
+	}
+
+	public int FastWrite8( uint addr, byte val )
+	{
+		uint offset = addr;
+		byte[] mem = Resolve( ref offset, out JitMemory code );
+		if ( mem == null || code.HasCode( offset ) ) return -1;
+		mem[offset] = val;
+		return StoreCycles( addr, 0 );
+	}
+
+	public int FastRead16( uint addr, out uint val )
+	{
+		addr &= ~1u;
+		uint offset = addr;
+		byte[] mem = Resolve( ref offset, out _ );
+		if ( mem == null ) { val = 0; return -1; }
+		val = RdRam16( mem, offset );
+		return LoadCycles( addr, 0 );
+	}
+
+	public int FastWrite16( uint addr, ushort val )
+	{
+		addr &= ~1u;
+		uint offset = addr;
+		byte[] mem = Resolve( ref offset, out JitMemory code );
+		if ( mem == null || code.HasCode( offset ) ) return -1;
+		WrRam16( mem, offset, val );
+		return StoreCycles( addr, 0 );
+	}
+
+	public int FastRead32( uint addr, out uint val )
+	{
+		addr &= ~3u;
+		uint offset = addr;
+		byte[] mem = Resolve( ref offset, out _ );
+		if ( mem == null ) { val = 0; return -1; }
+		val = RdRam32( mem, offset );
+		return LoadCycles( addr, 2 );
+	}
+
+	public int FastWrite32( uint addr, uint val )
+	{
+		addr &= ~3u;
+		uint offset = addr;
+		byte[] mem = Resolve( ref offset, out JitMemory code );
+		if ( mem == null || code.HasCode( offset ) ) return -1;
+		WrRam32( mem, offset, val );
+		return StoreCycles( addr, 2 );
+	}
+
+	public override bool FastRange( uint addr, int count, bool write, out byte[] mem, out uint offset )
+	{
+		mem = null;
+		offset = addr;
+		if ( (addr ^ (addr + (uint)(count - 1) * 4)) >> 12 != 0 ) return false;
+
+		mem = Resolve( ref offset, out JitMemory code );
+		if ( mem == null || write && code.HasCode( offset, (uint)count * 4 ) ) return false;
+
+		DataRegion = addr;
+		DataCycles = NDS.ARM7MemTimings[addr >> 15, 2] + (count - 1) * NDS.ARM7MemTimings[addr >> 15, 3];
+		return true;
 	}
 
 	public override void AddCycles_C()
@@ -287,4 +415,15 @@ public sealed class ARMv4 : ARM
 	protected override void BusWrite8( uint addr, byte val ) => NDS.ARM7Write8( addr, val );
 	protected override void BusWrite16( uint addr, ushort val ) => NDS.ARM7Write16( addr, val );
 	protected override void BusWrite32( uint addr, uint val ) => NDS.ARM7Write32( addr, val );
+
+	public override void DoSavestate( Savestate file )
+	{
+		base.DoSavestate( file );
+		if ( file.Saving )
+			return;
+
+		SetupCodeMem( R[15] );
+		CodeRegion = R[15] >> 24;
+		CodeCycles = (int)(R[15] >> 15);
+	}
 }
