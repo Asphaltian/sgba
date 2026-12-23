@@ -85,7 +85,7 @@
 	top: 79px;
 	bottom: 97px;
 	width: 1px;
-	background-color: $rule;
+	background-image: linear-gradient( to bottom, rgba( 35, 39, 46, 0 ) 0%, $rule 8%, $rule 92%, rgba( 35, 39, 46, 0 ) 100% );
 }
 
 .page-body

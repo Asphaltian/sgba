@@ -15,9 +15,13 @@
 
 .settings-heading
 {
-	padding: 0 24px 16px 24px;
+	margin-bottom: 16px;
+	padding-left: 20px;
+	border-left: 5px solid $text;
 	font-size: 26px;
-	border-bottom: 1px solid $rule;
+	line-height: 28px;
 	font-weight: 600;
 	color: $text;
 }
+
+.settings-section .list-row { border-top: 1px solid $rule; }

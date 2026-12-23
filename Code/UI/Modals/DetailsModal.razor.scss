@@ -2,38 +2,80 @@
 
 .dialog-root .dialog.details
 {
-	width: 1320px;
+	width: 1400px;
+	max-height: 720px;
 	padding: 48px;
 	flex-direction: row;
 	gap: 48px;
+
+	&.reserved { height: 720px; }
+}
+
+.dialog-root.visible.waiting .dialog.details
+{
+	opacity: 0;
+	transform: translateY( 12px );
+	transition: opacity 0s linear, transform 0s linear;
 }
 
 .details-art
 {
 	width: 320px;
-	height: 320px;
 	flex-shrink: 0;
 	flex-direction: column;
+	align-items: center;
+	gap: 24px;
 }
 
 .details-title-screen
 {
+	position: relative;
 	width: 320px;
-	height: 320px;
-	background-size: contain;
-	background-position: top;
-	background-repeat: no-repeat;
+	flex-shrink: 0;
+	justify-content: center;
+
+	&.hidden { display: none; }
+}
+
+.details-title-placeholder
+{
+	position: absolute;
+	top: 0;
+	border-radius: 8px;
+	background-color: rgba( 128, 134, 148, 0 );
+	transition: background-color 0.12s ease-out;
+
+	&.loading { background-color: rgba( 128, 134, 148, 0.24 ); }
+}
+
+.details-title-image
+{
+	flex-shrink: 0;
+	border-radius: 8px;
+	background-size: 100% 100%;
+	opacity: 0;
+	transition: opacity 0s linear;
+
+	&.shown
+	{
+		opacity: 1;
+		transition: opacity 0.12s ease-out;
+	}
 }
 
 .details-cover
 {
 	width: 320px;
 	height: 320px;
+	flex-shrink: 0;
 	border-radius: 12px;
+
+	.game-cover-face { border-radius: 12px; }
 }
 
 .details-main
 {
+	position: relative;
 	flex-grow: 1;
 	min-width: 0;
 	flex-direction: column;
@@ -51,10 +93,40 @@
 
 .details-list
 {
-	max-height: 600px;
+	flex-grow: 1;
+	min-height: 0;
 	flex-direction: column;
 	gap: 10px;
 	overflow-y: scroll;
+	opacity: 0;
+	transition: opacity 0s linear;
+
+	&.loaded
+	{
+		opacity: 1;
+		transition: opacity 0.12s ease-out;
+	}
+}
+
+.details-status
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	align-items: center;
+	justify-content: center;
+	font-size: 32px;
+	color: $text-secondary;
+	opacity: 0;
+	transition: opacity 0s linear;
+
+	&.loading
+	{
+		opacity: 1;
+		transition: opacity 0.12s ease-out 0.4s;
+	}
 }
 
 .details-row

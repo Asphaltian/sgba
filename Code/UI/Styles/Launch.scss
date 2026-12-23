@@ -1,0 +1,46 @@
+@import "/UI/Styles/Theme.scss";
+
+.launching
+{
+	.launch-art { animation: launch-art 0.5s linear 0.4s forwards; }
+
+	SelectionRing
+	{
+		opacity: 0;
+		transition: opacity 0.05s linear 0.25s;
+	}
+}
+
+.carousel-item.launching, .all-card.launching, .netplay-cover.launching { animation: launch-press 0.16s linear; }
+
+.launch-art
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	border-radius: 14px;
+	filter: blur( 10px );
+	filter-tint: rgba( 255, 255, 255, 0 );
+	pointer-events: none;
+	z-index: 3;
+}
+
+@keyframes launch-press
+{
+	0% { transform: scale( 1 ); }
+	20% { transform: scale( 0.972 ); }
+	45% { transform: scale( 0.976 ); }
+	100% { transform: scale( 1 ); }
+}
+
+@keyframes launch-art
+{
+	0% { filter-tint: rgba( 255, 255, 255, 0 ); transform: scale( 1 ); }
+	9% { filter-tint: rgba( 255, 255, 255, 0.5 ); transform: scale( 1.17 ); }
+	25% { filter-tint: rgba( 255, 255, 255, 0.5 ); transform: scale( 1.21 ); }
+	55% { filter-tint: rgba( 255, 255, 255, 0.42 ); transform: scale( 1.24 ); }
+	85% { filter-tint: rgba( 255, 255, 255, 0 ); transform: scale( 1.27 ); }
+	100% { filter-tint: rgba( 255, 255, 255, 0 ); transform: scale( 1.27 ); }
+}

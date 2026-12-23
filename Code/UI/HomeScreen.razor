@@ -65,7 +65,6 @@
 	private const int ButtonViewMore = 3;
 	private const float ButtonPressSeconds = 0.36f;
 	private const float ButtonReleaseSeconds = 0.3f;
-	private const float LaunchSeconds = 0.66f;
 
 	private static readonly NavItem[] NavItems =
 	[
@@ -278,7 +277,7 @@
 
 		_launching = true;
 		Sound.Play( UiSound.Start );
-		await Task.DelayRealtimeSeconds( LaunchSeconds );
+		await Task.DelayRealtimeSeconds( GameLaunch.FadeDelaySeconds );
 		GameLaunch.Start( game );
 	}
 

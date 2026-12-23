@@ -5,16 +5,18 @@
 @inherits Panel
 
 <root>
-	@if ( _cover != null )
-	{
-		<TextureImage Texture=@_cover class="game-cover-image" />
-	}
-	else if ( !_loading )
-	{
-		<div class="game-cover-missing">
-			<SvgPanel Src="/ui/missing-cover.svg" class="game-cover-missing-icon" />
-		</div>
-	}
+	<div class="game-cover-face">
+		@if ( _cover != null )
+		{
+			<TextureImage Texture=@_cover class="game-cover-image" />
+		}
+		else if ( !_loading )
+		{
+			<div class="game-cover-missing">
+				<SvgPanel Src="/ui/missing-cover.svg" class="game-cover-missing-icon" />
+			</div>
+		}
+	</div>
 </root>
 
 @code
@@ -26,10 +28,22 @@
 
 	public GameCover() => AddClass( "game-cover" );
 
+	protected override void OnParametersSet()
+	{
+		base.OnParametersSet();
+		UpdateCover();
+	}
+
 	public override void Tick()
 	{
 		base.Tick();
+		UpdateCover();
+	}
+
+	private void UpdateCover()
+	{
 		_cover = Thumbnails.Get( Game, ThumbType.BoxArt, out _loading );
+		SetClass( "loading", _loading );
 	}
 
 	protected override int BuildHash() => HashCode.Combine( _cover, _loading, Game );

@@ -4,7 +4,7 @@
 {
 	flex-direction: row;
 	align-items: center;
-	gap: 14px;
+	gap: 18px;
 	font-family: $font;
 
 	.hint-label
@@ -14,11 +14,9 @@
 		color: #ffffff;
 	}
 
-	.hint-glyph
+	ButtonGlyph
 	{
-		height: 48px;
-		background-size: contain;
-		background-position: center;
-		background-repeat: no-repeat;
+		flex-shrink: 0;
+		background-size: 100% 100%;
 	}
 }

@@ -5,24 +5,22 @@
 
 @inherits ModalPanel
 
-<root class="@RootClass">
+<root class="@(RootClass + (_waiting ? " waiting" : ""))">
 	<div class="dialog-shade" onclick=@HideWithMouse />
 
-	<div class="dialog details">
+	<div class="@(_reserved ? "dialog details reserved" : "dialog details")">
 		<div class="details-art">
-			@if ( _titleArt != null )
-			{
-				<TextureImage Texture=@_titleArt class="details-title-screen" />
-			}
-			else if ( !_titleArtLoading )
-			{
-				<GameCover Game=@_game class="details-cover" />
-			}
+			<GameCover Game=@_game class="details-cover" />
+			<div class="@(_hasTitleArt ? "details-title-screen" : "details-title-screen hidden")" style="height: @(_titleArtHeight)px;">
+				<div class="@(_titleArtLoading ? "details-title-placeholder loading" : "details-title-placeholder")" style="@SizeStyle( _screenSize )" />
+				<TextureImage Texture=@_titleArt class=@(_titleArt != null ? "details-title-image shown" : "details-title-image") style=@SizeStyle( TitleArtSize ) />
+			</div>
 		</div>
 
 		<div class="details-main">
-			<div class="details-title">@(_info?.Name ?? _game?.DisplayTitle)</div>
-			<div class="details-list" @ref=InfoList>
+			<div class="details-title">@_game?.DisplayTitle</div>
+			<div class="details-status @(_loaded ? "" : "loading")">#details.loading</div>
+			<div class="details-list @(_loaded ? "loaded" : "")" @ref=InfoList>
 				@foreach ( InfoRow row in _rows )
 				{
 					<div class="details-row">
@@ -39,6 +37,10 @@
 @code
 {
 	private const float ScrollStep = 80f;
+	private const float TitleArtMaxWidth = 320f;
+	private const float TitleArtMaxHeight = 280f;
+	private const float RevealTimeoutSeconds = 0.25f;
+	private const float InfoTimeoutSeconds = 5f;
 
 	private readonly record struct InfoRow( string Label, string Value );
 
@@ -51,6 +53,15 @@
 	private GameHashes _hashes;
 	private Texture _titleArt;
 	private bool _titleArtLoading;
+	private Vector2 _screenSize;
+	private float _titleArtHeight;
+	private bool _loaded;
+	private bool _waiting;
+	private bool _reserved;
+	private bool _hasTitleArt;
+	private RealTimeUntil _revealTimeout;
+
+	private Vector2 TitleArtSize => _titleArt is null ? _screenSize : FitTitleArt( _titleArt.Size );
 	private List<InfoRow> _rows = [];
 
 	protected override void OnEnabled()
@@ -70,8 +81,12 @@
 		_game = game;
 		_info = null;
 		_hashes = null;
+		_loaded = false;
+		_waiting = true;
+		_revealTimeout = RevealTimeoutSeconds;
+		_rows = [];
 		_titleArt = Thumbnails.Get( game, ThumbType.Title, out _titleArtLoading );
-		RebuildRows();
+		_screenSize = GetScreenSize( game );
 		if ( InfoList.IsValid() )
 			InfoList.ScrollTo( Vector2.Zero );
 		Reveal();
@@ -81,17 +96,14 @@
 	private async Task LoadAsync( GameEntry game )
 	{
 		GameHashes hashes = await GameHasher.ComputeAsync( game );
-		if ( _game != game )
+		Task<GameInfo> info = LibretroDb.FetchAsync( game, hashes );
+		await Task.WhenAny( info, GameTask.DelayRealtimeSeconds( InfoTimeoutSeconds ) );
+		if ( _game != game || _loaded )
 			return;
 
 		_hashes = hashes;
-		RebuildRows();
-
-		GameInfo info = await LibretroDb.FetchAsync( game, hashes );
-		if ( _game != game )
-			return;
-
-		_info = info;
+		_info = info.IsCompletedSuccessfully ? info.Result : null;
+		_loaded = true;
 		RebuildRows();
 	}
 
@@ -105,8 +117,8 @@
 		Add( "#details.info.franchise", _info?.Franchise );
 		Add( "#details.info.esrb", _info?.EsrbRating );
 		Add( "#details.info.players", FormatPlayers() );
-		Add( "#details.info.region", string.IsNullOrEmpty( _info?.Region ) ? _game.Region : _info.Region );
-		Add( "#details.info.serial", string.IsNullOrEmpty( _info?.Serial ) ? _game.GameCode : _info.Serial );
+		Add( "#details.info.region", string.IsNullOrEmpty( _game.Region ) ? _info?.Region : _game.Region );
+		Add( "#details.info.serial", string.IsNullOrEmpty( _game.GameCode ) ? _info?.Serial : _game.GameCode );
 		Add( "#details.info.crc32", _hashes?.Crc );
 		Add( "#details.info.sha1", _hashes?.Sha1 );
 		Add( "#details.info.md5", _hashes?.Md5 );
@@ -118,6 +130,23 @@
 				rows.Add( new InfoRow( label, value ) );
 		}
 	}
+
+	private static Vector2 GetScreenSize( GameEntry game )
+	{
+		Vector2 size = Vector2.Zero;
+		foreach ( ScreenSpec screen in SystemRegistry.ById( game.SystemId ).Screens )
+			size = new Vector2( MathF.Max( size.x, screen.Width ), size.y + screen.Height );
+
+		return FitTitleArt( size );
+	}
+
+	private static Vector2 FitTitleArt( Vector2 size )
+	{
+		float scale = MathF.Min( TitleArtMaxWidth / size.x, TitleArtMaxHeight / size.y );
+		return new Vector2( MathF.Round( size.x * scale ), MathF.Round( size.y * scale ) );
+	}
+
+	private static string SizeStyle( Vector2 size ) => $"width: {size.x:0}px; height: {size.y:0}px;";
 
 	private string FormatReleaseDate()
 	{
@@ -141,7 +170,18 @@
 	protected override void OnUpdate()
 	{
 		if ( IsVisible )
-			_titleArt = Thumbnails.Get( _game, ThumbType.Title, out _titleArtLoading );
+		{
+			_titleArt = Thumbnails.Get( _game, ThumbType.Title, out bool loading );
+			_titleArtLoading &= loading;
+
+			if ( _waiting && ((_loaded && !_titleArtLoading) || _revealTimeout) )
+			{
+				_waiting = false;
+				_reserved = !_loaded;
+				_hasTitleArt = _titleArtLoading || _titleArt != null;
+				_titleArtHeight = TitleArtSize.y;
+			}
+		}
 
 		base.OnUpdate();
 	}
@@ -155,5 +195,7 @@
 		InfoList.ScrollTo( new Vector2( 0f, target ) );
 	}
 
-	protected override int BuildHash() => HashCode.Combine( IsVisible, _game, _rows, _titleArt, _titleArtLoading );
+	protected override int BuildHash() => HashCode.Combine(
+		HashCode.Combine( RootClass, _game, _rows, _loaded ),
+		HashCode.Combine( _titleArt, _titleArtLoading, _hasTitleArt, _waiting, _reserved ) );
 }

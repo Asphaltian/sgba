@@ -17,8 +17,9 @@
 			@for ( int i = 0; i < TabLabels.Length; i++ )
 			{
 				int tab = i;
-				<div class="@(_tab == tab ? "netplay-tab selected" : "netplay-tab")" onclick=@(() => ClickTab( tab ))>
+				<div class="@TabClass( tab )" onclick=@(() => ClickTab( tab ))>
 					<SelectionRing Active=@(_onTabs && _tab == tab && FocusInput.UseGamepad) />
+					<div class="netplay-tab-mark" />
 					@TabLabels[tab]
 				</div>
 			}
@@ -27,9 +28,21 @@
 		<div class="netplay-content">
 			@if ( _tab == TabHost )
 			{
-				<div class="netplay-list">
+				<div class="netplay-options">
 					<ListRow Label="#netplay.game" Value=@HostGameLabel Focused=@IsFocused( HostGameRow ) Hovered=@(() => Hover( HostGameRow )) Clicked=@(() => OpenOptions( HostGameRow )) />
 					<ListRow Label="#netplay.visibility" Value=@VisibilityLabels[_visibility] Focused=@IsFocused( HostVisibilityRow ) Hovered=@(() => Hover( HostVisibilityRow )) Clicked=@(() => OpenOptions( HostVisibilityRow )) />
+				</div>
+				<div class="netplay-preview">
+					@if ( HostGame != null )
+					{
+						<div class="@(IsLaunching( ActionRow ) ? "netplay-cover launching" : "netplay-cover")">
+							<GameCover Game=@HostGame class="netplay-cover-face" />
+							@if ( IsLaunching( ActionRow ) )
+							{
+								<GameCover Game=@HostGame class="launch-art" />
+							}
+						</div>
+					}
 				</div>
 			}
 			else if ( _loading || _lobbies.Count == 0 )
@@ -43,14 +56,14 @@
 					{
 						int index = i;
 						LobbyInformation lobby = _lobbies[index];
-						<ListRow Label=@lobby.GetGameTitle() Detail=@lobby.GetHostName() Value=@lobby.GetPlayerCount() Focused=@IsFocused( index ) Hovered=@(() => Hover( index )) Clicked=@(() => JoinLobby( index )) />
+						<ListRow Label=@lobby.GetGameTitle() Detail=@lobby.GetHostName() Value=@lobby.GetPlayerCount() Pressed=@IsLaunching( index ) Focused=@IsFocused( index ) Hovered=@(() => Hover( index )) Clicked=@(() => JoinLobby( index )) />
 					}
 				</div>
 				<ScrollFade />
 			}
 
 			<div class="netplay-action">
-				<PageButton Label=@(_tab == TabBrowse ? "#netplay.refresh" : "#netplay.hostbtn") Focused=@IsFocused( ActionRow ) Disabled=@IsActionDisabled Hovered=@(() => Hover( ActionRow )) Clicked=@ActivateAction />
+				<PageButton Label=@(_tab == TabBrowse ? "#netplay.refresh" : "#netplay.hostbtn") Pressed=@IsLaunching( ActionRow ) Focused=@IsFocused( ActionRow ) Disabled=@IsActionDisabled Hovered=@(() => Hover( ActionRow )) Clicked=@ActivateAction />
 			</div>
 		</div>
 	</div>
@@ -115,13 +128,25 @@
 	private int _optionRow;
 	private int _optionIndex;
 	private bool _gameScrollPending;
+	private int _launchRow;
 
 	private int OptionCount => _optionRow == HostGameRow ? _games.Count : VisibilityLabels.Length;
 	private int ActionRow => _tab == TabBrowse ? _lobbies.Count : HostRowCount;
 	private bool IsActionDisabled => _tab == TabBrowse ? _loading : _games.Count == 0;
-	private string HostGameLabel => _games.Count == 0 ? "#netplay.nogames" : _games[_hostGame].DisplayTitle;
+	private GameEntry HostGame => _hostGame < _games.Count ? _games[_hostGame] : null;
+	private string HostGameLabel => HostGame?.DisplayTitle ?? "#netplay.nogames";
 
 	private bool IsFocused( int row ) => !_onTabs && _row == row;
+
+	private bool IsLaunching( int row ) => SceneFade.IsLeaving && _launchRow == row;
+
+	private string TabClass( int tab )
+	{
+		if ( _tab != tab )
+			return "netplay-tab";
+
+		return _onTabs && FocusInput.UseGamepad ? "netplay-tab selected focused" : "netplay-tab selected";
+	}
 
 	private bool IsOptionFocused( int row, int index ) => _optionRow == row && _optionIndex == index;
 
@@ -247,6 +272,7 @@
 		if ( index >= _lobbies.Count )
 			return;
 
+		_launchRow = index;
 		Sound.Play( UiSound.Start );
 		ulong lobbyId = _lobbies[index].LobbyId;
 		SceneFade.Leave( () => Networking.Connect( lobbyId ), GameLaunch.FadeDelaySeconds );
@@ -262,8 +288,9 @@
 
 		if ( _tab == TabHost )
 		{
+			_launchRow = ActionRow;
 			Sound.Play( UiSound.Start );
-			GameLaunch.Start( _games[_hostGame], (SessionVisibility)_visibility, GameLaunch.FadeDelaySeconds );
+			GameLaunch.Start( HostGame, (SessionVisibility)_visibility, GameLaunch.FadeDelaySeconds );
 			return;
 		}
 

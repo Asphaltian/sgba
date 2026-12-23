@@ -5,7 +5,7 @@
 @inherits Panel
 
 <root class="@RootClass" onmouseenter=@(() => Hovered?.Invoke()) onclick=@(() => Clicked?.Invoke())>
-	<SelectionRing Active=@(Focused && FocusInput.UseGamepad) />
+	<SelectionRing Active=@ShowFocus />
 	@Label
 </root>
 
@@ -13,11 +13,13 @@
 {
 	[Parameter] public string Label { get; set; }
 	[Parameter] public bool Focused { get; set; }
+	[Parameter] public bool Pressed { get; set; }
 	[Parameter] public bool Disabled { get; set; }
 	[Parameter] public Action Hovered { get; set; }
 	[Parameter] public Action Clicked { get; set; }
 
-	private string RootClass => "page-button" + (Disabled ? " disabled" : "");
+	private bool ShowFocus => Focused && !Pressed && FocusInput.UseGamepad;
+	private string RootClass => "page-button" + (Disabled ? " disabled" : "") + (ShowFocus ? " focused" : "") + (Pressed ? " pressed" : "");
 
-	protected override int BuildHash() => HashCode.Combine( Label, Focused, Disabled, FocusInput.UseGamepad );
+	protected override int BuildHash() => HashCode.Combine( Label, Focused, Pressed, Disabled, FocusInput.UseGamepad );
 }

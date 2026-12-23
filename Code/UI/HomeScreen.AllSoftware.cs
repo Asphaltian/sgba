@@ -20,13 +20,13 @@ public partial class HomeScreen
 	private const float AllSoftwareCardHeight = 260f;
 	private const float AllSoftwareColumnGap = 20f;
 	private const float AllSoftwareRowGap = 20f;
-	private const float AllSoftwareGridVerticalPadding = 54f;
+	private const float AllSoftwareGridVerticalPadding = 66f;
 	private const float AllSoftwareAddButtonHeight = 88f;
 	private const float AllSoftwareAddButtonTopGap = 96f;
 	private const float AllSoftwareAddButtonBottomGap = 72f;
 	private const float AllSoftwareScrollViewportHeight = 906f;
 	private const float AllSoftwareSelectionTopMargin = 16f;
-	private const float AllSoftwareSelectionBottomMargin = 58f;
+	private const float AllSoftwareSelectionBottomMargin = 20f;
 	private const float AllSoftwareSmoothScrollRate = 18f;
 	private const float AllSoftwareScrollbarHeight = 906f;
 

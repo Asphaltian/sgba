@@ -4,8 +4,8 @@
 
 @inherits Panel
 
-<root class="dialog-action" onmouseenter=@(() => Hovered?.Invoke()) onclick=@(() => Clicked?.Invoke())>
-	<SelectionRing Active=@(Focused && FocusInput.UseGamepad) />
+<root class="@(ShowFocus ? "dialog-action focused" : "dialog-action")" onmouseenter=@(() => Hovered?.Invoke()) onclick=@(() => Clicked?.Invoke())>
+	<SelectionRing Active=@ShowFocus />
 	@Label
 </root>
 
@@ -15,6 +15,8 @@
 	[Parameter] public bool Focused { get; set; }
 	[Parameter] public Action Hovered { get; set; }
 	[Parameter] public Action Clicked { get; set; }
+
+	private bool ShowFocus => Focused && FocusInput.UseGamepad;
 
 	protected override int BuildHash() => HashCode.Combine( Label, Focused, FocusInput.UseGamepad );
 }

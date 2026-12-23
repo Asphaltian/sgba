@@ -4,7 +4,7 @@ public sealed record GameLaunch( GameEntry Rom, SessionVisibility? Visibility )
 {
 	private const string GameScene = "scenes/minimal.scene";
 
-	public const float FadeDelaySeconds = 0.4f;
+	public const float FadeDelaySeconds = 0.66f;
 
 	private static GameLaunch _pending;
 

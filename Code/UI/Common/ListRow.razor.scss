@@ -1,4 +1,4 @@
-@import "/UI/Styles/Theme.scss";
+@import "/UI/Styles/Launch.scss";
 
 .list-row
 {
@@ -20,6 +20,18 @@
 	&:first-child { border-top: 1px solid $rule; }
 
 	&:hover { background-color: $hover; }
+	&:active { background-color: $pressed; }
+	&.focused { background-color: $focus; }
+
+	&.pressed
+	{
+		background-color: $action;
+		color: #ffffff;
+		transition: background-color 0.03s linear;
+		animation: launch-press 0.16s linear;
+
+		.list-row-detail, .list-row-value { color: #ffffff; }
+	}
 
 	.list-row-text
 	{
@@ -91,3 +103,5 @@
 		transition: left 0.15s ease-out;
 	}
 }
+
+.selection-blocked .list-row.focused { background-color: transparent; }

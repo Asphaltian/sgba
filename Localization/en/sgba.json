@@ -43,6 +43,7 @@
 
 	"session.spectating": "Spectating",
 
+	"details.loading": "Loading…",
 	"details.info.developer": "Developer:",
 	"details.info.publisher": "Publisher:",
 	"details.info.release_date": "Release Date:",

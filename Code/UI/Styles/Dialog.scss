@@ -134,4 +134,6 @@
 	&:last-child { border-bottom-right-radius: 40px; }
 
 	&:hover { background-color: $hover; }
+	&:active { background-color: $pressed; }
+	&.focused { background-color: $focus; }
 }

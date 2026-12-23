@@ -21,14 +21,12 @@
 		width: 260px;
 		height: 260px;
 		border-radius: 14px;
-		box-shadow: 0 4px 10px rgba( 0, 0, 0, 0.18 );
 		z-index: 2;
+
+		.game-cover-face { box-shadow: 0 4px 10px rgba( 0, 0, 0, 0.18 ); }
 	}
 
-	&.selected .all-card-face
-	{
-		box-shadow: 0 7px 14px rgba( 0, 0, 0, 0.24 );
-	}
+	&.selected .game-cover-face { box-shadow: 0 7px 14px rgba( 0, 0, 0, 0.24 ); }
 
 	.all-card-title
 	{
