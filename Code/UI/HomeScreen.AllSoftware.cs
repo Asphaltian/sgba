@@ -47,7 +47,9 @@ public partial class HomeScreen
 		? _allSoftwareDesiredScrollY.Clamp( 0f, AllSoftwareMaxScrollY )
 		: (AllSoftwareScroll.ScrollOffset.y / AllSoftwareScrollScale).Clamp( 0f, AllSoftwareMaxScrollY );
 	private bool AllSoftwareShowsScrollbar => AllSoftwareContentHeight > AllSoftwareScrollViewportHeight;
-	private float AllSoftwareScrollbarThumbHeight => !AllSoftwareShowsScrollbar ? AllSoftwareScrollbarHeight : MathF.Max( 72f, AllSoftwareScrollbarHeight * (AllSoftwareScrollViewportHeight / AllSoftwareContentHeight) );
+	private float AllSoftwareScrollbarThumbHeight => !AllSoftwareShowsScrollbar
+		? AllSoftwareScrollbarHeight
+		: MathF.Max( 72f, AllSoftwareScrollbarHeight * (AllSoftwareScrollViewportHeight / AllSoftwareContentHeight) );
 	private float AllSoftwareScrollbarThumbTravel => MathF.Max( 0f, AllSoftwareScrollbarHeight - AllSoftwareScrollbarThumbHeight );
 	private float AllSoftwareScrollbarThumbTop => AllSoftwareScrollbarThumbTravel <= 0f ? 0f : AllSoftwareScrollbarThumbTravel * (AllSoftwareScrollY / MathF.Max( 1f, AllSoftwareMaxScrollY ));
 

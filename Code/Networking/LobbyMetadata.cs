@@ -24,5 +24,5 @@ public static class LobbyMetadata
 		$"{lobby.Get( LobbyDataKeys.PlayerCount, "1" )} / {NetworkManager.CapFor( ParseMode( lobby.Get( LobbyDataKeys.Mode, string.Empty ) ) )}";
 
 	private static SessionMode ParseMode( string raw ) =>
-		int.TryParse( raw, out int mode ) ? (SessionMode)mode : SessionMode.LinkCable;
+		int.TryParse( raw, out int mode ) ? (SessionMode)mode : SessionMode.Linked;
 }

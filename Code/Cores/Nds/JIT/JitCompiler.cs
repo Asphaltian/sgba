@@ -571,7 +571,9 @@ public sealed class JitCompiler
 				break;
 			}
 			case 3:
-				Emit( (instr & 0x200) != 0 ? "sub" : "add", ((instr & 0x400) != 0 ? JitSteps.Immediate : JitSteps.Register | Rm( rn )) | Rd( rd ) | Rn( rs ) | JitSteps.SetFlags | CyclesC(), (instr & 0x400) != 0 ? rn : 0 );
+				bool isImmediate = (instr & 0x400) != 0;
+				Emit( (instr & 0x200) != 0 ? "sub" : "add",
+					(isImmediate ? JitSteps.Immediate : JitSteps.Register | Rm( rn )) | Rd( rd ) | Rn( rs ) | JitSteps.SetFlags | CyclesC(), isImmediate ? rn : 0 );
 				break;
 			case 4: Emit( "mov", Rd( wide ) | JitSteps.SetFlags | CyclesC(), imm8 ); break;
 			case 5: Emit( "sub", Rn( wide ) | JitSteps.NoWrite | JitSteps.SetFlags | CyclesC(), imm8 ); break;

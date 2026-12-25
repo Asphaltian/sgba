@@ -1,3 +1,5 @@
+@import "/UI/Styles/Theme.scss";
+
 GameScreen
 {
 	position: absolute;
@@ -24,15 +26,7 @@ GameScreen
 		height: 100%;
 		overflow: hidden;
 
-		&.touchable
-		{
-			pointer-events: all;
-
-			.screen
-			{
-				max-height: 50%;
-			}
-		}
+		&.touchable { pointer-events: all; }
 	}
 
 	.screen
@@ -40,11 +34,75 @@ GameScreen
 		flex: 1 1 0%;
 		min-height: 0;
 		width: 100%;
-		background-size: contain;
-		background-repeat: no-repeat;
-		background-position: center;
-		image-rendering: pixelated;
-		overflow: hidden;
+	}
+
+	.microphone-hint
+	{
+		position: absolute;
+		right: 38px;
+		bottom: 30px;
+		opacity: 0;
+		transition: opacity 0.2s ease-out;
+		z-index: 2;
+
+		&.visible { opacity: 1; }
+	}
+
+	.menu-hint
+	{
+		position: absolute;
+		right: 38px;
+		bottom: 30px;
+		flex-direction: row;
+		align-items: center;
+		gap: 12px;
+		font-family: $font;
+		opacity: 0;
+		transition: opacity 0.2s ease-out;
+		z-index: 2;
+
+		&.visible { opacity: 1; }
+
+		.menu-label
+		{
+			margin-left: 6px;
+			font-size: 28px;
+			font-weight: 600;
+			color: #ffffff;
+		}
+	}
+
+	.wait-hint
+	{
+		position: absolute;
+		right: 38px;
+		bottom: 30px;
+		flex-direction: row;
+		align-items: center;
+		gap: 16px;
+		padding: 16px 26px;
+		border-radius: 12px;
+		background-color: rgba( 0, 0, 0, 0.75 );
+		font-family: $font;
+		opacity: 0;
+		transition: opacity 0.2s ease-out;
+		z-index: 2;
+
+		&.visible { opacity: 1; }
+
+		WaitSpinner
+		{
+			width: 32px;
+			height: 32px;
+			flex-shrink: 0;
+		}
+
+		.wait-label
+		{
+			font-size: 28px;
+			font-weight: 600;
+			color: #ffffff;
+		}
 	}
 
 	&.small-screen

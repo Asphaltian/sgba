@@ -1,0 +1,428 @@
+@using Sandbox.UI
+
+@namespace Emulotl
+
+@inherits PanelComponent
+
+<root class="@RootClass">
+	<div class="keyboard-shade" />
+
+	@if ( _prompt is not null )
+	{
+		<div class="@(_prompt.HasLines ? "entry lines" : "entry")">
+			<div class="entry-header">@_prompt.Header</div>
+			<div class="entry-subtitle">@_prompt.Subtitle</div>
+			<KeyboardField @ref=Field class="entry-field" Placeholder=@_prompt.Guide Multiline=@_prompt.HasLines MaxLength=@_prompt.MaxLength
+				Edited=@OnEdited Submitted=@Submit Escaped=@OnEscaped />
+			<div class="entry-line" />
+			@if ( _prompt.ShowsLength )
+			{
+				<div class="@(_length < _prompt.MinLength ? "entry-length short" : "entry-length")">@($"{_length}/{_prompt.MaxLength}")</div>
+			}
+		</div>
+
+		<div class="@(_layout.IsNumeric ? "keyboard numeric" : "keyboard")">
+			<div class="keys" style="@SizeOf( _layout.Rows, _layout.Columns )">
+				@for ( int i = 0; i < _layout.Keys.Length; i++ )
+				{
+					int index = i;
+					KeyboardKey key = _layout.Keys[index];
+					<div @key=@index class="@KeyClass( index )" style="@PlaceOf( key )" onmouseenter=@(() => Hover( index )) onmousedown=@(() => Press( index ))>
+						@if ( index == _selected && ShowFocus )
+						{
+							<SelectionRing />
+						}
+						@if ( IconOf( key.Function ) is { } icon )
+						{
+							<SvgPanel Src=@icon class="key-icon" />
+						}
+						else
+						{
+							<Label Tokenize=@(key.Function is not (KeyFunction.Type or KeyFunction.Symbols)) Text=@LabelOf( key ) />
+						}
+						@if ( Input.UsingController && ActionOf( key.Function ) is { } action )
+						{
+							<ButtonGlyph Action=@action />
+						}
+					</div>
+				}
+			</div>
+
+			<div class="keyboard-footer">
+				@if ( _prompt.CanCancel )
+				{
+					<div class="footer-hint" onclick=@Cancel>
+						@if ( Input.UsingController )
+						{
+							<ButtonGlyph Action="Switch_X" />
+						}
+						<label>#prompt.cancel</label>
+					</div>
+				}
+				@if ( Input.UsingController )
+				{
+					@if ( !_layout.IsNumeric )
+					{
+						<div class="footer-hint">
+							<ButtonGlyph Action="Switch_LeftStick" />
+							<label>@ShiftHint</label>
+						</div>
+					}
+					<div class="footer-hint">
+						<ButtonGlyph Action="UI_Accept" />
+						<label>#prompt.select</label>
+					</div>
+				}
+			</div>
+		</div>
+	}
+</root>
+
+@code
+{
+	private const float KeyWidth = 138f;
+	private const float NumericKeyWidth = 276f;
+	private const float ActionKeyWidth = 174f;
+	private const float KeyHeight = 90f;
+	private const float KeyGap = 6f;
+	private const float FlashSeconds = 0.1f;
+
+	private enum Shift
+	{
+		Off,
+		Once,
+		Locked,
+	}
+
+	public static KeyboardScreen Current { get; private set; }
+
+	public bool IsVisible { get; private set; }
+
+	private readonly FocusInput _input = new();
+	private RepeatingInput _erase;
+	private RepeatingInput _left;
+	private RepeatingInput _right;
+	private TextPrompt _prompt;
+	private KeyboardLayout _layout = KeyboardLayout.Lower;
+	private Shift _shift;
+	private bool _hasSymbols;
+	private int _row;
+	private int _column;
+	private int _selected;
+	private int _length;
+	private int _flashed = -1;
+	private RealTimeUntil _flashEnds;
+
+	private KeyboardField Field { get; set; }
+
+	private static EmulatorComponent Emulator => EmulatorComponent.Current;
+	private static bool ShowFocus => FocusInput.UseGamepad && Input.UsingController;
+	private bool CanSubmit => _length >= _prompt.MinLength;
+	private string RootClass => (IsVisible ? "visible" : "") + (_prompt is { IsInline: true } ? " inline" : "");
+
+	private string ShiftHint => _shift switch
+	{
+		Shift.Off => "#keyboard.shift",
+		Shift.Once => "#keyboard.capslock",
+		_ => "#keyboard.capslock.off",
+	};
+
+	protected override void OnEnabled()
+	{
+		base.OnEnabled();
+		Current = this;
+	}
+
+	protected override void OnDestroy()
+	{
+		if ( Current == this )
+			Current = null;
+	}
+
+	protected override void OnUpdate()
+	{
+		TextPrompt prompt = Emulator.IsValid() ? Emulator.Prompt as TextPrompt : null;
+		if ( prompt is null )
+		{
+			if ( IsVisible )
+				Hide();
+			return;
+		}
+
+		if ( prompt != _prompt || !IsVisible )
+			Show( prompt );
+
+		if ( Field is null || prompt.IsClosed )
+			return;
+
+		Field.Prompt = prompt;
+		if ( prompt.TakeGiven() is { } given )
+		{
+			Field.Load( given );
+			_length = given.Text.Length;
+		}
+
+		if ( PauseMenu.Current?.IsVisible == true || FocusInput.IsSuspended )
+		{
+			if ( Field.HasFocus )
+				Field.Blur();
+			return;
+		}
+
+		if ( !Field.HasFocus )
+			Field.Focus();
+		if ( _flashEnds )
+			_flashed = -1;
+		if ( Input.UsingController )
+			UpdateController();
+		else if ( Mouse.Delta != Vector2.Zero )
+			FocusInput.SetMouse();
+	}
+
+	private void UpdateController()
+	{
+		var nav = _input.Tick();
+		if ( nav.Any )
+			Move( nav );
+
+		if ( Input.Pressed( "UI_Accept" ) )
+		{
+			FocusInput.SetGamepad();
+			Press( _selected );
+		}
+		else if ( Input.Pressed( "Switch_X" ) )
+		{
+			Cancel();
+		}
+		else if ( Input.Pressed( "Switch_Y" ) && !_layout.IsNumeric )
+		{
+			Press( KeyFunction.Space );
+		}
+		else if ( Input.Pressed( "Switch_LeftStick" ) && !_layout.IsNumeric )
+		{
+			Press( KeyFunction.Shift );
+		}
+
+		if ( _erase.Poll( "UI_Back" ) )
+			Press( KeyFunction.Erase );
+		if ( _left.Poll( "Switch_L" ) )
+			MoveCaret( -1 );
+		if ( _right.Poll( "Switch_R" ) )
+			MoveCaret( 1 );
+	}
+
+	private void Show( TextPrompt prompt )
+	{
+		_prompt = prompt;
+		_shift = Shift.Off;
+		_hasSymbols = false;
+		_layout = prompt.IsNumeric ? KeyboardLayout.CreateNumbers( prompt.LeftKey, prompt.RightKey ) : KeyboardLayout.Lower;
+		_row = prompt.IsNumeric ? 0 : 1;
+		_column = 0;
+		_selected = _layout.Find( _row, _column );
+		_flashed = -1;
+		_input.Begin();
+		if ( IsVisible )
+			return;
+
+		IsVisible = true;
+		Sound.Play( UiSound.Open );
+	}
+
+	private void Hide()
+	{
+		IsVisible = false;
+		Field?.Blur();
+		if ( Emulator.IsValid() && PauseMenu.Current?.IsVisible != true )
+			Emulator.ApplyGameplayCursor();
+	}
+
+	private void Move( FocusInput.NavTriggers nav )
+	{
+		int start = _selected;
+		int rowStep = (nav.Down ? 1 : 0) - (nav.Up ? 1 : 0);
+		int columnStep = rowStep != 0 ? 0 : (nav.Right ? 1 : 0) - (nav.Left ? 1 : 0);
+		if ( rowStep == 0 && columnStep == 0 )
+			return;
+
+		do
+		{
+			_row = (_row + rowStep + _layout.Rows) % _layout.Rows;
+			_column = (_column + columnStep + _layout.Columns) % _layout.Columns;
+			_selected = _layout.Find( _row, _column );
+		}
+		while ( _selected == start || IsEmpty( _layout.Keys[_selected] ) );
+
+		Sound.Play( UiSound.Move );
+	}
+
+	private void Hover( int index )
+	{
+		if ( IsEmpty( _layout.Keys[index] ) )
+			return;
+
+		_selected = index;
+		(_row, _column) = (_layout.Keys[index].Row, _layout.Keys[index].Column);
+	}
+
+	private void Press( KeyFunction function )
+	{
+		for ( int i = 0; i < _layout.Keys.Length; i++ )
+		{
+			if ( _layout.Keys[i].Function != function )
+				continue;
+
+			Press( i );
+			return;
+		}
+	}
+
+	private void Press( int index )
+	{
+		KeyboardKey key = _layout.Keys[index];
+		if ( _prompt.IsClosed || IsEmpty( key ) )
+			return;
+
+		_flashed = index;
+		_flashEnds = FlashSeconds;
+		bool isDone = key.Function switch
+		{
+			KeyFunction.Submit => CanSubmit,
+			KeyFunction.Erase => Field.Erase(),
+			KeyFunction.Shift => AdvanceShift(),
+			KeyFunction.Symbols => ToggleSymbols(),
+			_ => Type( key.Letter ),
+		};
+		Sound.Play( isDone ? UiSound.Press : UiSound.Denied );
+		if ( isDone && key.Function == KeyFunction.Submit )
+			Accept();
+	}
+
+	private bool Type( char letter )
+	{
+		string before = Field.Text;
+		Field.InsertText( letter.ToString() );
+		if ( Field.Text == before )
+			return false;
+
+		if ( _shift == Shift.Once )
+		{
+			_shift = Shift.Off;
+			ChooseLayout();
+		}
+
+		return true;
+	}
+
+	private bool AdvanceShift()
+	{
+		_shift = _shift == Shift.Locked ? Shift.Off : _shift + 1;
+		_hasSymbols = false;
+		ChooseLayout();
+		return true;
+	}
+
+	private bool ToggleSymbols()
+	{
+		_hasSymbols = !_hasSymbols;
+		_shift = Shift.Off;
+		ChooseLayout();
+		return true;
+	}
+
+	private void ChooseLayout() => _layout = _hasSymbols ? KeyboardLayout.Symbols : _shift == Shift.Off ? KeyboardLayout.Lower : KeyboardLayout.Upper;
+
+	private void MoveCaret( int step )
+	{
+		if ( Field.MoveCaret( step ) )
+			Sound.Play( UiSound.Move );
+	}
+
+	private void OnEdited()
+	{
+		_length = Field.Text.Length;
+		_prompt.Type( new TextEdit( Field.Text, Field.CaretPosition ) );
+	}
+
+	private void Submit() => Press( KeyFunction.Submit );
+
+	private void Accept() => _prompt.Accept( Field.Text );
+
+	private void OnEscaped()
+	{
+		if ( Input.UsingController )
+			Submit();
+		else
+			Cancel();
+	}
+
+	private void Cancel()
+	{
+		if ( !_prompt.CanCancel || _prompt.IsClosed )
+			return;
+
+		Sound.Play( UiSound.Close );
+		_prompt.Cancel();
+	}
+
+	private static bool IsEmpty( KeyboardKey key ) => key.Function == KeyFunction.Type && key.Letter == '\0';
+
+	private bool IsUsable( KeyboardKey key ) => key.Function switch
+	{
+		KeyFunction.Type or KeyFunction.Space or KeyFunction.LineBreak => _prompt.Allows( key.Letter ),
+		KeyFunction.Submit => CanSubmit,
+		_ => true,
+	};
+
+	private string KeyClass( int index )
+	{
+		KeyboardKey key = _layout.Keys[index];
+		if ( IsEmpty( key ) )
+			return "key empty";
+
+		return (key.Function == KeyFunction.Type ? "key" : key.Function == KeyFunction.Submit ? "key action submit" : "key action")
+			+ (IsUsable( key ) ? "" : " disabled")
+			+ (key.Function == KeyFunction.Shift && _shift != Shift.Off || key.Function == KeyFunction.Symbols && _hasSymbols ? " active" : "")
+			+ (index == _selected && ShowFocus ? " focused" : "")
+			+ (index == _flashed ? " pressed" : "");
+	}
+
+	private string LabelOf( KeyboardKey key ) => key.Function switch
+	{
+		KeyFunction.Type => IsEmpty( key ) ? "" : key.Letter.ToString(),
+		KeyFunction.Symbols => _hasSymbols ? "ABC" : "#+=",
+		KeyFunction.Space => "#keyboard.space",
+		KeyFunction.LineBreak => "#keyboard.return",
+		_ => string.IsNullOrWhiteSpace( _prompt.Submit ) ? "#prompt.ok" : _prompt.Submit,
+	};
+
+	private string IconOf( KeyFunction function ) => function switch
+	{
+		KeyFunction.Shift => _shift == Shift.Locked ? "/ui/key-shift-lock.svg" : "/ui/key-shift.svg",
+		KeyFunction.Erase => "/ui/key-erase.svg",
+		_ => null,
+	};
+
+	private static string ActionOf( KeyFunction function ) => function switch
+	{
+		KeyFunction.Erase => "UI_Back",
+		KeyFunction.Space => "Switch_Y",
+		KeyFunction.Submit => "Switch_Plus",
+		_ => null,
+	};
+
+	private float ColumnWidth => _layout.IsNumeric ? NumericKeyWidth : KeyWidth;
+
+	private float WidthOf( int column, int columns )
+		=> column + columns == _layout.Columns ? ActionKeyWidth : columns * (ColumnWidth + KeyGap) - KeyGap;
+
+	private string PlaceOf( KeyboardKey key )
+		=> $"left: {key.Column * (ColumnWidth + KeyGap)}px; top: {key.Row * (KeyHeight + KeyGap)}px; width: {WidthOf( key.Column, key.Columns )}px; height: {key.Rows * (KeyHeight + KeyGap) - KeyGap}px;";
+
+	private string SizeOf( int rows, int columns )
+		=> $"width: {(columns - 1) * (ColumnWidth + KeyGap) + ActionKeyWidth}px; height: {rows * (KeyHeight + KeyGap) - KeyGap}px;";
+
+	protected override int BuildHash() => HashCode.Combine(
+		HashCode.Combine( IsVisible, _prompt, _layout, _shift, _selected, _flashed ),
+		HashCode.Combine( _length, ShowFocus, Input.UsingController ) );
+}

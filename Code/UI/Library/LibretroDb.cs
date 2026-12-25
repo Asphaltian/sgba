@@ -62,6 +62,9 @@ internal static class LibretroDb
 	public static async Task<GameInfo> FetchAsync( GameEntry game, GameHashes hashes )
 	{
 		string platform = SystemRegistry.ById( game.SystemId ).LibretroPlatform;
+		if ( platform == null )
+			return new GameInfo( null, null, null, game.Assets?.Author, null, null, null, null, null, null, null );
+
 		string crc = hashes?.Crc;
 
 		Dat noIntro = await GetDatAsync( platform, NoIntro, null );
@@ -92,7 +95,10 @@ internal static class LibretroDb
 
 	public static async Task<bool> IsOriginalAsync( GameEntry game, GameHashes hashes )
 	{
-		Dat noIntro = await GetDatAsync( SystemRegistry.ById( game.SystemId ).LibretroPlatform, NoIntro, null );
+		if ( SystemRegistry.ById( game.SystemId ).LibretroPlatform is not { } platform )
+			return true;
+
+		Dat noIntro = await GetDatAsync( platform, NoIntro, null );
 		return noIntro is null || noIntro.Contains( hashes.Crc );
 	}
 

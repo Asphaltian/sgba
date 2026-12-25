@@ -22,10 +22,12 @@ public interface IVideoOutput
 	Texture OutputTexture { get; }
 	CommandList RenderCommandList { get; }
 	bool GpuReady { get; }
+	bool IsWaiting => false;
 	bool RawPreview { get; set; }
 
 	void InitGpu( int scale );
 	void DisposeGpu();
+	void TakeFrame() { }
 	bool UploadAndBuildCommandList();
 	void PresentExternalFrame( ReadOnlySpan<byte> pixels );
 	byte[] CaptureScreenshot();

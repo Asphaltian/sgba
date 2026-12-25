@@ -19,6 +19,9 @@ public static class NdsConstants
 	public const int AudioSampleRate = Arm7ClockHz / AudioCyclesPerSample;
 	public const int AudioSamplesPerFrame = (CyclesPerFrame + AudioCyclesPerSample - 1) / AudioCyclesPerSample;
 
+	public const int MicrophoneCyclesPerSample = 704;
+	public const int MicrophoneSampleRate = Arm7ClockHz / MicrophoneCyclesPerSample;
+
 	public const int MainRamSize = 4 * 1024 * 1024;
 	public const int SharedWramSize = 32 * 1024;
 	public const int Arm7WramSize = 64 * 1024;

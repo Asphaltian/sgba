@@ -11,20 +11,64 @@
 			onmousedown=@OnTouchDown onmousemove=@OnTouchMove onmouseup=@OnTouchUp onmouseout=@OnTouchUp>
 			@foreach ( Texture screen in Screens )
 			{
-				<TextureImage Texture=@screen class="screen" />
+				<ScreenImage Texture=@screen IsSmooth=@IsSmooth class="screen" />
 			}
 		</div>
 	}
+	<div class="microphone-hint @(ShowMicrophoneHint ? "visible" : "")">
+		<ControllerHint Action=@PlayerVoice.PushToTalkAction Label="#prompt.microphone" />
+	</div>
+	<div class="menu-hint @(ShowMenuHint ? "visible" : "")">
+		<ButtonGlyph Action=@PauseMenu.MenuButton />
+		<ButtonGlyph Action="UI_Start" />
+		<div class="menu-label">#prompt.menu</div>
+	</div>
+	<div class="wait-hint @(ShowWaitHint ? "visible" : "")">
+		<WaitSpinner />
+		<div class="wait-label">#prompt.wait</div>
+	</div>
 </root>
 
 @code
 {
 	private static EmulatorComponent Emulator => EmulatorComponent.Current;
 	private static IReadOnlyList<Texture> Screens => Emulator?.ScreenTextures ?? [];
-	private static bool IsTouchable => Emulator?.HasTouchscreen == true && Screens.Count > 1;
+	private static bool IsTouchable => Emulator?.HasTouchscreen == true && Screens.Count > 0;
+
+	private static bool IsSmooth => Emulator?.Profile?.HasSmoothScaling == true;
+
+	private const float MicrophoneHintSeconds = 6f;
+	private const float MenuHintSeconds = 6f;
+	private const float WaitHintDelay = 0.5f;
 
 	private Panel ScreenStack { get; set; }
 	private bool _touching;
+	private GameEntry _hintedGame;
+	private RealTimeUntil _microphoneHintEnds;
+	private RealTimeSince _pictureArrived = 0f;
+	private RealTimeUntil _menuHintEnds = MenuHintSeconds;
+
+	private bool ShowMicrophoneHint => _hintedGame != null && _hintedGame == Emulator?.Rom && !_microphoneHintEnds;
+
+	private bool ShowMenuHint => !_menuHintEnds && Input.UsingController && !ShowWaitHint && !ShowMicrophoneHint;
+
+	private bool ShowWaitHint => _pictureArrived > WaitHintDelay;
+
+	protected override void OnUpdate()
+	{
+		if ( Emulator is not { IsWaitingForPicture: true } )
+			_pictureArrived = 0f;
+		if ( Emulator is not { IsReady: true } )
+			_menuHintEnds = MenuHintSeconds;
+
+		if ( Emulator is not { IsMicrophoneOpen: true } emulator || _hintedGame == emulator.Rom )
+			return;
+		if ( !Preferences.VoiceEnabled || Preferences.VoiceMode != VoiceMode.PushToTalk )
+			return;
+
+		_hintedGame = emulator.Rom;
+		_microphoneHintEnds = MicrophoneHintSeconds;
+	}
 
 	private void OnTouchDown()
 	{
@@ -51,7 +95,7 @@
 
 		Texture screen = Screens[^1];
 		Rect stack = ScreenStack.Box.Rect;
-		var slot = new Rect( stack.Left, stack.Top + stack.Height * 0.5f, stack.Width, stack.Height * 0.5f );
+		var slot = new Rect( stack.Left, stack.Bottom - stack.Height / Screens.Count, stack.Width, stack.Height / Screens.Count );
 		float scale = MathF.Min( slot.Width / screen.Width, slot.Height / screen.Height );
 		Vector2 size = new Vector2( screen.Width, screen.Height ) * scale;
 		Vector2 position = (Mouse.Position - (slot.Center - size * 0.5f)) / size;
@@ -64,7 +108,11 @@
 	{
 		var hash = new HashCode();
 		hash.Add( IsTouchable );
+		hash.Add( IsSmooth );
 		hash.Add( GamePreferences.DisplayWithSmallScreen );
+		hash.Add( ShowMicrophoneHint );
+		hash.Add( ShowWaitHint );
+		hash.Add( ShowMenuHint );
 		for ( int i = 0; i < Screens.Count; i++ )
 			hash.Add( Screens[i] );
 		return hash.ToHashCode();

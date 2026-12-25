@@ -1,7 +1,7 @@
 namespace Emulotl;
 
 public sealed class GameEntry( string path, string displayTitle, string region,
-	string gameCode, string noIntroName, BaseFileSystem fileSystem, string systemId )
+	string gameCode, string noIntroName, BaseFileSystem fileSystem, string systemId, ProgramAssets assets )
 {
 	public string Path { get; } = path;
 	public string DisplayTitle { get; } = displayTitle;
@@ -10,6 +10,7 @@ public sealed class GameEntry( string path, string displayTitle, string region,
 	public string NoIntroName { get; } = noIntroName;
 	public BaseFileSystem FileSystem { get; } = fileSystem;
 	public string SystemId { get; } = systemId;
+	public ProgramAssets Assets { get; } = assets;
 
 	private const string RomFolder = "roms";
 	private const int HeaderSize = 512;
@@ -34,12 +35,14 @@ public sealed class GameEntry( string path, string displayTitle, string region,
 
 	public static List<GameEntry> Discover()
 	{
-		List<GameEntry> entries = [.. FindRoms().Values.Select( BuildEntry )];
+		List<GameEntry> entries = [.. FindRoms().Values.Where( rom => !IsLocked( rom ) ).Select( BuildEntry ).Where( entry => entry.Assets is not { IsGame: false } )];
 		entries.Sort( ( a, b ) => string.Compare( a.DisplayTitle, b.DisplayTitle, StringComparison.OrdinalIgnoreCase ) );
 		return entries;
 	}
 
 	public static HashSet<string> GetInstalledPaths() => new( FindRoms().Keys, StringComparer.OrdinalIgnoreCase );
+
+	public static HashSet<string> GetLockedPaths() => new( FindRoms( Sandbox.FileSystem.Data ).Values.Where( IsLocked ).Select( rom => rom.Path ), StringComparer.OrdinalIgnoreCase );
 
 	public static IEnumerable<string> GetBundledPaths() => FindRoms( Sandbox.FileSystem.Mounted ).Keys;
 
@@ -72,6 +75,19 @@ public sealed class GameEntry( string path, string displayTitle, string region,
 		}
 	}
 
+	private static bool IsLocked( RomFile rom )
+	{
+		try
+		{
+			using System.IO.Stream stream = rom.FileSystem.OpenRead( rom.Path );
+			return false;
+		}
+		catch ( System.IO.IOException )
+		{
+			return true;
+		}
+	}
+
 	private static GameEntry BuildEntry( RomFile rom )
 	{
 		string baseName = System.IO.Path.GetFileNameWithoutExtension( rom.Path );
@@ -79,7 +95,8 @@ public sealed class GameEntry( string path, string displayTitle, string region,
 		if ( rom.FileSystem == Sandbox.FileSystem.Mounted && BundledTitles.TryGetValue( baseName, out string bundledTitle ) )
 			displayTitle = bundledTitle;
 
-		return new GameEntry( rom.Path, displayTitle, region, ReadGameCode( rom ), baseName, rom.FileSystem, rom.Profile.Id );
+		ProgramAssets assets = Read( rom, stream => rom.Profile.ReadAssets?.Invoke( stream ) );
+		return new GameEntry( rom.Path, assets?.Title ?? displayTitle, region, ReadGameCode( rom ), baseName, rom.FileSystem, rom.Profile.Id, assets );
 	}
 
 	private static (string DisplayTitle, string Region) ParseNoIntroName( string baseName )
@@ -94,19 +111,24 @@ public sealed class GameEntry( string path, string displayTitle, string region,
 		return (displayTitle, region);
 	}
 
-	private static string ReadGameCode( RomFile rom )
+	private static string ReadGameCode( RomFile rom ) => Read( rom, stream =>
+	{
+		byte[] header = new byte[Math.Min( stream.Length, HeaderSize )];
+		stream.ReadExactly( header );
+		return rom.Profile.ReadGameCode( header );
+	} ) ?? string.Empty;
+
+	private static T Read<T>( RomFile rom, Func<System.IO.Stream, T> read ) where T : class
 	{
 		try
 		{
 			using System.IO.Stream stream = rom.FileSystem.OpenRead( rom.Path );
-			byte[] header = new byte[Math.Min( stream.Length, HeaderSize )];
-			stream.ReadExactly( header );
-			return rom.Profile.ReadGameCode( header ) ?? string.Empty;
+			return read( stream );
 		}
 		catch ( Exception ex )
 		{
 			Log.Warning( $"[Emulotl] Failed to read {rom.Path}: {ex.Message}" );
-			return string.Empty;
+			return null;
 		}
 	}
 }

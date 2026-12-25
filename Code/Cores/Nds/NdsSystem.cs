@@ -19,6 +19,7 @@ public static class NdsSystem
 		AudioSampleRate = NdsConstants.AudioSampleRate,
 		AudioChannels = 2,
 		AudioSamplesPerFrame = NdsConstants.AudioSamplesPerFrame,
+		MicrophoneSampleRate = NdsConstants.MicrophoneSampleRate,
 		NativeFps = NdsConstants.Fps,
 		ClockRate = NdsConstants.Arm7ClockHz,
 		CyclesPerFrame = NdsConstants.CyclesPerFrame,
@@ -38,11 +39,14 @@ public static class NdsSystem
 			new InputButton( "Y", "Nds_Y" ),
 		],
 		HasTouchscreen = true,
+		RumbleMilliseconds = 16,
+		CreateLink = () => new NdsLocalWireless(),
 		StateSlotCount = NDS.StateSlotCount,
 		StateMagic = NDS.StateMagic,
 		LibretroPlatform = "Nintendo - Nintendo DS",
 		ReadGameCode = ReadGameCode,
 		CreateCore = () => new NDS(),
+		CreatePresenter = () => [new NdsStreamScreen(), new NdsStreamScreen()],
 	};
 
 	public static string ReadGameCode( byte[] romData )

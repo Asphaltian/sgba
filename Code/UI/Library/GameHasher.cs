@@ -35,7 +35,12 @@ internal static class GameHasher
 
 	private static GameHashes Compute( BaseFileSystem fileSystem, string path )
 	{
-		byte[] bytes = fileSystem.ReadAllBytes( path ).ToArray();
+		using System.IO.Stream stream = fileSystem.OpenRead( path );
+		if ( stream.Length > Array.MaxLength )
+			return null;
+
+		byte[] bytes = new byte[stream.Length];
+		stream.ReadExactly( bytes );
 		return new GameHashes(
 			Convert.ToHexString( MD5.HashData( bytes ) ),
 			Convert.ToHexString( SHA1.HashData( bytes ) ),

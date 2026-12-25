@@ -90,6 +90,7 @@
 	private List<GameEntry> _homeGames = [];
 	private List<HomeCarouselEntry> _carouselItems = [];
 	private HashSet<string> _knownPaths = [];
+	private HashSet<string> _lockedPaths = [];
 	private RealTimeUntil _nextLibraryPoll;
 	private int _selectedIndex;
 	private int _allSoftwareSelection;
@@ -137,6 +138,7 @@
 		string selectedPath = SelectedGame?.Path;
 
 		_knownPaths = GameEntry.GetInstalledPaths();
+		_lockedPaths = GameEntry.GetLockedPaths();
 		_allGames = GameEntry.Discover();
 		_homeGames = [.. _allGames
 			.OrderByDescending( game => GamePlayHistory.LastPlayedAt( game.Path ) )
@@ -160,7 +162,7 @@
 		if ( _nextLibraryPoll )
 		{
 			_nextLibraryPoll = LibraryPollInterval;
-			if ( !GameEntry.GetInstalledPaths().SetEquals( _knownPaths ) )
+			if ( !GameEntry.GetInstalledPaths().SetEquals( _knownPaths ) || _lockedPaths.Count > 0 && !GameEntry.GetLockedPaths().SetEquals( _lockedPaths ) )
 				LoadLibrary();
 		}
 

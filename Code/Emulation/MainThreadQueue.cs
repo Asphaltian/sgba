@@ -8,6 +8,7 @@ public sealed class MainThreadQueue
 	private readonly ConcurrentQueue<Action> _actions = new();
 
 	public Action Queued { get; set; }
+	public bool IsHeld { get; private set; }
 
 	public void Run( Action action )
 	{
@@ -34,9 +35,23 @@ public sealed class MainThreadQueue
 			throw new InvalidOperationException( error.Message, error );
 	}
 
+	public void Post( Action action )
+	{
+		_actions.Enqueue( action );
+		Queued?.Invoke();
+	}
+
+	public void WaitFor( SemaphoreSlim gate )
+	{
+		IsHeld = true;
+		while ( !gate.Wait( 1 ) )
+			RunPending();
+		IsHeld = false;
+	}
+
 	public void RunPending()
 	{
-		while ( _actions.TryDequeue( out Action action ) )
+		for ( int count = _actions.Count; count > 0 && _actions.TryDequeue( out Action action ); count-- )
 			action();
 	}
 }

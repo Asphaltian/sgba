@@ -12,7 +12,7 @@ public sealed partial class EmulatorComponent
 		public bool VideoFrameWait { get; private set; }
 		public bool AudioWait { get; private set; }
 		public int AudioHighWater { get; set; }
-		public float FpsTarget { get; private set; }
+		public int FramesAhead { get; private set; } = 1;
 
 		private readonly object _videoFrameLock = new();
 		private readonly object _audioBufferLock = new();
@@ -21,11 +21,11 @@ public sealed partial class EmulatorComponent
 		private readonly SemaphoreSlim _audioRequired = new( 0, 1 );
 		private int _audioSamplesPending;
 
-		public void LoadCoreOptions( bool audioSync, bool videoSync, float fpsTarget )
+		public void LoadCoreOptions( bool audioSync, bool videoSync, int framesAhead )
 		{
 			AudioWait = audioSync;
 			VideoFrameWait = videoSync;
-			FpsTarget = fpsTarget > 0 ? fpsTarget : 60f;
+			FramesAhead = framesAhead;
 			AudioHighWater = 512;
 		}
 
@@ -41,7 +41,7 @@ public sealed partial class EmulatorComponent
 			{
 				lock ( _videoFrameLock )
 				{
-					if ( !VideoFrameWait || VideoFramePending <= 0 )
+					if ( !VideoFrameWait || VideoFramePending < FramesAhead )
 						return;
 				}
 
@@ -87,6 +87,25 @@ public sealed partial class EmulatorComponent
 			}
 		}
 
+		public bool TryTakeFrame()
+		{
+			lock ( _videoFrameLock )
+			{
+				if ( VideoFramePending <= 0 )
+					return false;
+
+				TakeFrame();
+				return true;
+			}
+		}
+
+		private void TakeFrame()
+		{
+			Drain( _videoFrameAvailable );
+			VideoFramePending--;
+			Signal( _videoFrameRequired );
+		}
+
 		public bool WaitFrameStart( MainThreadQueue mainThread )
 		{
 			Monitor.Enter( _videoFrameLock );
@@ -115,8 +134,7 @@ public sealed partial class EmulatorComponent
 				if ( VideoFramePending <= 0 )
 					return false;
 
-				Drain( _videoFrameAvailable );
-				VideoFramePending = 0;
+				TakeFrame();
 				return true;
 			}
 			finally
@@ -143,11 +161,6 @@ public sealed partial class EmulatorComponent
 						return true;
 				}
 			}
-		}
-
-		public void WaitFrameEnd()
-		{
-			Signal( _videoFrameRequired );
 		}
 
 		public void SetVideoSync( bool wait )

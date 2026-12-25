@@ -4,7 +4,18 @@ public sealed partial class NDS
 {
 	private const int FirmwareLength = 0x20000;
 	private const uint FirmwareMask = FirmwareLength - 1;
+	private const int MaxNicknameLength = 10;
+	private const string DefaultNickname = "Emulotl";
 	private const uint UserDataAddr = 0x1FE00;
+
+	private string _nickname = DefaultNickname;
+	private int _consoleId;
+
+	public int ConsoleId
+	{
+		get => _consoleId;
+		set => _consoleId = value;
+	}
 
 	private byte[] _firmware;
 	private readonly byte[] _userData = new byte[0x100];
@@ -86,6 +97,12 @@ public sealed partial class NDS
 		return (ushort)(s & 0xFFFF);
 	}
 
+	public void SetPlayerName( string name )
+	{
+		string nickname = string.Concat( name.Where( character => !char.IsSurrogate( character ) ) );
+		_nickname = nickname.Length > 0 ? nickname : DefaultNickname;
+	}
+
 	private void BuildUserData()
 	{
 		Array.Clear( _userData );
@@ -94,7 +111,7 @@ public sealed partial class NDS
 		_userData[0x03] = 1;
 		_userData[0x04] = 1;
 
-		ReadOnlySpan<char> nick = "Emulotl";
+		ReadOnlySpan<char> nick = _nickname.AsSpan( 0, Math.Min( _nickname.Length, MaxNicknameLength ) );
 		for ( int i = 0; i < nick.Length; i++ )
 			Write16( _userData, (uint)(0x06 + i * 2), nick[i] );
 		Write16( _userData, 0x1A, (ushort)nick.Length );
@@ -135,8 +152,6 @@ public sealed partial class NDS
 		_firmware[0x2E] = 0x00;
 		_firmware[0x2F] = 0x06;
 		Array.Copy( DEFAULT_UNUSED3, 0, _firmware, 0x30, DEFAULT_UNUSED3.Length );
-		_firmware[0x36] = 0x00; _firmware[0x37] = 0x09; _firmware[0x38] = 0xBF;
-		_firmware[0x39] = 0x11; _firmware[0x3A] = 0x22; _firmware[0x3B] = 0x33;
 		Write16( _firmware, 0x3C, 0x3FFE );
 		_firmware[0x3E] = 0xFF; _firmware[0x3F] = 0xFF;
 		_firmware[0x40] = 0x03;
@@ -168,7 +183,7 @@ public sealed partial class NDS
 		Array.Copy( CHANDATA, 0, _firmware, 0xF8, CHANDATA.Length );
 		Array.Fill( _firmware, (byte)0xFF, 0x134, 46 );
 
-		Write16( _firmware, 0x2A, CRC16( _firmware, 0x2C, 0x138, 0x0000 ) );
+		WriteMacAddress();
 
 		_firmware[0x2FF] = 0x80;
 
@@ -218,6 +233,17 @@ public sealed partial class NDS
 		_tscConvResult = 0;
 		TouchX = 0;
 		TouchY = 0xFFF;
+	}
+
+	private void WriteMacAddress()
+	{
+		_firmware[0x36] = 0x00;
+		_firmware[0x37] = 0x09;
+		_firmware[0x38] = 0xBF;
+		_firmware[0x39] = (byte)(0x11 + _consoleId);
+		_firmware[0x3A] = (byte)(0x22 + (_consoleId * 0x44));
+		_firmware[0x3B] = (byte)(0x33 + (_consoleId * 0x10));
+		Write16( _firmware, 0x2A, CRC16( _firmware, 0x2C, 0x138, 0x0000 ) );
 	}
 
 	public void SetupFirmwareDirectBoot()
@@ -407,7 +433,10 @@ public sealed partial class NDS
 			{
 				case 0x10: _tscConvResult = TouchY; break;
 				case 0x50: _tscConvResult = TouchX; break;
-				case 0x60: _tscConvResult = 0x800; break;
+				case 0x60:
+					Mic.Start();
+					_tscConvResult = (ushort)((ushort)(Mic.ReadSample() ^ 0x8000) >> 4);
+					break;
 				default: _tscConvResult = 0xFFF; break;
 			}
 
@@ -451,6 +480,10 @@ public sealed partial class NDS
 		file.Var( ref _fwData );
 		file.Var( ref _fwStatus );
 		file.Var( ref _fwAddr );
+		if ( file.IsAtLeast( 1 ) )
+			file.Var( ref _consoleId );
+		if ( !file.Saving )
+			WriteMacAddress();
 
 		file.Section( "SPPW" );
 		file.Var( ref _pmHold );

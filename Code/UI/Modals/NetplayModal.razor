@@ -165,7 +165,7 @@
 	public void Show()
 	{
 		_games = [.. GameEntry.Discover()
-			.Where( game => SystemRegistry.ById( game.SystemId ).HasLinkPort )
+			.Where( game => SystemRegistry.ById( game.SystemId ).HasLink )
 			.OrderByDescending( game => GamePlayHistory.LastPlayedAt( game.Path ) )];
 		_hostGame = 0;
 		_tab = TabBrowse;

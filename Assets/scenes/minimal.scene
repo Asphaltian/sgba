@@ -253,6 +253,68 @@
           "Children": []
         },
         {
+          "__guid": "df6f65b2-75a7-49ac-a984-897b98da6223",
+          "__version": 2,
+          "Flags": 0,
+          "Name": "Keyboard Screen",
+          "Position": "0,0,0",
+          "Rotation": "0,0,0,1",
+          "Scale": "1,1,1",
+          "Tags": "",
+          "Enabled": true,
+          "NetworkMode": 2,
+          "NetworkFlags": 0,
+          "NetworkOrphaned": 0,
+          "NetworkTransmit": true,
+          "OwnerTransfer": 1,
+          "Components": [
+            {
+              "__type": "Emulotl.KeyboardScreen",
+              "__guid": "584b03c1-32b3-473c-bb28-22c35d26e24c",
+              "__enabled": true,
+              "Flags": 0,
+              "OnComponentDestroy": null,
+              "OnComponentDisabled": null,
+              "OnComponentEnabled": null,
+              "OnComponentFixedUpdate": null,
+              "OnComponentStart": null,
+              "OnComponentUpdate": null
+            }
+          ],
+          "Children": []
+        },
+        {
+          "__guid": "7517f5ed-e4b6-41d1-bea8-6201acf73fa4",
+          "__version": 2,
+          "Flags": 0,
+          "Name": "Message Dialog",
+          "Position": "0,0,0",
+          "Rotation": "0,0,0,1",
+          "Scale": "1,1,1",
+          "Tags": "",
+          "Enabled": true,
+          "NetworkMode": 2,
+          "NetworkFlags": 0,
+          "NetworkOrphaned": 0,
+          "NetworkTransmit": true,
+          "OwnerTransfer": 1,
+          "Components": [
+            {
+              "__type": "Emulotl.MessageDialog",
+              "__guid": "5835929d-6c7e-4c74-ae66-7f7c2544cfac",
+              "__enabled": true,
+              "Flags": 0,
+              "OnComponentDestroy": null,
+              "OnComponentDisabled": null,
+              "OnComponentEnabled": null,
+              "OnComponentFixedUpdate": null,
+              "OnComponentStart": null,
+              "OnComponentUpdate": null
+            }
+          ],
+          "Children": []
+        },
+        {
           "__guid": "b2eb9f56-3d3e-48b8-9f59-0e32f532daac",
           "__version": 2,
           "Flags": 0,

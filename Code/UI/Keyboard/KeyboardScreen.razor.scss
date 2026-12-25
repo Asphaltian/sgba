@@ -1,0 +1,259 @@
+@import "/UI/Styles/Theme.scss";
+
+KeyboardScreen
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	flex-direction: column;
+	align-items: center;
+	opacity: 0;
+	pointer-events: none;
+	font-family: $font;
+	z-index: 1;
+	transition: opacity 0s linear 0.22s;
+
+	.keyboard-shade, .entry
+	{
+		opacity: 0;
+		transition: opacity 0.16s ease-out;
+	}
+
+	.keyboard
+	{
+		transform: translateY( 100% );
+		transition: transform 0.2s ease-in;
+	}
+
+	&.visible
+	{
+		opacity: 1;
+		pointer-events: all;
+		transition: opacity 0s linear 0s;
+
+		.keyboard-shade, .entry { opacity: 1; }
+
+		.keyboard
+		{
+			transform: translateY( 0 );
+			transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+		}
+	}
+
+	&.inline
+	{
+		pointer-events: none;
+
+		.keyboard-shade { display: none; }
+		.entry
+		{
+			position: absolute;
+			opacity: 0;
+		}
+
+		.keyboard { margin-top: auto; }
+	}
+
+	&.inline.visible .keyboard { pointer-events: all; }
+
+	.keyboard-shade
+	{
+		position: absolute;
+		left: 0;
+		top: 0;
+		width: 100%;
+		height: 100%;
+		background-color: rgba( 0, 0, 0, 0.8 );
+		backdrop-filter: blur( 16px );
+	}
+
+	.entry
+	{
+		position: relative;
+		width: 960px;
+		flex-grow: 1;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		color: #ffffff;
+
+		&.lines { width: 1560px; }
+	}
+
+	.entry-header
+	{
+		font-size: 36px;
+		font-weight: 500;
+		text-align: center;
+	}
+
+	.entry-subtitle
+	{
+		margin-top: 8px;
+		font-size: 26px;
+		color: rgba( 255, 255, 255, 0.72 );
+		text-align: center;
+	}
+
+	.entry-field
+	{
+		width: 100%;
+		height: 90px;
+		margin-top: 32px;
+		padding: 0 16px;
+		align-items: center;
+		overflow: hidden;
+		font-size: 48px;
+		color: #ffffff;
+		caret-color: #5fd1ff;
+		cursor: text;
+
+		.placeholder { color: rgba( 255, 255, 255, 0.4 ); }
+	}
+
+	.lines .entry-field
+	{
+		height: 230px;
+		padding: 12px 16px;
+		align-items: flex-start;
+		font-size: 34px;
+	}
+
+	.entry-line
+	{
+		width: 100%;
+		height: 3px;
+		flex-shrink: 0;
+		background-color: #ffffff;
+	}
+
+	.entry-length
+	{
+		width: 100%;
+		margin-top: 8px;
+		justify-content: flex-end;
+		font-size: 26px;
+		color: rgba( 255, 255, 255, 0.72 );
+
+		&.short { color: #ff9d8a; }
+	}
+
+	.keyboard
+	{
+		position: relative;
+		width: 100%;
+		flex-shrink: 0;
+		flex-direction: column;
+		align-items: center;
+		padding-top: 24px;
+		background-color: #dfe3e8;
+	}
+
+	.keys
+	{
+		position: relative;
+		flex-shrink: 0;
+	}
+
+	.key
+	{
+		position: absolute;
+		align-items: center;
+		justify-content: center;
+		border-radius: 6px;
+		background-color: $surface;
+		font-size: 38px;
+		color: $text;
+		cursor: pointer;
+		transition: background-color 0.12s ease-out;
+
+		&:hover { background-color: #ffffff; }
+		&.focused { background-color: $focus; }
+
+		&.active { background-color: #b9dcf4; }
+
+		&.pressed, &:active
+		{
+			background-color: #a9d4f2;
+			transition: background-color 0s linear;
+		}
+
+		&.disabled
+		{
+			color: $text-disabled;
+
+			.key-icon { opacity: 0.4; }
+		}
+
+		&.empty
+		{
+			opacity: 0.4;
+			pointer-events: none;
+		}
+
+		ButtonGlyph
+		{
+			position: absolute;
+			right: 8px;
+			top: 8px;
+			filter: brightness( 0 );
+			transform: scale( 0.8 );
+			transform-origin: right top;
+		}
+	}
+
+	.action
+	{
+		font-size: 28px;
+		font-weight: 500;
+	}
+
+	.submit
+	{
+		background-color: $action;
+		color: #ffffff;
+
+		&:hover { background-color: #1a7ddb; }
+		&.focused { background-color: $action; }
+		&.pressed, &:active { background-color: #0056a8; }
+
+		&.disabled
+		{
+			background-color: #b6bcc5;
+			color: $surface;
+		}
+
+		ButtonGlyph { filter: brightness( 1 ); }
+	}
+
+	.key-icon
+	{
+		width: 48px;
+		height: 36px;
+	}
+
+	.keyboard-footer
+	{
+		width: 1758px;
+		height: 72px;
+		flex-direction: row;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 40px;
+	}
+
+	.footer-hint
+	{
+		flex-direction: row;
+		align-items: center;
+		gap: 14px;
+		font-size: 28px;
+		font-weight: 600;
+		color: $text;
+		cursor: pointer;
+
+		ButtonGlyph { filter: brightness( 0 ); }
+	}
+}

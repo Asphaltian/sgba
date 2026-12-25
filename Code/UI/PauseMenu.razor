@@ -84,6 +84,7 @@
 	private const string ItemReset = "#pause.reset";
 	private const string ItemHome = "#pause.home";
 	private const int SavingMilliseconds = 500;
+	private const float RepeatSeconds = 0.4f;
 
 	private enum Dialog
 	{
@@ -99,6 +100,8 @@
 		public bool Occupied;
 	}
 
+	public const string MenuButton = "UI_Details";
+
 	public static PauseMenu Current { get; private set; }
 
 	public bool IsVisible { get; private set; }
@@ -107,6 +110,7 @@
 	private string[] _items = [];
 	private Slot[] _slots = [];
 	private int _slotVersion;
+	private RealTimeSince _sinceStart = float.MaxValue;
 	private int _selectedIndex;
 	private int _selectedSlot;
 	private bool _inSlots;
@@ -153,16 +157,26 @@
 
 	protected override void OnUpdate()
 	{
-		if ( !Emulator.IsValid() || !Emulator.IsReady || FocusInput.IsSuspended )
+		if ( !Emulator.IsValid() || !Emulator.IsReady || FocusInput.IsSuspended || MessageDialog.IsOpen )
 			return;
 
 		if ( Input.EscapePressed )
 		{
 			Input.EscapePressed = false;
-			if ( !IsVisible )
+			if ( IsVisible )
+			{
+				if ( _dialog == Dialog.None )
+					CloseMenu();
+			}
+			else if ( IsStartTap() )
+			{
+				Emulator.TapStart();
+			}
+			else
+			{
 				Pause();
-			else if ( _dialog == Dialog.None )
-				CloseMenu();
+			}
+
 			return;
 		}
 
@@ -181,6 +195,13 @@
 			UpdateSlots( nav, accept, back );
 		else
 			UpdateItems( nav, accept, back );
+	}
+
+	private bool IsStartTap()
+	{
+		bool isRepeated = _sinceStart < RepeatSeconds;
+		_sinceStart = 0f;
+		return Input.UsingController && !isRepeated && !Input.Down( MenuButton );
 	}
 
 	private void UpdateItems( FocusInput.NavTriggers nav, bool accept, bool back )

@@ -9,6 +9,7 @@ public sealed partial class NDS : IEmulatorCore
 	public GPU3D GPU3D { get; }
 	public SPU SPU { get; }
 	public Wifi Wifi { get; }
+	public Mic Mic { get; } = new();
 	public ComputeRenderer Renderer { get; }
 
 	public byte[] MainRAM = new byte[NdsConstants.MainRamSize];
@@ -16,6 +17,7 @@ public sealed partial class NDS : IEmulatorCore
 	public byte[] ARM7WRAM = new byte[NdsConstants.Arm7WramSize];
 
 	public readonly NDSCartSlot CartSlot;
+	public readonly GBACartSlot GBACartSlot = new();
 
 	private readonly NdsAudio _audio = new();
 	private readonly NdsSaveData _save = new();
@@ -24,6 +26,7 @@ public sealed partial class NDS : IEmulatorCore
 	public MainThreadQueue MainThread { get; } = new();
 
 	public bool Running { get; private set; }
+	public float Rumble { get; private set; }
 
 	public NDS()
 	{
@@ -45,12 +48,14 @@ public sealed partial class NDS : IEmulatorCore
 	public SystemProfile Profile => NdsSystem.Profile;
 
 	IReadOnlyList<IVideoOutput> IEmulatorCore.Screens => _screens;
+	MicrophoneInput IEmulatorCore.Microphone => Mic.Input;
 	IAudioOutput IEmulatorCore.Audio => _audio;
 	ISaveData IEmulatorCore.SaveData => _save;
 
 	public void LoadRom( byte[] romData )
 	{
 		CartSlot.SetCart( CartCommon.Parse( romData, _save ) );
+		GBACartSlot.InsertFor( CartSlot.Cart );
 	}
 
 	public void Reset()
@@ -82,10 +87,12 @@ public sealed partial class NDS : IEmulatorCore
 		GPU.Reset();
 		GPU3D.Reset();
 		CartSlot.Reset();
+		GBACartSlot.Reset();
 		SPU.Reset();
 		ResetSpi();
 		ResetRtc();
 		Wifi.Reset();
+		Mic.Reset();
 
 		Running = CartSlot.Cart != null;
 		if ( Running )
@@ -115,6 +122,8 @@ public sealed partial class NDS : IEmulatorCore
 			else
 				RunAwake();
 		}
+
+		Rumble = GBACartSlot.Cart is CartRumblePak pak && pak.TakeMovement() ? 1f : 0f;
 	}
 
 	private void RunSleep( long frametarget )

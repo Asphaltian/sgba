@@ -131,6 +131,16 @@ public sealed partial class NDS
 		DoSavestateSpi( file );
 		DoSavestateRtc( file );
 		Wifi.DoSavestate( file );
+		if ( file.IsAtLeast( 1 ) )
+		{
+			Mic.DoSavestate( file );
+			GBACartSlot.DoSavestate( file );
+		}
+		else
+		{
+			Mic.Reset();
+			GBACartSlot.Reset();
+		}
 
 		if ( file.Saving )
 			return;

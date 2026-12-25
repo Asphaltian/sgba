@@ -1,0 +1,540 @@
+namespace Emulotl.Switch;
+
+public sealed partial class Renderer : IGpuRenderer
+{
+	public const int HeapWords = 64 << 20;
+	public const int EmptyArguments = PlanQueue.TransientWords;
+
+	private const int EmptyWords = 16;
+	private const int SplitWords = 1 << 20;
+	private const int FirstVertexStage = 0x800;
+	private const int SecondVertexStage = 0x810;
+	private const int GeometryStage = 0x840;
+	private const int PixelStage = 0x850;
+	private const int ShaderBase = 0x582;
+	private const int PrimitiveRestart = 0x591;
+	private const int JumpTableSlot = 1;
+	private const int IndexBuffer = 0x5F2;
+	private const int IndexSize = 0x5F6;
+	private const int AlphaReference = 0x4C4;
+	private const int ViewportTransform = 0x280;
+	private const int ViewportTransformEnable = 0x64B;
+	private const int ClearColorValue = 0x360;
+	private const int ClearDepthValue = 0x364;
+	private const int ClearStencilValue = 0x368;
+	private const int ClearFlags = 0x43E;
+	private const int StencilWriteMask = 0x4E7;
+	private const int GeometryStageIndex = 3;
+	private const int PixelStageIndex = 4;
+	private const uint AllChannels = 15;
+
+	private readonly struct GroupedDraw( int argument, int firstPipeline, bool areLines )
+	{
+		public readonly int Argument = argument;
+		public readonly int FirstPipeline = firstPipeline;
+		public readonly bool AreLines = areLines;
+	}
+
+	private readonly HeapAllocator _allocator = new( EmptyArguments + EmptyWords, HeapWords - EmptyArguments - EmptyWords );
+	private readonly BufferCache _buffers;
+	private readonly SurfaceCache _surfaces = new();
+	private readonly TextureCache _textures;
+	private readonly ShaderCache _shaders = new();
+	private readonly PipelineCache _pipelines;
+	private readonly PipelineState _state = new();
+	private readonly Dictionary<(int, int, SampleGrid), RenderSurface> _placeholders = new();
+	private readonly HashSet<string> _reported = new();
+	private readonly List<GroupedDraw> _group = new();
+	private readonly List<Pipeline> _groupPipelines = new();
+	private readonly Pipeline[] _drawPipelines = new Pipeline[StateReader.TargetCount];
+	private readonly RenderSurface[] _targets = new RenderSurface[StateReader.TargetCount];
+	private readonly SurfaceBinding[] _bindings = new SurfaceBinding[StateReader.TargetCount];
+	private readonly int[] _outputs = new int[StateReader.TargetCount];
+	private readonly RenderSurface[] _nextTargets = new RenderSurface[StateReader.TargetCount];
+	private readonly int[] _extents = new int[PipelineState.BufferCount];
+	private RenderSurface _depth;
+	private RecordLayout _layout;
+	private int _targetCount;
+	private FramePlan _plan;
+
+	public PlanQueue Queue { get; } = new();
+
+	public Renderer( PipelineArchive archive = null )
+	{
+		_pipelines = new PipelineCache( archive, _shaders );
+		_pipelines.TakeBatches( Queue.StoredBatches );
+		_buffers = new BufferCache( _allocator );
+		_textures = new TextureCache( _surfaces );
+	}
+
+	public List<Pipeline[]> SortBatches() => _pipelines.SortBatches();
+
+	private void Report( string message )
+	{
+		if ( _reported.Add( message ) )
+			EmuLog.Write( LogCategory.Video, LogLevel.Stub, message );
+	}
+
+	private void Prepare( int storageWords = 0 )
+	{
+		if ( _plan is not null && _plan.HasSpace( SplitWords + storageWords ) )
+			return;
+
+		Submit();
+		_plan = Queue.Take();
+		_buffers.Begin( _plan.Number );
+		_surfaces.Sweep( _plan );
+		_textures.Sweep( _plan );
+	}
+
+	public void Submit()
+	{
+		if ( _plan is null )
+			return;
+
+		FlushGroup();
+		AddSteps( _buffers.Steps );
+		_targetCount = 0;
+		_depth = null;
+		Array.Clear( _targets );
+		_pipelines.TakeBatches( _plan.Batches );
+		if ( _plan.IsEmpty )
+			return;
+
+		Queue.Submit( _plan );
+		_plan = null;
+	}
+
+	public void Draw( Engine3D engine, in DrawParameters draw )
+	{
+		uint[] registers = engine.Registers;
+		GpuMemory memory = engine.Memory;
+		Primitive primitive = (Primitive)draw.Primitive;
+		if ( primitive >= Primitive.Patches )
+		{
+			Report( $"Primitive {primitive} is not supported" );
+			return;
+		}
+
+		if ( (registers[SecondVertexStage] & 1) == 0 )
+		{
+			Report( (registers[FirstVertexStage] & 1) != 0 ? "Only the first vertex program is set" : "No vertex program is set" );
+			return;
+		}
+
+		Prepare();
+		if ( !ReadShaders( engine, memory, primitive ) || !StateReader.ReadRaster( engine, _state, primitive == Primitive.Points && _state.Geometry is null ) )
+			return;
+
+		Prepare( CountStorageWords( engine, _state.Vertex, 0 )
+			+ CountStorageWords( engine, _state.Geometry, GeometryStageIndex )
+			+ CountStorageWords( engine, _state.Pixel, PixelStageIndex ) );
+		int count = ReadTargets( engine, memory, out RenderSurface depth );
+		if ( count == 0 && depth is null )
+			return;
+
+		RenderSurface main = count > 0 ? _nextTargets[0] : depth;
+		PixelRectangle area = GetArea( engine, main );
+		if ( area.IsEmpty )
+			return;
+
+		_state.IsScissored = area != new PixelRectangle( 0, 0, main.PixelWidth, main.PixelHeight );
+		StateReader.ReadCoverage( engine, _state, main );
+		StateReader.ReadVertices( engine, _state );
+		StateReader.ReadDepth( engine, _state, depth is not null, depth is not null && depth.Kind.HasStencil );
+		StateReader.ReadAlphaTest( engine, _state );
+		if ( StateReader.HasSeparateStencilMasks( engine ) )
+			Report( "Separate stencil masks are not supported" );
+		if ( main.Samples.Count > 1 && StateReader.HasAlphaToOne( engine ) )
+			Report( "Alpha to one is not supported" );
+
+		IndexRange indices = ReadIndices( engine, memory, draw, primitive );
+		if ( indices.Count == 0 || !_plan.HasSpace( 0 ) )
+			return;
+
+		SetTargets( count, depth );
+		FindPipelines( engine, count );
+		RecordLayout layout = _layout;
+		int record = _plan.Reserve( layout.Size );
+		int baseVertex = draw.IsIndexed ? draw.BaseVertex : draw.First;
+		if ( !WriteBuffers( engine, memory, layout, record, indices, baseVertex, draw ) )
+			return;
+
+		WriteHeader( engine, record, main, area, baseVertex, draw.FirstInstance );
+		if ( primitive == Primitive.Points )
+		{
+			_plan.Words[record + layout.Point] = ToBits( StateReader.GetPointSize( engine ) );
+			_plan.Words[record + layout.Point + RecordLayout.PointScaleX] = ToBits( 2f / main.PixelWidth );
+			_plan.Words[record + layout.Point + RecordLayout.PointScaleY] = ToBits( -2f / main.PixelHeight );
+		}
+
+		IndexRange corners = indices;
+		if ( _state.Geometry is not null )
+		{
+			_plan.Words[record + layout.Indices] = (uint)indices.First;
+			corners = _buffers.GetSequence( _plan, Primitive.Triangles, indices.Count / _state.InputVertices * _state.Geometry.StripTriangles * 3 );
+		}
+
+		bool hasSharedIndices = registers[SamplerSelection] != 0;
+		WriteStage( registers, memory, _state.Vertex, GetUniforms( engine, 0 ), layout.Vertex, record, hasSharedIndices );
+		if ( _state.Geometry is not null )
+			WriteStage( registers, memory, _state.Geometry, GetUniforms( engine, GeometryStageIndex ), layout.Geometry, record, hasSharedIndices );
+		if ( _state.Pixel is not null )
+			WriteStage( registers, memory, _state.Pixel, GetUniforms( engine, PixelStageIndex ), layout.Pixel, record, hasSharedIndices );
+		if ( _buffers.Steps.Count > 0 )
+			AddSteps( _buffers.Steps );
+
+		int argument = _plan.AddArguments( (uint)corners.Count, (uint)draw.InstanceCount, (uint)corners.First, (uint)(_plan.Start + record) );
+		_group.Add( new GroupedDraw( argument, _groupPipelines.Count, _state.Geometry is null && IndexConverter.IsLine( primitive ) ) );
+		for ( int i = 0; i < Math.Max( count, 1 ); i++ )
+			_groupPipelines.Add( _drawPipelines[i] );
+		for ( int i = 0; i < count; i++ )
+			_surfaces.Touch( _plan, memory, _targets[i] );
+		if ( depth is not null && WritesDepth() )
+			_surfaces.Touch( _plan, memory, depth );
+	}
+
+	private static ReadOnlySpan<BufferRange> GetUniforms( Engine3D engine, int stage ) => engine.Uniforms.AsSpan( stage * Engine3D.BuffersPerStage, Engine3D.BuffersPerStage );
+
+	private bool WritesDepth()
+	{
+		const uint WriteBit = 2;
+		const int WriteMaskShift = 24;
+
+		return (_state.Depth & WriteBit) != 0 || _state.Stencil >> WriteMaskShift != 0;
+	}
+
+	private bool ReadShaders( Engine3D engine, GpuMemory memory, Primitive primitive )
+	{
+		uint[] registers = engine.Registers;
+		ulong start = (ulong)registers[ShaderBase] << 32 | registers[ShaderBase + 1];
+		TranslatedShader vertex = Read( ShaderStage.Vertex, SecondVertexStage, 0 );
+		TranslatedShader geometry = Read( ShaderStage.Geometry, GeometryStage, GeometryStageIndex );
+		TranslatedShader pixel = Read( ShaderStage.Fragment, PixelStage, PixelStageIndex );
+		ReportMissing( vertex );
+		ReportMissing( geometry );
+		ReportMissing( pixel );
+		if ( vertex.Body is null || geometry is { Body: null } || pixel is { Body: null } )
+			return false;
+
+		_state.SetShaders( vertex, geometry, pixel );
+		_state.InputVertices = geometry is null ? 0 : primitive switch
+		{
+			Primitive.Points => 1,
+			_ when IndexConverter.IsLine( primitive ) => 2,
+			_ => 3,
+		};
+		if ( geometry is not null && primitive >= Primitive.LinesAdjacency )
+			Report( "Adjacent vertices are not given to geometry programs" );
+		return true;
+
+		TranslatedShader Read( ShaderStage stage, int register, int index ) => (registers[register] & 1) != 0
+			? _shaders.Get( memory, stage, start + registers[register + 1], GetUniforms( engine, index )[JumpTableSlot] )
+			: null;
+	}
+
+	private void ReportMissing( TranslatedShader shader )
+	{
+		if ( shader is null )
+			return;
+
+		foreach ( string missing in shader.Missing )
+			Report( $"Shader feature missing: {missing}" );
+	}
+
+	private int ReadTargets( Engine3D engine, GpuMemory memory, out RenderSurface depth )
+	{
+		int count = 0;
+		int limit = _state.Pixel is null ? 0 : StateReader.CountTargets( engine );
+		for ( int i = 0; i < limit; i++ )
+		{
+			if ( !StateReader.TryGetColor( engine, StateReader.MapTarget( engine, i ), out SurfaceBinding binding ) )
+			{
+				ReportTarget( engine, StateReader.MapTarget( engine, i ) );
+				continue;
+			}
+
+			if ( _surfaces.Get( _plan, memory, binding ) is not { } surface )
+				continue;
+
+			_nextTargets[count] = surface;
+			_bindings[count] = binding;
+			_outputs[count] = i;
+			count++;
+		}
+
+		depth = StateReader.TryGetDepth( engine, out SurfaceBinding depthBinding )
+			? _surfaces.Get( _plan, memory, depthBinding )
+			: null;
+		return count;
+	}
+
+	private void ReportTarget( Engine3D engine, int index )
+	{
+		if ( StateReader.GetColorFormat( engine, index ) is not 0 and uint format )
+			Report( $"Render target format 0x{format:X} is not supported" );
+	}
+
+	private static PixelRectangle GetArea( Engine3D engine, RenderSurface main )
+	{
+		PixelRectangle area = new PixelRectangle( 0, 0, main.PixelWidth, main.PixelHeight ).Intersect( StateReader.GetScreen( engine ) );
+		area = StateReader.GetScissor( engine, area );
+		return engine.Registers[ViewportTransformEnable] != 0 ? area.Intersect( StateReader.GetViewport( engine ) ) : area;
+	}
+
+	private void SetTargets( int count, RenderSurface depth )
+	{
+		bool isSame = count == _targetCount && depth == _depth;
+		for ( int i = 0; i < count && isSame; i++ )
+			isSame = _targets[i] == _nextTargets[i];
+		if ( isSame )
+		{
+			MarkWritten();
+			return;
+		}
+
+		FlushGroup();
+		_targetCount = count;
+		_depth = depth;
+		Array.Copy( _nextTargets, _targets, count );
+		MarkWritten();
+	}
+
+	private void MarkWritten()
+	{
+		for ( int i = 0; i < _targetCount; i++ )
+			_targets[i].IsWritten = true;
+		if ( _depth is not null )
+			_depth.IsWritten = true;
+	}
+
+	private void FindPipelines( Engine3D engine, int count )
+	{
+		if ( count == 0 )
+		{
+			_state.Target = PipelineState.NoTarget;
+			_state.ColorMask = 0;
+			_state.Blend = 0;
+			_state.Range = OutputRange.Full;
+			(_drawPipelines[0], _layout) = _pipelines.Get( _state );
+			return;
+		}
+
+		for ( int i = 0; i < count; i++ )
+		{
+			StateReader.ReadTarget( engine, _state, _outputs[i], _bindings[i], _outputs[i] );
+			(_drawPipelines[i], RecordLayout layout) = _pipelines.Get( _state );
+			if ( i == 0 )
+				_layout = layout;
+			if ( i == 0 && count > 1 )
+				RepeatDepth();
+		}
+	}
+
+	private void RepeatDepth()
+	{
+		const uint WriteBit = 2;
+		const uint ResultMask = 0xF000;
+
+		_state.StencilFront &= ResultMask;
+		_state.StencilBack &= ResultMask;
+		if ( (_state.Depth & WriteBit) == 0 )
+			return;
+
+		uint function = (_state.Depth >> 4 & 7) switch
+		{
+			1 or 3 => 3u,
+			4 or 6 => 6u,
+			_ => 2u,
+		};
+		_state.Depth = 1 | function << 4;
+	}
+
+	private IndexRange ReadIndices( Engine3D engine, GpuMemory memory, in DrawParameters draw, Primitive primitive )
+	{
+		if ( _state.Geometry is not null && primitive == Primitive.Points )
+			primitive = Primitive.PointList;
+
+		uint[] registers = engine.Registers;
+		if ( !draw.IsIndexed )
+			return _buffers.GetSequence( _plan, primitive, draw.Count );
+
+		bool hasRestart = registers[PrimitiveRestart] != 0;
+		uint restart = registers[PrimitiveRestart + 1];
+		if ( draw.InlineIndices is not null )
+			return _buffers.Convert( _plan, draw.InlineIndices, primitive, hasRestart, restart );
+
+		int size = 1 << (int)(registers[IndexSize] & 3);
+		ulong address = ((ulong)registers[IndexBuffer] << 32 | registers[IndexBuffer + 1]) + (ulong)draw.First * (ulong)size;
+		return _buffers.GetIndices( _plan, memory, address, size, draw.Count, primitive, hasRestart, restart );
+	}
+
+	private bool WriteBuffers( Engine3D engine, GpuMemory memory, RecordLayout layout, int record, in IndexRange indices, int baseVertex, in DrawParameters draw )
+	{
+		Array.Clear( _extents );
+		for ( int i = 0; i < PipelineState.AttributeCount; i++ )
+		{
+			if ( VertexFormat.TryDecode( _state.Attributes[i], out VertexFormat format ) )
+				_extents[format.Buffer] = Math.Max( _extents[format.Buffer], format.Offset + (format.Components * format.Bits + 7 >> 3) );
+		}
+
+		for ( int i = 0; i < PipelineState.BufferCount; i++ )
+		{
+			if ( layout.Buffers[i] < 0 )
+				continue;
+
+			long stride = _state.Strides[i];
+			long divisor = _state.Divisors[i];
+			long first = divisor == 0 ? (long)indices.Minimum + baseVertex : draw.FirstInstance;
+			long last = divisor == 0 ? (long)indices.Maximum + baseVertex : draw.FirstInstance + (draw.InstanceCount - 1) / divisor;
+			if ( stride == 0 )
+				first = last = 0;
+			first &= ~3L;
+			long size = (last - first) * stride + _extents[i];
+			if ( first < 0 || size <= 0 || !_plan.HasSpace( (int)Math.Min( size >> 2, int.MaxValue >> 1 ) + 1 ) )
+			{
+				Report( $"Vertex buffer of {size} bytes is not supported" );
+				return false;
+			}
+
+			ulong address = StateReader.GetVertexBuffer( engine, i ) + (ulong)(first * stride);
+			_plan.Words[record + layout.Buffers[i]] = (uint)(_buffers.Get( _plan, memory, address, (int)size ) - first * stride / 4);
+		}
+
+		return true;
+	}
+
+	private void WriteHeader( Engine3D engine, int record, RenderSurface main, in PixelRectangle area, int baseVertex, int firstInstance )
+	{
+		uint[] registers = engine.Registers;
+		Span<uint> words = _plan.Words.AsSpan( record, RecordLayout.HeaderSize );
+		float width = 2f / main.PixelWidth;
+		float height = 2f / main.PixelHeight;
+		float scaleX = 1f;
+		float scaleY = 1f;
+		float scaleZ = 1f;
+		float translateX = 0f;
+		float translateY = 0f;
+		float translateZ = 0f;
+		if ( registers[ViewportTransformEnable] != 0 )
+		{
+			scaleX = StateReader.ToFloat( registers[ViewportTransform] );
+			scaleY = StateReader.ToFloat( registers[ViewportTransform + 1] );
+			scaleZ = StateReader.ToFloat( registers[ViewportTransform + 2] );
+			translateX = StateReader.ToFloat( registers[ViewportTransform + 3] );
+			translateY = StateReader.ToFloat( registers[ViewportTransform + 4] );
+			translateZ = StateReader.ToFloat( registers[ViewportTransform + 5] );
+			if ( StateReader.IsNegated( engine ) )
+				scaleY = -scaleY;
+		}
+
+		words[RecordLayout.ScaleX] = ToBits( scaleX * width );
+		words[RecordLayout.ScaleY] = ToBits( -scaleY * height );
+		words[RecordLayout.ScaleZ] = ToBits( scaleZ );
+		words[RecordLayout.TranslateX] = ToBits( translateX * width - 1f );
+		words[RecordLayout.TranslateY] = ToBits( 1f - translateY * height );
+		words[RecordLayout.TranslateZ] = ToBits( translateZ );
+		words[RecordLayout.BaseVertex] = (uint)baseVertex;
+		words[RecordLayout.FirstInstance] = (uint)firstInstance;
+		words[RecordLayout.ScissorLeft] = ToBits( area.Left );
+		words[RecordLayout.ScissorTop] = ToBits( area.Top );
+		words[RecordLayout.ScissorRight] = ToBits( area.Right );
+		words[RecordLayout.ScissorBottom] = ToBits( area.Bottom );
+		words[RecordLayout.AlphaReference] = registers[AlphaReference];
+	}
+
+	private static uint ToBits( float value ) => BitConverter.SingleToUInt32Bits( value );
+
+	private void FlushGroup()
+	{
+		if ( _group.Count == 0 )
+			return;
+
+		int passes = Math.Max( _targetCount, 1 );
+		for ( int pass = 0; pass < passes; pass++ )
+		{
+			RenderSurface color = _targetCount > 0 ? _targets[pass] : GetPlaceholder( _depth );
+			for ( int i = 0; i < _group.Count; )
+			{
+				GroupedDraw draw = _group[i];
+				Pipeline pipeline = _groupPipelines[draw.FirstPipeline + pass];
+				int end = i + 1;
+				while ( end < _group.Count && _groupPipelines[_group[end].FirstPipeline + pass] == pipeline
+					&& _group[end].AreLines == draw.AreLines && _group[end].Argument == draw.Argument + end - i )
+					end++;
+				AddDraw( PlanStepKind.Draw, pipeline, color, _depth, draw.Argument, end - i, draw.AreLines );
+				i = end;
+			}
+		}
+
+		_group.Clear();
+		_groupPipelines.Clear();
+	}
+
+	private void AddDraw( PlanStepKind kind, Pipeline pipeline, RenderSurface color, RenderSurface depth, int first, int count, bool areLines = false )
+	{
+		_pipelines.Use( pipeline );
+		if ( kind == PlanStepKind.Draw )
+			_pipelines.AddTarget( pipeline, new PipelineTarget( color.Format, depth?.Format ?? ImageFormat.None, areLines, color.Samples.HostCount ) );
+		ref PlanStep step = ref _plan.AddStep( kind );
+		step.Pipeline = pipeline;
+		step.Color = color;
+		step.Depth = depth;
+		step.First = first;
+		step.Count = count;
+		step.AreLines = areLines;
+	}
+
+	private RenderSurface GetPlaceholder( RenderSurface depth )
+	{
+		(int, int, SampleGrid) key = (depth.Width, depth.Height, depth.Samples);
+		if ( !_placeholders.TryGetValue( key, out RenderSurface surface ) )
+		{
+			_placeholders[key] = surface = new RenderSurface
+			{
+				Width = depth.Width,
+				Height = depth.Height,
+				Samples = depth.Samples,
+				Format = ImageFormat.A8,
+				Kind = new SurfaceFormat( ImageFormat.A8, 1 ),
+			};
+			_plan.Create( surface, surface.CreateHost );
+		}
+
+		return surface;
+	}
+
+	public void DrawTexture( Engine3D engine ) => Report( "Texture draws are not supported" );
+
+	public void Dispatch( ComputeEngine engine, ulong parameters )
+	{
+		ComputeDescriptor descriptor = ComputeDescriptor.Read( engine.Memory, parameters );
+		ulong start = (ulong)engine.Registers[ShaderBase] << 32 | engine.Registers[ShaderBase + 1];
+		TranslatedShader shader = _shaders.Get( engine.Memory, ShaderStage.Compute, start + descriptor.Program, descriptor.GetBuffer( JumpTableSlot ), descriptor.LocalMemorySize );
+		ReportMissing( shader );
+		Vector3Int groups = new( descriptor.GroupsX, descriptor.GroupsY, descriptor.GroupsZ );
+		if ( shader.Body is null || groups.x * groups.y * groups.z == 0 )
+			return;
+
+		Span<BufferRange> ranges = stackalloc BufferRange[ComputeDescriptor.BufferCount];
+		for ( int i = 0; i < ranges.Length; i++ )
+			ranges[i] = descriptor.GetBuffer( i );
+		Prepare( CountStorageWords( engine.Memory, shader, ranges ) );
+
+		Vector3Int size = new( descriptor.SizeX, descriptor.SizeY, descriptor.SizeZ );
+		(Pipeline pipeline, StageLayout layout) = _pipelines.Get( shader, size );
+		_pipelines.Use( pipeline );
+		LeaveTargets();
+		int record = _plan.Reserve( layout.End );
+		WriteStage( engine.Registers, engine.Memory, shader, ranges, layout, record, descriptor.HasSharedIndices );
+		AddSteps( _buffers.Steps );
+		ref PlanStep step = ref _plan.AddStep( PlanStepKind.Dispatch );
+		step.Pipeline = pipeline;
+		step.First = _plan.Start + record;
+		step.Threads = groups * size;
+	}
+
+	public ulong GetCounter( uint type ) => 1;
+
+	public void ResetCounter( uint type ) { }
+}

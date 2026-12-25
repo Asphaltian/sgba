@@ -145,7 +145,7 @@ public sealed partial class NDS
 			SetARM7RegionTimings( 0x0A000, 0x0B000, Mem7.GBARAM, 8, ramN, ramN );
 		}
 
-		_gbaSlotOpenBus = ((curcnt >> 2) & 0x3) switch
+		GBACartSlot.OpenBusDecay = ((curcnt >> 2) & 0x3) switch
 		{
 			0 => 0xFE08,
 			3 => 0xFFFF,

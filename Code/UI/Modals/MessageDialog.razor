@@ -1,0 +1,102 @@
+@namespace Emulotl
+
+@inherits ModalPanel
+
+<root class="@RootClass">
+	<div class="dialog-shade" />
+
+	@if ( _prompt is not null )
+	{
+		<div class="dialog">
+			@if ( _prompt.Title is not null )
+			{
+				<div class="dialog-title">@Game.Language.GetPhrase( _prompt.Title[1..], new() { { "code", _prompt.Code } } )</div>
+			}
+			<div class="dialog-message">@_prompt.Message</div>
+			<div class="dialog-actions">
+				@for ( int i = 0; i < _prompt.Choices.Length; i++ )
+				{
+					int index = i;
+					<DialogAction @key=@index Label=@_prompt.Choices[index] Focused=@(index == _choice) Hovered=@(() => Hover( index )) Clicked=@(() => Click( index )) />
+				}
+			</div>
+		</div>
+	}
+</root>
+
+@code
+{
+	public static bool IsOpen { get; private set; }
+
+	protected override string RevealSound => UiSound.Notice;
+
+	private MessagePrompt _prompt;
+	private int _choice;
+
+	private static EmulatorComponent Emulator => EmulatorComponent.Current;
+
+	protected override void OnUpdate()
+	{
+		var prompt = Emulator.IsValid() ? Emulator.Prompt as MessagePrompt : null;
+		if ( prompt is null or { IsClosed: true } )
+		{
+			if ( IsVisible )
+				Hide();
+		}
+		else if ( prompt != _prompt )
+		{
+			_prompt = prompt;
+			_choice = prompt.Choices.Length - 1;
+			Reveal();
+		}
+
+		IsOpen = IsVisible;
+		base.OnUpdate();
+	}
+
+	protected override void OnDestroy()
+	{
+		IsOpen = false;
+		base.OnDestroy();
+	}
+
+	protected override void OnNavigate( FocusInput.NavTriggers nav )
+	{
+		int choice = Math.Clamp( _choice + (nav.Right ? 1 : 0) - (nav.Left ? 1 : 0), 0, _prompt.Choices.Length - 1 );
+		if ( choice == _choice )
+			return;
+
+		_choice = choice;
+		Sound.Play( UiSound.Move );
+	}
+
+	protected override void OnAccept() => Answer( _choice );
+
+	protected override void OnBack() => Answer( _prompt.BackChoice );
+
+	protected override void OnHidden()
+	{
+		if ( Emulator.IsValid() )
+			Emulator.ApplyGameplayCursor();
+	}
+
+	private void Hover( int choice )
+	{
+		FocusInput.SetMouse();
+		_choice = choice;
+	}
+
+	private void Click( int choice )
+	{
+		FocusInput.SetMouse();
+		Answer( choice );
+	}
+
+	private void Answer( int choice )
+	{
+		_prompt.Answer( choice );
+		Hide();
+	}
+
+	protected override int BuildHash() => HashCode.Combine( IsVisible, _prompt, _choice );
+}

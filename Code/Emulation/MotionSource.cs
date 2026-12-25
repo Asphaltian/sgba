@@ -1,6 +1,6 @@
 namespace Emulotl;
 
-public readonly record struct MotionState( int TiltX, int TiltY, int GyroZ );
+public readonly record struct MotionState( int TiltX, int TiltY, int GyroZ, Vector3 Acceleration = default, Vector3 AngularVelocity = default );
 
 public sealed class MotionSource
 {
@@ -22,7 +22,9 @@ public sealed class MotionSource
 			return new MotionState(
 				(int)(motion.Accelerometer.x * AccelerometerScale),
 				(int)(motion.Accelerometer.z * AccelerometerScale),
-				(int)(motion.Gyroscope.yaw / -20f * GyroSensitivity) );
+				(int)(motion.Gyroscope.yaw / -20f * GyroSensitivity),
+				motion.Accelerometer,
+				new Vector3( motion.Gyroscope.pitch, motion.Gyroscope.yaw, motion.Gyroscope.roll ) );
 		}
 
 		return new MotionState(

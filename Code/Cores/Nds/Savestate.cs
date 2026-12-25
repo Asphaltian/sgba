@@ -8,7 +8,7 @@ public sealed class Savestate
 
 	private const uint Magic = 0x53444E45;
 	private const ushort VersionMajor = 1;
-	private const ushort VersionMinor = 0;
+	private const ushort VersionMinor = 1;
 	private const int HeaderSize = 16;
 	private const int SectionHeaderSize = 16;
 	private const int InitialSize = 12 * 1024 * 1024;
@@ -17,6 +17,8 @@ public sealed class Savestate
 	private byte[] _buffer;
 	private int _offset;
 	private int _section = NoSection;
+
+	private readonly ushort _minor = VersionMinor;
 
 	public bool Saving { get; }
 
@@ -40,8 +42,11 @@ public sealed class Savestate
 		if ( BinaryPrimitives.ReadInt32LittleEndian( data.AsSpan( 8 ) ) != data.Length )
 			throw new InvalidOperationException( "The suspend point is incomplete." );
 
+		_minor = BinaryPrimitives.ReadUInt16LittleEndian( data.AsSpan( 6 ) );
 		_offset = HeaderSize;
 	}
+
+	public bool IsAtLeast( ushort minor ) => _minor >= minor;
 
 	public void Section( string magic )
 	{

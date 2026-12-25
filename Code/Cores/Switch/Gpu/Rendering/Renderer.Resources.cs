@@ -1,0 +1,272 @@
+namespace Emulotl.Switch;
+
+public sealed partial class Renderer
+{
+	private const int SamplerPool = 0x557;
+	private const int TexturePool = 0x55D;
+	private const int SamplerSelection = 0x48D;
+	private const int TextureBufferIndex = 0x982;
+	private const int DescriptorSize = 32;
+	private const int TextureIndexMask = 0xFFFFF;
+	private const int SamplerIndexShift = 20;
+	private const int OrderShift = 12;
+	private const uint IdentityOrder = 0xB1A;
+	private const uint RedChannel = 2;
+	private const uint GreenChannel = 3;
+	private const uint BlueChannel = 4;
+	private const int ComparisonShift = 24;
+	private const int SamplesShift = 29;
+	private const uint LinearFlag = 1 << 27;
+	private const int StorageLimit = FramePlan.Space - SplitWords << 2;
+
+	private void WriteStage( uint[] registers, GpuMemory memory, TranslatedShader shader, ReadOnlySpan<BufferRange> ranges, StageLayout layout, int record, bool hasSharedIndices )
+	{
+		uint[] words = _plan.Words;
+		for ( int i = 0; i < layout.Uniforms.Length; i++ )
+		{
+			if ( layout.Uniforms[i] >= 0 )
+				words[record + layout.Uniforms[i]] = (uint)_buffers.Get( _plan, memory, i < ranges.Length ? ranges[i].Address : 0, shader.UniformSizes[i] * 4 );
+		}
+
+		for ( int i = 0; i < shader.Storages.Count; i++ )
+		{
+			(ulong address, int size) = ReadStorage( memory, shader, i, ranges );
+			int at = record + layout.Storages + i * StageLayout.StorageSize;
+			bool hasSpace = _plan.HasSpace( size >> 2 );
+			if ( !hasSpace )
+				Report( $"No space for a storage buffer of {size} bytes" );
+			words[at] = !hasSpace ? 0 : (uint)(shader.WrittenStorages.Contains( i ) ? _buffers.GetWritten( _plan, memory, address, size ) : _buffers.Get( _plan, memory, address, size ));
+			words[at + 1] = hasSpace ? (uint)size >> 2 : 0;
+		}
+
+		for ( int i = 0; i < shader.Textures.Count; i++ )
+			WriteTexture( registers, memory, shader.Textures[i], ranges, record + layout.Textures + i * StageLayout.TextureSize, hasSharedIndices, shader.FixedLevels.Contains( i ) );
+	}
+
+	private static (ulong Address, int Size) ReadStorage( GpuMemory memory, TranslatedShader shader, int index, ReadOnlySpan<BufferRange> ranges )
+	{
+		ulong at = ranges[0].Address + (ulong)shader.Storages[index] * 4;
+		return (memory.Read64( at ), (int)Math.Clamp( memory.Read32( at + 8 ) + 3UL & ~3UL, 4, StorageLimit ));
+	}
+
+	private static int CountStorageWords( Engine3D engine, TranslatedShader shader, int stage )
+		=> shader is null ? 0 : CountStorageWords( engine.Memory, shader, GetUniforms( engine, stage ) );
+
+	private static int CountStorageWords( GpuMemory memory, TranslatedShader shader, ReadOnlySpan<BufferRange> ranges )
+	{
+		long words = 0;
+		for ( int i = 0; i < shader.Storages.Count; i++ )
+			words += ReadStorage( memory, shader, i, ranges ).Size >> 2;
+		return (int)Math.Min( words, StorageLimit >> 2 );
+	}
+
+	private void WriteTexture( uint[] registers, GpuMemory memory, in TextureBinding binding, ReadOnlySpan<BufferRange> ranges, int at, bool hasSharedIndices, bool hasFixedLevels )
+	{
+		uint handle = ReadHandle( memory, binding.Texture, ranges, (int)registers[TextureBufferIndex] );
+		uint samplerHandle = binding.Sampler == UniformSource.None ? handle : ReadHandle( memory, binding.Sampler, ranges, (int)registers[TextureBufferIndex] );
+		uint textureIndex = handle & TextureIndexMask;
+		uint samplerIndex = hasSharedIndices ? textureIndex : samplerHandle >> SamplerIndexShift;
+
+		Span<uint> words = stackalloc uint[TextureDescriptor.Words];
+		memory.ReadWords( GetPool( registers, TexturePool ) + textureIndex * DescriptorSize, words );
+		TextureDescriptor texture = TextureDescriptor.Read( words );
+		memory.ReadWords( GetPool( registers, SamplerPool ) + samplerIndex * DescriptorSize, words );
+		SamplerDescriptor sampler = SamplerDescriptor.Read( words );
+		if ( !texture.IsNormalized && texture.Kind != 0 )
+			Report( "Texture coordinates in texels are not supported" );
+
+		TextureDescriptor limited = texture.Limit( sampler );
+		if ( !hasFixedLevels )
+			texture = limited;
+		else if ( limited != texture )
+			Report( "Sampler level limits are ignored for a texture that is also read by texel" );
+
+		HostImage image = _textures.Get( _plan, memory, texture, binding.Shape, _targetCount > 0 ? _targets[0] : null );
+		uint order = texture.Order;
+		uint state = (uint)sampler.Comparison << ComparisonShift | (sampler.IsLinear ? LinearFlag : 0);
+		bool isEncoded = texture.IsEncoded;
+		if ( _textures.Copies.Count > 0 )
+			AddSteps( _textures.Copies );
+		if ( image is RenderSurface surface )
+			image = Sample( surface );
+		if ( image.Kind.IsReversed )
+			order = Exchange( order, RedChannel, BlueChannel );
+		if ( texture.HasDepthInGreen )
+			order = Exchange( order, RedChannel, GreenChannel );
+		if ( image.Kind.IsLinearized && !isEncoded )
+			state |= FillSource.EncodeFlag;
+		isEncoded &= !image.Kind.IsLinearized;
+
+		_plan.Words[at + 1] = state | order << OrderShift | (uint)texture.Samples.CountBits << SamplesShift;
+		_plan.Images.Add( new ImagePatch( at, image, isEncoded ) );
+		_plan.Samplers.Add( new SamplerPatch( at + 1, _textures.GetSampler( sampler ) ) );
+	}
+
+	private void AddSteps( List<PlanStep> steps )
+	{
+		FlushGroup();
+		_plan.AddSteps( steps );
+		steps.Clear();
+	}
+
+	private RenderSurface GetSnapshot( RenderSurface surface )
+	{
+		bool isExpanded = surface.Samples.Count > 1;
+		if ( surface.Snapshot is null )
+		{
+			surface.Snapshot = new RenderSurface
+			{
+				Width = surface.Width,
+				Height = surface.Height,
+				Format = isExpanded && surface.Kind.IsDepth ? ImageFormat.R32F : surface.Format,
+				Kind = isExpanded && surface.Kind.IsDepth ? new SurfaceFormat( ImageFormat.R32F, surface.Kind.TexelSize ) : surface.Kind,
+				IsSnapshot = true,
+			};
+			_plan.Create( surface.Snapshot, surface.Snapshot.CreateHost );
+		}
+
+		if ( surface.SnapshotDraw == surface.LastDraw )
+			return surface.Snapshot;
+
+		FlushGroup();
+		surface.SnapshotDraw = surface.LastDraw;
+		ref PlanStep step = ref _plan.AddStep( surface.Kind.IsDepth && !isExpanded ? PlanStepKind.Copy : PlanStepKind.CopySlice );
+		step.Source = surface;
+		step.Target = surface.Snapshot;
+		return surface.Snapshot;
+	}
+
+	private RenderSurface Sample( RenderSurface surface )
+	{
+		if ( surface.Samples.Count > 1 || surface == _depth || Array.IndexOf( _targets, surface, 0, _targetCount ) >= 0 )
+			return GetSnapshot( surface );
+
+		if ( !surface.IsWritten )
+			return surface;
+
+		FlushGroup();
+		_plan.AddStep( PlanStepKind.Sample ).Color = surface;
+		surface.IsWritten = false;
+		return surface;
+	}
+
+	private static ulong GetPool( uint[] registers, int method ) => (ulong)registers[method] << 32 | registers[method + 1];
+
+	private static uint ReadHandle( GpuMemory memory, UniformSource source, ReadOnlySpan<BufferRange> ranges, int textureBuffer )
+	{
+		int slot = source.Slot < 0 ? textureBuffer : source.Slot;
+		return slot < ranges.Length ? memory.Read32( ranges[slot].Address + (ulong)source.Offset * 4 ) : 0;
+	}
+
+	private static uint Exchange( uint order, uint first, uint second )
+	{
+		uint result = 0;
+		for ( int shift = 0; shift < OrderShift; shift += 3 )
+		{
+			uint channel = order >> shift & 7;
+			result |= (channel == first ? second : channel == second ? first : channel) << shift;
+		}
+
+		return result;
+	}
+
+	public void Clear( Engine3D engine, uint value )
+	{
+		const uint DepthBit = 1;
+		const uint StencilBit = 2;
+		const uint ScissorFlag = 0x100;
+
+		uint[] registers = engine.Registers;
+		GpuMemory memory = engine.Memory;
+		Prepare();
+		uint channels = value >> 2 & AllChannels;
+		RenderSurface color = null;
+		if ( channels != 0 && StateReader.TryGetColor( engine, (int)(value >> 6 & 7), out SurfaceBinding binding ) )
+			color = _surfaces.Get( _plan, memory, binding );
+
+		RenderSurface depth = null;
+		if ( (value & (DepthBit | StencilBit)) != 0 && StateReader.TryGetDepth( engine, out SurfaceBinding depthBinding ) )
+			depth = _surfaces.Get( _plan, memory, depthBinding );
+		if ( color is null && depth is null )
+			return;
+
+		LeaveTargets();
+		RenderSurface main = color ?? depth;
+		PixelRectangle full = new( 0, 0, main.PixelWidth, main.PixelHeight );
+		PixelRectangle area = full.Intersect( StateReader.GetScreen( engine ) );
+		if ( (registers[ClearFlags] & ScissorFlag) != 0 )
+			area = StateReader.GetScissor( engine, area );
+		if ( area.IsEmpty )
+			return;
+
+		Span<uint> tint = registers.AsSpan( ClearColorValue, 4 );
+		if ( color is not null )
+		{
+			color.IsWritten = true;
+			_surfaces.Touch( _plan, memory, color );
+		}
+
+		if ( color is not null && channels == AllChannels && area == full )
+		{
+			Vector4 clear = new( StateReader.ToFloat( tint[0] ), StateReader.ToFloat( tint[1] ), StateReader.ToFloat( tint[2] ), StateReader.ToFloat( tint[3] ) );
+			ref PlanStep step = ref _plan.AddStep( PlanStepKind.ClearColor );
+			step.Color = color;
+			step.Value = clear;
+			color = null;
+		}
+
+		if ( color is null && depth is null )
+			return;
+
+		if ( depth is not null )
+		{
+			depth.IsWritten = true;
+			_surfaces.Touch( _plan, memory, depth );
+		}
+
+		uint stencilMask = depth is null || !depth.Kind.HasStencil || (value & StencilBit) == 0 ? 0 : (registers[ClearFlags] & 1) != 0 ? registers[StencilWriteMask] & 0xFF : 0xFF;
+		FillState fill = new( color is null ? 0 : channels, depth is not null && (value & DepthBit) != 0, stencilMask, registers[ClearStencilValue] & 0xFF );
+		int record = _plan.Reserve( FillSource.FillWords );
+		Span<uint> words = _plan.Words.AsSpan( record, FillSource.FillWords );
+		tint.CopyTo( words );
+		words[FillSource.Depth] = registers[ClearDepthValue];
+		words[FillSource.Left] = ToBits( area.Left * 2f / main.PixelWidth - 1f );
+		words[FillSource.Right] = ToBits( area.Right * 2f / main.PixelWidth - 1f );
+		words[FillSource.Top] = ToBits( 1f - area.Top * 2f / main.PixelHeight );
+		words[FillSource.Bottom] = ToBits( 1f - area.Bottom * 2f / main.PixelHeight );
+		AddRectangle( PlanStepKind.Draw, _pipelines.Get( fill ), record, color ?? GetPlaceholder( depth ), depth );
+	}
+
+	private void AddRectangle( PlanStepKind kind, Pipeline pipeline, int record, RenderSurface color, RenderSurface depth )
+	{
+		const int Corners = 6;
+
+		IndexRange indices = _buffers.GetSequence( _plan, Primitive.Triangles, Corners );
+		int argument = _plan.AddArguments( Corners, 1, (uint)indices.First, (uint)(_plan.Start + record) );
+		AddDraw( kind, pipeline, color, depth, argument, 1 );
+	}
+
+	public bool TryPresent( GuestMemory memory, ulong address, in PictureArea area )
+	{
+		if ( _surfaces.FindGuest( address ) is not { } surface )
+			return false;
+
+		Prepare();
+		LeaveTargets();
+		surface = Sample( surface );
+
+		float left = area.IsCropped ? area.Left : 0f;
+		float right = area.IsCropped ? area.Right : surface.Width;
+		float top = area.IsCropped ? area.Top : 0f;
+		float bottom = area.IsCropped ? area.Bottom : surface.Height;
+		if ( area.IsMirrored )
+			(left, right) = (right, left);
+		if ( area.IsUpsideDown )
+			(top, bottom) = (bottom, top);
+
+		int record = _plan.Reserve( FillSource.PictureWords );
+		WritePicture( record, surface, new CopyArea( left, top, right, bottom ), IdentityOrder << OrderShift | (surface.Kind.IsLinearized ? FillSource.EncodeFlag : 0), false, true );
+		AddRectangle( PlanStepKind.Present, _pipelines.Get( FillSource.Picture ), record, null, null );
+		return true;
+	}
+}

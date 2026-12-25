@@ -912,6 +912,8 @@ public sealed class SPU
 
 		Output.PushSample( outL, outR );
 
+		NDS.Mic.Advance( spucycles << 1 );
+
 		NDS.ScheduleEvent( SysEvent.Spu, true, (int)MixInterval, 0, MixInterval >> 1 );
 	}
 

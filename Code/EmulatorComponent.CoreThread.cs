@@ -50,6 +50,7 @@ public sealed partial class EmulatorComponent
 		private readonly object _motionLock = new();
 		private readonly SemaphoreSlim _coreGate;
 		private readonly Func<ushort> _readInputKeysActive;
+		private readonly Func<long> _readSticks;
 		private readonly Func<int> _readTouchState;
 		private readonly Action<string> _logError;
 		private readonly Action _resetCallback;
@@ -63,11 +64,12 @@ public sealed partial class EmulatorComponent
 		private bool _waitPrologueVideoFrameWait;
 		private bool _waitPrologueAudioWait;
 
-		public EmulatorCoreThread( IEmulatorCore core, SemaphoreSlim coreGate, Func<ushort> readInputKeysActive, Func<int> readTouchState, Action<string> logError, Action resetCallback )
+		public EmulatorCoreThread( IEmulatorCore core, SemaphoreSlim coreGate, Func<ushort> readInputKeysActive, Func<long> readSticks, Func<int> readTouchState, Action<string> logError, Action resetCallback )
 		{
 			Core = core;
 			_coreGate = coreGate;
 			_readInputKeysActive = readInputKeysActive;
+			_readSticks = readSticks;
 			_readTouchState = readTouchState;
 			_logError = logError;
 			_resetCallback = resetCallback;
@@ -207,8 +209,10 @@ public sealed partial class EmulatorComponent
 			{
 				Core.SetButtons( 0, _readInputKeysActive() );
 
-				int ts = _readTouchState();
-				Core.SetTouch( (ts & unchecked((int)0x80000000)) != 0, (ts >> 8) & 0x1FF, ts & 0xFF );
+				long sticks = _readSticks();
+				Core.SetSticks( StickState.UnpackLeft( sticks ), StickState.UnpackRight( sticks ) );
+
+				TouchState.Apply( Core, _readTouchState() );
 
 				lock ( _motionLock )
 					Core.SetMotion( _motion );
@@ -226,8 +230,8 @@ public sealed partial class EmulatorComponent
 				if ( audioSamples > 0 )
 					Buffer.BlockCopy( Core.Audio.OutputBuffer, 0, audio, 0, audioSamples * Core.Profile.AudioChannels * sizeof( short ) );
 
-				if ( Core.SaveData.ConsumeDirty() && Core.SaveData.Data.Length > 0 )
-					saveData = [.. Core.SaveData.Data];
+				if ( Core.SaveData is { } save && save.ConsumeDirty() && save.Data.Length > 0 )
+					saveData = [.. save.Data];
 			}
 			finally
 			{

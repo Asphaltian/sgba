@@ -59,6 +59,14 @@ public static class Thumbnails
 		try
 		{
 			string platform = SystemRegistry.ById( game.SystemId ).LibretroPlatform;
+			if ( platform == null )
+			{
+				entry.Texture = type == ThumbType.BoxArt && game.Assets?.Icon is { } icon ? Bitmap.CreateFromBytes( icon )?.ToTexture() : null;
+				entry.Missing = entry.Texture is null;
+				Trim();
+				return;
+			}
+
 			string directory = DirectoryOf( type );
 			string path = $"{CacheRoot}/{platform}/{directory}/{game.NoIntroName}.png";
 

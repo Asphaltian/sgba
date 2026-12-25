@@ -9,7 +9,13 @@
 
 	"addgames.card.label": "Add a Game",
 	"addgames.title": "Add a Game",
-	"addgames.sub": "Copy .gba or .nds files into the folder shown below.",
+	"addgames.sub": "Copy .gba, .nds, .nsp, .xci or .nro files into the folder shown below.",
+
+	"applet.controllers": "This software asked for more controllers. Only one controller can be used.",
+	"applet.error.code": "Error Code: {code}",
+	"applet.error.message": "An error has occurred.",
+	"applet.error.number": "Error {code}",
+	"applet.web": "This page can't be displayed.",
 
 	"settings.title": "Settings",
 	"settings.screen": "Game Screen",
@@ -35,6 +41,8 @@
 	"netplay.hostbtn": "Host Lobby",
 
 	"error.corrupt": "This software could not be started because its file is damaged.",
+	"error.keys_missing": "Copy your prod.keys file into the folder with your games to play this software.",
+	"error.keys_unusable": "This software could not be opened with your prod.keys file.",
 	"error.start_failed": "The software could not be started.",
 	"error.crashed": "The software was closed because an error occurred.",
 	"error.no_netplay": "This software does not support netplay.",
@@ -59,6 +67,12 @@
 	"details.players.one": "1 player",
 	"details.players.many": "{count} players",
 
+	"keyboard.capslock": "Caps Lock",
+	"keyboard.capslock.off": "Caps Lock Off",
+	"keyboard.return": "Return",
+	"keyboard.shift": "Shift",
+	"keyboard.space": "Space",
+
 	"pause.continue": "Continue",
 	"pause.load": "Load Suspend Point",
 	"pause.create": "Create Suspend Point",
@@ -73,7 +87,12 @@
 	"pause.saving": "Saving...",
 
 	"prompt.back": "Back",
+	"prompt.cancel": "Cancel",
 	"prompt.details": "Details",
+	"prompt.menu": "Menu",
+	"prompt.microphone": "Hold to Use Microphone",
 	"prompt.ok": "OK",
-	"prompt.start": "Start"
+	"prompt.select": "Select",
+	"prompt.start": "Start",
+	"prompt.wait": "Please wait"
 }

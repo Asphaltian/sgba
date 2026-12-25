@@ -31,12 +31,14 @@ public static class GbaSystem
 			new InputButton( "R", "GBA_R" ),
 			new InputButton( "L", "GBA_L" ),
 		],
-		HasLinkPort = true,
+		RumbleMilliseconds = 67,
+		CreateLink = () => new GbaLinkCable(),
 		StateSlotCount = GbaSerialize.SlotCount,
 		StateMagic = GbaSerialize.Magic,
 		LibretroPlatform = "Nintendo - Game Boy Advance",
 		ReadGameCode = ReadGameCode,
 		CreateCore = () => new Gba(),
+		CreatePresenter = () => [GbaVideo.CreatePresenter()],
 	};
 
 	public static string ReadGameCode( byte[] romData )
