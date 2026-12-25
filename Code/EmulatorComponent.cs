@@ -36,6 +36,7 @@ public sealed partial class EmulatorComponent : Component
 	private const float StickDeadzone = 0.3f;
 	private const float StartTapSeconds = 0.1f;
 	private const float RumbleThreshold = 1f / 128f;
+	private const int RumbleMilliseconds = 67;
 
 	private int _inputKeys;
 	private int _touchState;
@@ -43,6 +44,7 @@ public sealed partial class EmulatorComponent : Component
 	private bool _isLeaving;
 	private bool _videoFramePending;
 	private bool _paused;
+	private bool _isRumbling;
 	private bool _coreHalted;
 	private int _inputCooldown;
 	private RealTimeUntil _startTapEnds;
@@ -423,10 +425,14 @@ public sealed partial class EmulatorComponent : Component
 		RestoreAudioStreamIfNeeded();
 	}
 
-	private void UpdateRumble( float level )
+	private void UpdateRumble( Vector2 level )
 	{
-		if ( !_paused && level > RumbleThreshold )
-			Input.TriggerHaptics( level, level, duration: Profile.RumbleMilliseconds );
+		bool wasRumbling = _isRumbling;
+		_isRumbling = !_paused && Math.Max( level.x, level.y ) > RumbleThreshold;
+		if ( _isRumbling )
+			Input.TriggerHaptics( level.x, level.y, duration: RumbleMilliseconds );
+		else if ( wasRumbling )
+			Input.StopAllHaptics();
 	}
 
 	private bool StartCoreWhenReady()

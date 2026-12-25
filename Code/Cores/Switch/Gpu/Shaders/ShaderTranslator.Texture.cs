@@ -161,9 +161,8 @@ public sealed partial class ShaderTranslator
 			{
 				definition = block.Instructions[index];
 				isSameCondition &= !WritesPredicate( definition.Operation );
-				bool isRun = !definition.IsConditional
-					|| isSameCondition && definition.Predicate == _instruction.Predicate && definition.IsPredicateInverted == _instruction.IsPredicateInverted;
-				if ( definition.Rd == register && isRun && definition.WritesRegister )
+				bool isRun = !definition.IsConditional || isSameCondition && definition.HasConditionOf( _instruction );
+				if ( isRun && definition.Writes( register ) )
 					return true;
 			}
 
@@ -433,64 +432,68 @@ public sealed partial class ShaderTranslator
 		return $"t{index}";
 	}
 
-	private static string GetHostTexture( TextureShape shape, string name ) => shape switch
+	private static string GetShapeName( TextureShape shape ) => shape switch
 	{
-		TextureShape.LineArray or TextureShape.PlaneArray => $"Bindless::GetTexture2DArray( int({name}.x) )",
-		TextureShape.Volume or TextureShape.VolumeArray => $"Bindless::GetTexture3D( int({name}.x) )",
-		TextureShape.Cube => $"Bindless::GetTextureCube( int({name}.x) )",
-		TextureShape.CubeArray => $"Bindless::GetTextureCubeArray( int({name}.x) )",
-		_ => $"Bindless::GetTexture2D( int({name}.x) )",
+		TextureShape.LineArray or TextureShape.PlaneArray => "Planes",
+		TextureShape.Volume or TextureShape.VolumeArray => "Volume",
+		TextureShape.Cube => "Cube",
+		TextureShape.CubeArray => "Cubes",
+		_ => "Plane",
 	};
 
 	private string GetSampleText( in Sample sample )
 	{
 		TextureShape shape = sample.Binding.Shape;
 		string name = BindTexture( sample.Binding );
-		string texture = GetHostTexture( shape, name );
-		string sampler = $"Bindless::GetSamplerNonUniform( int({name}.y & 0xFFFu) )";
-		bool isDeep = CountCoordinates( shape ) > 2;
-		string offset = sample.Offset is null || shape is TextureShape.Cube or TextureShape.CubeArray ? null : sample.Offset;
-
+		string offset = shape is TextureShape.Cube or TextureShape.CubeArray ? null : sample.Offset;
 		if ( sample.IsFetch )
-		{
-			_shader.FixedLevels.Add( _shader.Textures.IndexOf( sample.Binding ) );
-			string level = sample.Mode == LevelMode.Explicit ? AsSigned( sample.Level ) : "0";
-			string position = isDeep
-				? $"int3({AsSigned( sample.X )}, {AsSigned( sample.Y )}, {AsSigned( sample.Z )})"
-				: $"int2({AsSigned( sample.X )}, {AsSigned( sample.Y )})";
-			if ( offset is not null )
-				position = $"({position} + {offset})";
-			if ( sample.Index is not null )
-				position = $"SelectSample( {position}, {sample.Index}, {name}.y )";
-			position = sample.Layer is null ? $"{position}, {level}" : $"{position}, {AsSigned( sample.Layer )}, {level}";
-			return $"Swizzle( {texture}.Load( {(isDeep || sample.Layer is not null ? "int4" : "int3")}({position}) ), {name}.y )";
-		}
+			return GetFetchText( sample, name, offset );
 
-		bool isImplicit = _shader.Stage == ShaderStage.Fragment && sample.GradientX is null && !sample.IsGather && sample.Mode is LevelMode.Implicit or LevelMode.Bias;
-		string coordinates = isDeep
-			? $"float3({AsFloat( sample.X )}, {AsFloat( sample.Y )}, {AsFloat( sample.Z )})"
-			: $"float2({AsFloat( sample.X )}, {AsFloat( sample.Y )})";
-		string selected = sample.Mode == LevelMode.Explicit ? AsFloat( sample.Level ) : "0.0";
+		string suffix = GetShapeName( shape );
+		string level = sample.Mode == LevelMode.Explicit ? AsFloat( sample.Level ) : "0.0";
+		string position = GetPosition( sample );
 		if ( offset is not null )
-			coordinates = $"Shift( {texture}, {coordinates}, {offset}, {selected} )";
+			position = $"Shift{suffix}( {name}, {position}, {offset}, {level} )";
 		if ( sample.Layer is not null )
-			coordinates = shape == TextureShape.CubeArray ? $"float4({coordinates}, float({sample.Layer}))" : $"float3({coordinates}, float({sample.Layer}))";
+			position = $"{(shape == TextureShape.CubeArray ? "float4" : "float3")}({position}, float({sample.Layer}))";
 
 		if ( sample.Reference is not null )
-		{
-			string function = sample.IsGather ? "GatherCompare" : "Compare";
-			return $"{function}( {texture}, {sampler}, {coordinates}, {AsFloat( sample.Reference )}, {name}.y )";
-		}
-
+			return $"{(sample.IsGather ? "GatherDepth" : "Compare")}{suffix}( {name}, {position}, {AsFloat( sample.Reference )} )";
 		if ( sample.IsGather )
-			return $"GatherComponent( {texture}, {sampler}, {coordinates}, {sample.GatherComponent}u, {name}.y )";
-
-		string call = sample.GradientX is not null ? $"SampleGrad( {sampler}, {coordinates}, {sample.GradientX}, {sample.GradientY} )"
-			: !isImplicit ? $"SampleLevel( {sampler}, {coordinates}, {selected} )"
-			: sample.Mode == LevelMode.Bias ? $"SampleBias( {sampler}, {coordinates}, {AsFloat( sample.Level )} )"
-			: $"Sample( {sampler}, {coordinates} )";
-		return $"Swizzle( {texture}.{call}, {name}.y )";
+			return $"Gather{suffix}( {name}, {position}, {sample.GatherComponent}u )";
+		if ( sample.GradientX is not null )
+			return Swizzle( $"SampleGradient{suffix}( {name}, {position}, {sample.GradientX}, {sample.GradientY} )", name );
+		if ( _shader.Stage != ShaderStage.Fragment || sample.Mode is LevelMode.Zero or LevelMode.Explicit )
+			return Swizzle( $"SampleLevel{suffix}( {name}, {position}, {level} )", name );
+		return Swizzle( sample.Mode == LevelMode.Bias
+			? $"SampleBias{suffix}( {name}, {position}, {AsFloat( sample.Level )} )"
+			: $"Sample{suffix}( {name}, {position} )", name );
 	}
+
+	private string GetPosition( in Sample sample ) => CountCoordinates( sample.Binding.Shape ) switch
+	{
+		1 => $"float2({AsFloat( sample.X )}, 0.5)",
+		2 => $"float2({AsFloat( sample.X )}, {AsFloat( sample.Y )})",
+		_ => $"float3({AsFloat( sample.X )}, {AsFloat( sample.Y )}, {AsFloat( sample.Z )})",
+	};
+
+	private string GetFetchText( in Sample sample, string name, string offset )
+	{
+		_shader.FixedLevels.Add( _shader.Textures.IndexOf( sample.Binding ) );
+		string level = sample.Mode == LevelMode.Explicit ? AsSigned( sample.Level ) : "0";
+		string position = CountCoordinates( sample.Binding.Shape ) > 2
+			? $"int3({AsSigned( sample.X )}, {AsSigned( sample.Y )}, {AsSigned( sample.Z )})"
+			: $"int2({AsSigned( sample.X )}, {AsSigned( sample.Y )})";
+		if ( offset is not null )
+			position = $"({position} + {offset})";
+		if ( sample.Index is not null )
+			position = $"SelectSample( {position}, {sample.Index}, {name}.y )";
+		if ( sample.Layer is not null )
+			position = $"int3({position}, {AsSigned( sample.Layer )})";
+		return Swizzle( $"Fetch{GetShapeName( sample.Binding.Shape )}( {name}, {position}, {level} )", name );
+	}
+
+	private static string Swizzle( string color, string name ) => $"Swizzle( {color}, {name}.y )";
 
 	private void WriteSample( in Sample sample, int mask )
 	{
@@ -543,17 +546,9 @@ public sealed partial class ShaderTranslator
 			NextFirst();
 		ReadCoordinates( ref sample );
 
-		string texture = BindTexture( sample.Binding );
-		string host = GetHostTexture( shape, texture );
-		string sampler = $"Bindless::GetSamplerNonUniform( int({texture}.y & 0xFFFu) )";
-		string coordinates = CountCoordinates( shape ) > 2
-			? $"float3({AsFloat( sample.X )}, {AsFloat( sample.Y )}, {AsFloat( sample.Z )})"
-			: $"float2({AsFloat( sample.X )}, {AsFloat( sample.Y )})";
-		string clamped = Temporary( "uint", $"uint(int({host}.CalculateLevelOfDetail( {sampler}, {coordinates} ) * 256.0))" );
-		string unclamped = Temporary( "uint", $"uint(int({host}.CalculateLevelOfDetailUnclamped( {sampler}, {coordinates} ) * 256.0))" );
-
+		string levels = Temporary( "uint2", $"MeasureLevel{GetShapeName( shape )}( {BindTexture( sample.Binding )}, {GetPosition( sample )} )" );
 		int register = op.Rd;
-		string[] values = { unclamped, clamped, "0u", "0u" };
+		string[] values = { $"{levels}.y", $"{levels}.x", "0u", "0u" };
 		for ( int i = 0; i < values.Length; i++ )
 		{
 			if ( op.Has( 31 + i ) )
@@ -579,7 +574,7 @@ public sealed partial class ShaderTranslator
 			binding = _shader.Textures[index];
 
 		string level = NextFirst();
-		string name = Temporary( "uint4", $"CountPixels( QuerySize( {GetHostTexture( binding.Shape, BindTexture( binding ) )}, {level} ), {BindTexture( binding )}.y )" );
+		string name = Temporary( "uint4", $"MeasureSize{GetShapeName( binding.Shape )}( {BindTexture( binding )}, {level} )" );
 		_shader.FixedLevels.Add( _shader.Textures.IndexOf( binding ) );
 		int register = op.Rd;
 		for ( int i = 0; i < Components.Length; i++ )

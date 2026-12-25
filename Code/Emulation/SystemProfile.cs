@@ -55,7 +55,6 @@ public sealed class SystemProfile
 	public required InputButton[] Buttons { get; init; }
 	public InputStick[] Sticks { get; init; } = [];
 	public bool HasTouchscreen { get; init; }
-	public required int RumbleMilliseconds { get; init; }
 	public Func<IConsoleLink> CreateLink { get; init; }
 	public bool HasLink => CreateLink != null;
 	public int StateSlotCount { get; init; }

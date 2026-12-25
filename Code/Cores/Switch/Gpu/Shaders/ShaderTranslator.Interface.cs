@@ -14,8 +14,6 @@ public sealed partial class ShaderTranslator
 	private const int FrontFacing = 0x3FC;
 	private const string Components = "xyzw";
 
-	private bool _usesLocalMemory;
-
 	private bool EmitInterface()
 	{
 		ShaderInstruction op = _instruction;
@@ -35,14 +33,6 @@ public sealed partial class ShaderTranslator
 				return true;
 			case ShaderOperation.Ldc:
 				EmitUniformLoad();
-				return true;
-			case ShaderOperation.Ldl:
-			case ShaderOperation.Stl:
-				EmitLocalMemory();
-				return true;
-			case ShaderOperation.Ldg:
-			case ShaderOperation.Stg:
-				EmitGlobalMemory();
 				return true;
 			case ShaderOperation.S2r:
 				EmitSpecialRegister();
@@ -244,151 +234,14 @@ public sealed partial class ShaderTranslator
 		}
 	}
 
-	private static string ExtractSmall( string value, int size, string shift ) => size switch
-	{
-		0 => $"(({value} >> {shift}) & 0xFFu)",
-		1 => $"uint(int(({value} >> {shift}) << 24) >> 24)",
-		2 => $"(({value} >> {shift}) & 0xFFFFu)",
-		_ => $"uint(int(({value} >> {shift}) << 16) >> 16)",
-	};
-
-	private void EmitLocalMemory()
-	{
-		const int WordSize = 4;
-		const int PairSize = 5;
-		const int VectorSize = 6;
-
-		ShaderInstruction op = _instruction;
-		int size = op.Field( 48, 3 );
-		if ( size < WordSize )
-		{
-			Miss( "Local memory byte access" );
-			return;
-		}
-
-		_usesLocalMemory = true;
-		string address = Temporary( "uint", $"({Register( op.Ra )} + {Number( (uint)(op.Field( 20, 24 ) << 8 >> 8) )}) >> 2" );
-		int count = size switch
-		{
-			PairSize => 2,
-			VectorSize => 4,
-			_ => 1,
-		};
-
-		for ( int i = 0; i < count; i++ )
-		{
-			if ( op.Operation == ShaderOperation.Ldl )
-				Write( op.Rd + i, $"local[{address} + {i}]" );
-			else
-				Line( $"local[{address} + {i}] = {Register( op.Rd == ShaderInstruction.ZeroRegister ? op.Rd : op.Rd + i )};" );
-		}
-	}
-
-	private bool TryFindStorage( ShaderBlock block, int index, int register, int depth, out int source )
-	{
-		const int SourceStep = 4;
-		const int FirstSource = 0x44;
-		const int DepthLimit = 8;
-
-		source = 0;
-		if ( depth == DepthLimit || !TryFindDefinition( ref block, ref index, register, out ShaderInstruction definition ) )
-			return false;
-
-		if ( TryGetStorageUniform( definition, out source ) )
-			return source >= FirstSource && source % SourceStep == 0;
-
-		bool isMove = definition.Operation == ShaderOperation.Mov && definition.Form == OperandForm.Register;
-		bool isSum = definition.Operation is ShaderOperation.Iadd or ShaderOperation.Iadd32 or ShaderOperation.Iadd3 or ShaderOperation.Iscadd;
-		return isSum && TryFindStorage( block, index, definition.Ra, depth + 1, out source )
-			|| (isMove || isSum && definition.Form == OperandForm.Register) && TryFindStorage( block, index, definition.Rb, depth + 1, out source )
-			|| definition.Operation == ShaderOperation.Iadd3 && TryFindStorage( block, index, definition.Rc, depth + 1, out source );
-	}
-
-	private static bool TryGetStorageUniform( in ShaderInstruction definition, out int source )
-	{
-		source = definition.Field( 20, 14 );
-		if ( TryGetUniform( definition, out UniformSource uniform ) )
-		{
-			source = uniform.Offset;
-			return uniform.Slot == 0;
-		}
-
-		return definition.Form == OperandForm.Uniform && definition.Field( 34, 5 ) == 0
-			&& definition.Operation is ShaderOperation.Iadd or ShaderOperation.Iadd3 or ShaderOperation.Iscadd;
-	}
-
-	private void EmitGlobalMemory()
-	{
-		const int WordSize = 4;
-		const int PairSize = 5;
-
-		ShaderInstruction op = _instruction;
-		bool isStore = op.Operation == ShaderOperation.Stg;
-		if ( isStore && _shader.Stage != ShaderStage.Compute )
-		{
-			Miss( "Global memory store in a draw" );
-			return;
-		}
-
-		if ( !TryFindStorage( _block, _block.Instructions.IndexOf( op ), op.Ra, 0, out int source ) )
-		{
-			Miss( "Global memory without a storage buffer" );
-			return;
-		}
-
-		int storage = _shader.Storages.IndexOf( source );
-		if ( storage < 0 )
-		{
-			storage = _shader.Storages.Count;
-			_shader.Storages.Add( source );
-		}
-
-		int size = op.Field( 48, 3 );
-		int offset = op.Field( 20, 24 ) << 8 >> 8;
-		string address = Temporary( "uint", $"{Register( op.Ra )} - {Uniform( 0, source )} + {Number( (uint)offset )}" );
-		string word = Temporary( "uint", $"{address} >> 2" );
-		string shift = $"(({address} & 3u) * 8u)";
-		int count = size switch
-		{
-			PairSize => 2,
-			> PairSize => 4,
-			_ => 1,
-		};
-
-		if ( isStore )
-			_shader.WrittenStorages.Add( storage );
-		for ( int i = 0; i < count; i++ )
-		{
-			if ( !isStore )
-			{
-				string value = $"ReadStorage( s{storage}, {word} + {i} )";
-				Write( op.Rd + i, size < WordSize ? ExtractSmall( value, size, shift ) : value );
-				continue;
-			}
-
-			string target = $"Heap[s{storage}.x + {word} + {i}]";
-			Line( $"if ( {word} + {i} < s{storage}.y )" );
-			Line( "{" );
-			if ( size < WordSize )
-				StoreSmall( target, Register( op.Rd ), size < 2 ? "0xFFu" : "0xFFFFu", shift );
-			else
-				Line( $"{target} = {Register( op.Rd == ShaderInstruction.ZeroRegister ? op.Rd : op.Rd + i )};" );
-			Line( "}" );
-		}
-	}
-
-	private void StoreSmall( string target, string value, string mask, string shift )
-	{
-		Line( $"InterlockedAnd( {target}, ~({mask} << {shift}) );" );
-		Line( $"InterlockedOr( {target}, ({value} & {mask}) << {shift} );" );
-	}
-
 	private void EmitSpecialRegister()
 	{
 		const int Invocation = 17;
 		const int VerticalDirection = 18;
 		const int ThreadKill = 19;
 		const int InvocationInformation = 29;
+		const int PlanarScale = 30;
+		const int DepthScale = 31;
 		const int PackedThread = 32;
 		const int Thread = 33;
 		const int Group = 37;
@@ -406,6 +259,7 @@ public sealed partial class ShaderTranslator
 				ShaderStage.Geometry => "(vertexCount << 16)",
 				_ => "0u",
 			},
+			PlanarScale or DepthScale => "0u",
 			PackedThread when isCompute => "(thread.x | thread.y << 16 | thread.z << 26)",
 			>= Thread and < Thread + 3 when isCompute => $"thread.{Components[register - Thread]}",
 			>= Group and < Group + 3 when isCompute => $"group.{Components[register - Group]}",
@@ -433,7 +287,7 @@ public sealed partial class ShaderTranslator
 				continue;
 
 			string values = string.Join( ", ", Enumerable.Range( 0, ComponentCount ).Select( i => (mask >> i & 1) != 0 ? Register( register + i ) : "0u" ) );
-			Line( $"COLOR_{target}( {values} )" );
+			Line( $"COLOR( {target}u, {values} )" );
 			register += ComponentCount;
 		}
 

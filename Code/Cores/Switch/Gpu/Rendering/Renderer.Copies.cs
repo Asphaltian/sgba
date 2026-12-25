@@ -126,7 +126,7 @@ public sealed partial class Renderer
 			_ => float.MinValue,
 		} );
 		words[FillSource.Maximum] = ToBits( target.Kind.Range == OutputRange.Full ? float.MaxValue : 1f );
-		AddRectangle( PlanStepKind.Draw, _pipelines.Get( FillSource.Copy ), record, target, null );
+		AddRectangle( PlanStepKind.Draw, _pipelines.Copy, record, target, null );
 		target.IsWritten = true;
 		_surfaces.Touch( _plan, memory, target );
 	}

@@ -1,5 +1,7 @@
 namespace Emulotl.Switch;
 
+public readonly record struct ComputeMemory( int Local, int Shared );
+
 public readonly struct ComputeDescriptor
 {
 	public const int BufferCount = 8;
@@ -19,7 +21,7 @@ public readonly struct ComputeDescriptor
 	public int SizeX => (int)(_words[18] >> 16);
 	public int SizeY => (int)(_words[19] & 0xFFFF);
 	public int SizeZ => (int)(_words[19] >> 16);
-	public int LocalMemorySize => (int)(_words[45] & 0xFFFFFF) + (int)(_words[46] & 0xFFFFFF);
+	public ComputeMemory Memory => new( (int)(_words[45] & 0xFFFFFF) + (int)(_words[46] & 0xFFFFFF), (int)(_words[17] & 0x3FFFF) );
 
 	public static ComputeDescriptor Read( GpuMemory memory, ulong address )
 	{

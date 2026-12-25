@@ -57,7 +57,7 @@ public class Gba : IEmulatorCore
 
 	public void SetMotion( MotionState motion ) => Hardware.SetMotion( motion );
 
-	public float Rumble => Hardware.Rumble;
+	public Vector2 Rumble => new( Hardware.Rumble );
 
 	public byte[] SaveState( byte[] screenshot ) => GbaSerialize.Save( this, screenshot );
 

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading;
 
 namespace Emulotl.Switch;
@@ -25,7 +26,8 @@ public sealed class PlanQueue
 	private bool _isClosed;
 
 	public Action Blocked { get; set; }
-	public List<Pipeline[]> StoredBatches { get; } = new();
+	public List<ProgramBatch> StoredBatches { get; } = new();
+	public ConcurrentQueue<ProgramBatch> NewBatches { get; } = new();
 
 	public PlanQueue()
 	{

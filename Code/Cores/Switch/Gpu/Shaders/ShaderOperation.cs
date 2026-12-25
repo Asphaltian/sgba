@@ -3,7 +3,7 @@ namespace Emulotl.Switch;
 public enum ShaderOperation : byte
 {
 	None,
-	Al2p, Ald, Ast, Atom, Bar, Bfe, Bfi, Bra, Brk, Brx, Cal, Cont, Cset, Csetp,
+	Al2p, Ald, Ast, Atom, Atoms, Bar, Bfe, Bfi, Bra, Brk, Brx, Cal, Cont, Cset, Csetp,
 	Dadd, Depbar, Dfma, Dmnmx, Dmul, Dset, Dsetp, Exit, F2f, F2i,
 	Fadd, Fadd32, Fcmp, Ffma, Ffma32, Flo, Fmnmx, Fmul, Fmul32, Fset, Fsetp, Fswzadd,
 	Hadd2, Hadd2Wide, Hfma2, Hfma2Wide, Hmul2, Hmul2Wide, Hset2, Hsetp2,
@@ -44,9 +44,26 @@ public readonly record struct ShaderInstruction( int Address, ulong Bits, Shader
 	public bool IsConditional => Predicate != TruePredicate || IsPredicateInverted;
 	public uint Wide => (uint)(Bits >> 20);
 	public int Immediate20 => (Has( 56 ) ? -0x80000 : 0) | Field( 20, 19 );
-	public int Target => Address + Size + (Field( 20, 24 ) << 8 >> 8);
+	public int Target => Address + Size + Offset24;
 
-	public bool WritesRegister => Operation
-		is not (ShaderOperation.Ast or ShaderOperation.Stl or ShaderOperation.Stg or ShaderOperation.Fsetp or ShaderOperation.Isetp or ShaderOperation.Psetp
-		or ShaderOperation.Csetp or ShaderOperation.Hsetp2 or ShaderOperation.Kil or ShaderOperation.Nop or ShaderOperation.Depbar);
+	public int Offset24 => Field( 20, 24 ) << 8 >> 8;
+	public int AccessSize => Field( 48, 3 );
+
+	public int AccessWords => AccessSize switch
+	{
+		5 => 2,
+		> 5 => 4,
+		_ => 1,
+	};
+
+	private bool WritesRegister => Operation
+		is not (ShaderOperation.Ast or ShaderOperation.Stl or ShaderOperation.Sts or ShaderOperation.Stg or ShaderOperation.Red or ShaderOperation.Bar or ShaderOperation.Membar
+		or ShaderOperation.Fsetp or ShaderOperation.Isetp or ShaderOperation.Psetp or ShaderOperation.Csetp or ShaderOperation.Hsetp2
+		or ShaderOperation.Kil or ShaderOperation.Nop or ShaderOperation.Depbar);
+
+	private bool IsLoad => Operation is ShaderOperation.Ldc or ShaderOperation.Ldg or ShaderOperation.Ldl or ShaderOperation.Lds;
+
+	public bool Writes( int register ) => WritesRegister && register >= Rd && register < Rd + (IsLoad ? AccessWords : 1);
+
+	public bool HasConditionOf( in ShaderInstruction other ) => Predicate == other.Predicate && IsPredicateInverted == other.IsPredicateInverted;
 }

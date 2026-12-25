@@ -15,9 +15,19 @@ public sealed class RecordLayout
 	public const int ScissorRight = 10;
 	public const int ScissorBottom = 11;
 	public const int AlphaReference = 12;
-	public const int HeaderSize = 13;
+	public const int Options = 13;
+	public const int VertexCode = 14;
+	public const int PixelCode = 15;
+	public const int DepthBias = 16;
+	public const int HeaderSize = 17;
 	public const int PointScaleX = 1;
 	public const int PointScaleY = 2;
+	public const int OutputShift = 29;
+	public const int RangeBits = 2;
+	public const int AlphaTestShift = 16;
+	public const int FlipShift = 19;
+	public const int CullShift = 20;
+	public const uint PlaceMask = (1u << OutputShift) - 1;
 
 	private const int PointWords = 3;
 

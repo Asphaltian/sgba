@@ -5,20 +5,13 @@ namespace Emulotl.Switch;
 
 public static class ShaderSource
 {
+	public const string SharedWords = "groupWords";
+
+	private const int ClipCount = 8;
 	private const string Components = "xyzw";
 	private const string DefaultPosition = "float4( 0.0, 0.0, 0.0, 1.0 )";
 	private const string DefaultOutput = "uint4( 0u, 0u, 0u, 0x3F800000u )";
 	private const string DefaultClip = "{ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }";
-	private const uint WriteBit = 2;
-
-	private static readonly string[] _comparisons = { "NEVER", "LESS", "EQUAL", "LESS_EQUAL", "GREATER", "NOT_EQUAL", "GREATER_EQUAL", "ALWAYS" };
-	private static readonly string[] _stencilOperations = { "KEEP", "ZERO", "REPLACE", "INCR_SAT", "DECR_SAT", "INVERT", "INCR", "DECR" };
-	private static readonly string[] _blendOperations = { "ADD", "SUBTRACT", "REV_SUBTRACT", "MIN", "MAX" };
-	private static readonly string[] _blendFactors =
-	{
-		"ZERO", "ONE", "SRC_COLOR", "INV_SRC_COLOR", "SRC_ALPHA", "INV_SRC_ALPHA", "DEST_ALPHA", "INV_DEST_ALPHA",
-		"DEST_COLOR", "INV_DEST_COLOR", "SRC_ALPHA_SAT", "BLEND_FACTOR", "SRC1_COLOR", "INV_SRC1_COLOR", "SRC1_ALPHA", "INV_SRC1_ALPHA",
-	};
 
 	public static ShaderProgram Build( PipelineState state, RecordLayout layout )
 	{
@@ -27,20 +20,21 @@ public static class ShaderSource
 		AppendVertex( vertex, state, layout );
 		StringBuilder pixel = new();
 		AppendVaryings( pixel, state );
-		AppendState( pixel, state );
 		AppendPixel( pixel, state, layout );
-		return ShaderProgram.ForDraw( vertex.ToString(), pixel.ToString() );
+		return new ShaderProgram( vertex.ToString(), pixel.ToString() );
 	}
 
 	public static ShaderProgram Build( TranslatedShader shader, StageLayout layout, Vector3Int size )
 	{
 		StringBuilder text = new();
+		if ( shader.UsesSharedMemory )
+			text.Append( $"groupshared uint {SharedWords}[{Math.Max( shader.Memory.Shared / 4, 1 )}];\n" );
 		text.Append( $"int2 uRecord;\n[numthreads( {size.x}, {size.y}, {size.z} )]\n[shader( \"compute\" )]\n" );
 		text.Append( "void MainCs( uint3 thread : SV_GroupThreadID, uint3 group : SV_GroupID )\n{\n" );
 		text.Append( $"uint record = {HeapPlace.Join( "uRecord" )};\n" );
 		AppendResources( text, shader, layout );
 		text.Append( shader.Declarations ).Append( shader.Body ).Append( "}\n" );
-		return ShaderProgram.ForCompute( text.ToString() );
+		return new ShaderProgram( text.ToString() ) { Source = shader, Size = size };
 	}
 
 	private static void AppendVaryings( StringBuilder text, PipelineState state )
@@ -63,10 +57,8 @@ public static class ShaderSource
 		if ( HasPointCoordinate( state ) )
 			text.Append( $"\tfloat2 pointCoordinate : TEXCOORD{TranslatedShader.UserAttributes + 2};\n" );
 		text.Append( "\tfloat4 position : SV_Position;\n" );
-		if ( (state.ClipDistances & 0xF) != 0 )
-			text.Append( "\tfloat4 clipLow : SV_ClipDistance0;\n" );
-		if ( (state.ClipDistances & 0xF0) != 0 )
-			text.Append( "\tfloat4 clipHigh : SV_ClipDistance1;\n" );
+		if ( state.ClipDistances != 0 )
+			text.Append( $"\tfloat clips[{ClipCount}] : SV_ClipDistance;\n" );
 		text.Append( "};\n" );
 	}
 
@@ -87,7 +79,7 @@ public static class ShaderSource
 		for ( int i = 0; i < shader.Textures.Count; i++ )
 		{
 			int word = layout.Textures + i * StageLayout.TextureSize;
-			text.Append( $"uint2 t{i} = uint2( Heap[record + {word}], Heap[record + {word + 1}] );\n" );
+			text.Append( $"uint3 t{i} = uint3( Heap[record + {word}], Heap[record + {word + 1}], Heap[record + {word + 2}] );\n" );
 		}
 	}
 
@@ -95,13 +87,14 @@ public static class ShaderSource
 	{
 		if ( state.Geometry is not null )
 			AppendEmission( text, state );
-		text.Append( "[shader( \"vertex\" )]\nVaryings MainVs( uint index : SV_VertexID, uint instance : SV_InstanceID, uint record : SV_StartInstanceLocation )\n{\n" );
+		text.Append( "[shader( \"vertex\" )]\nVaryings MainVs( uint index : SV_VertexID, uint instance : SV_InstanceID, uint argument : SV_StartInstanceLocation )\n{\n" );
+		text.Append( $"uint record = argument & {RecordLayout.PlaceMask}u;\n" );
 		if ( state.Geometry is not null )
 			AppendGeometry( text, state, layout );
 		else
 			AppendVertexProgram( text, state, layout, state.IsPoint ? "(index >> 2)" : "index" );
 
-		text.Append( "Varyings result;\nresult.w = position.w;\nresult.record = record;\n" );
+		text.Append( "Varyings result;\nresult.w = position.w;\nresult.record = argument;\n" );
 		for ( int i = 0; i < TranslatedShader.UserAttributes; i++ )
 		{
 			if ( IsPassed( state, i ) )
@@ -113,8 +106,7 @@ public static class ShaderSource
 		text.Append( "float3 place = ExactMultiplyAdd( position.xyz, scale, ExactMultiply( float3( position.w ), translate ) );\nresult.position = float4( place, position.w );\n" );
 		if ( state.IsPoint )
 			AppendPoint( text, state, layout );
-		AppendClip( text, state.ClipDistances & 0xF, "clipLow", 0 );
-		AppendClip( text, state.ClipDistances >> 4, "clipHigh", 4 );
+		AppendClips( text, state.ClipDistances );
 		text.Append( "return result;\n}\n" );
 	}
 
@@ -139,7 +131,9 @@ public static class ShaderSource
 				text.Append( $"uint4 o{i} = {DefaultOutput};\n" );
 		}
 
-		text.Append( $"float4 position = {DefaultPosition};\nfloat clip[8] = {DefaultClip};\n" );
+		text.Append( $"float4 position = {DefaultPosition};\n" );
+		if ( shader.ClipDistances != 0 )
+			text.Append( $"float clip[{ClipCount}] = {DefaultClip};\n" );
 		if ( shader.WritesPointSize )
 			text.Append( "float pointSize = 1.0;\n" );
 		text.Append( shader.Declarations ).Append( shader.Body );
@@ -149,7 +143,9 @@ public static class ShaderSource
 	{
 		text.Append( "#define EMIT() { uint place = emitted - wanted; emitted++;" );
 		text.Append( " if ( place == 0u ) isSwapped = ((wanted - strip) & 1u) != 0u; if ( place == 2u ) isWhole = strip <= wanted;" );
-		text.Append( " if ( place == (isSwapped && corner < 2u ? 1u - corner : corner) ) { keptPosition = position; keptClip = clip;" );
+		text.Append( " if ( place == (isSwapped && corner < 2u ? 1u - corner : corner) ) { keptPosition = position;" );
+		if ( state.Geometry.ClipDistances != 0 )
+			text.Append( " keptClip = clip;" );
 		for ( int i = 0; i < TranslatedShader.UserAttributes; i++ )
 		{
 			if ( IsPassed( state, i ) )
@@ -181,11 +177,15 @@ public static class ShaderSource
 				text.Append( $"e{i}[entry] = o{i};\n" );
 		}
 
-		text.Append( $"}}\nfloat4 keptPosition = {DefaultPosition};\nfloat keptClip[8] = {DefaultClip};\n" );
+		text.Append( $"}}\nfloat4 keptPosition = {DefaultPosition};\n" );
+		if ( shader.ClipDistances != 0 )
+			text.Append( $"float keptClip[{ClipCount}] = {DefaultClip};\n" );
 		text.Append( "uint emitted = 0u;\nuint strip = 0u;\nbool isSwapped = false;\nbool isWhole = false;\n{\n" );
 		AppendResources( text, shader, layout.Geometry );
 		AppendProgram( text, shader, state.Pixel );
-		text.Append( $"}}\nfloat4 position = isWhole ? keptPosition : {DefaultPosition};\nfloat clip[8] = keptClip;\n" );
+		text.Append( $"}}\nfloat4 position = isWhole ? keptPosition : {DefaultPosition};\n" );
+		if ( shader.ClipDistances != 0 )
+			text.Append( $"float clip[{ClipCount}] = keptClip;\n" );
 		for ( int i = 0; i < TranslatedShader.UserAttributes; i++ )
 		{
 			if ( IsPassed( state, i ) )
@@ -209,20 +209,21 @@ public static class ShaderSource
 
 	private static bool IsPassed( PipelineState state, int attribute ) => state.Pixel is not null && state.Pixel.Inputs[attribute] != 0;
 
-	private static void AppendClip( StringBuilder text, int mask, string name, int first )
+	private static void AppendClips( StringBuilder text, int mask )
 	{
 		if ( mask == 0 )
 			return;
 
-		IEnumerable<string> values = Enumerable.Range( 0, 4 ).Select( i => (mask >> i & 1) != 0 ? $"clip[{first + i}]" : "0.0" );
-		text.Append( $"result.{name} = float4( {string.Join( ", ", values )} );\n" );
+		IEnumerable<string> values = Enumerable.Range( 0, ClipCount ).Select( i => (mask >> i & 1) != 0 ? $"clip[{i}]" : "0.0" );
+		text.Append( $"float clips[{ClipCount}] = {{ {string.Join( ", ", values )} }};\nresult.clips = clips;\n" );
 	}
 
 	private static void AppendAttribute( StringBuilder text, PipelineState state, RecordLayout layout, int attribute )
 	{
 		if ( !VertexFormat.TryDecode( state.Attributes[attribute], out VertexFormat format ) )
 		{
-			text.Append( $"uint4 a{attribute} = uint4( 0u, 0u, 0u, 0x3F800000u );\n" );
+			bool isZero = VertexFormat.IsConstant( state.Attributes[attribute] ) && format.Components == 4;
+			text.Append( $"uint4 a{attribute} = uint4( 0u, 0u, 0u, {(isZero ? "0u" : format.IsInteger ? "1u" : "0x3F800000u")} );\n" );
 			return;
 		}
 
@@ -267,8 +268,8 @@ public static class ShaderSource
 		{
 			VertexKind.Float when format.IsSmallFloat => $"SmallFloat( {raw}, {(width == 10 ? 5 : 6)}u )",
 			VertexKind.Float when width == 16 => $"asuint( f16tof32( {raw} ) )",
-			VertexKind.UnsignedNormal => $"asuint( float( {raw} ) / {maximum}.0 )",
-			VertexKind.SignedNormal => $"asuint( max( float( {signed} ) / {maximum >> 1}.0, -1.0 ) )",
+			VertexKind.UnsignedNormal => $"asuint( {Normalize( raw, maximum )} )",
+			VertexKind.SignedNormal => $"asuint( max( {Normalize( signed, maximum >> 1 )}, -1.0 ) )",
 			VertexKind.UnsignedScaled => $"asuint( float( {raw} ) )",
 			VertexKind.SignedScaled => $"asuint( float( {signed} ) )",
 			VertexKind.Signed => $"uint( {signed} )",
@@ -276,77 +277,8 @@ public static class ShaderSource
 		};
 	}
 
-	private static void AppendState( StringBuilder text, PipelineState state )
-	{
-		void Set( string name, string value ) => text.Append( $"RenderState( {name}, {value} );\n" );
-
-		Set( "CullMode", state.Cull switch
-		{
-			CullMode.Back => "BACK",
-			CullMode.Front => "FRONT",
-			_ => "NONE",
-		} );
-		Set( "FillMode", state.IsWireframe ? "WIREFRAME" : "SOLID" );
-		Set( "DepthClipEnable", state.IsDepthClamped ? "false" : "true" );
-		if ( state.DepthBias != 0 || state.SlopeBias != 0 )
-		{
-			Set( "DepthBias", state.DepthBias.ToString( CultureInfo.InvariantCulture ) );
-			Set( "SlopeScaleDepthBias", state.SlopeBias.ToString( "R", CultureInfo.InvariantCulture ) );
-			Set( "DepthBiasClamp", state.BiasLimit.ToString( "R", CultureInfo.InvariantCulture ) );
-		}
-
-		Set( "DepthEnable", (state.Depth & 1) != 0 ? "true" : "false" );
-		Set( "DepthWriteEnable", (state.Depth & WriteBit) != 0 ? "true" : "false" );
-		Set( "DepthFunc", _comparisons[state.Depth >> 4 & 7] );
-		if ( state.HasAlphaCoverage )
-			Set( "AlphaToCoverageEnable", "true" );
-		AppendStencil( Set, state );
-		AppendBlend( Set, state );
-	}
-
-	private static void AppendStencil( Action<string, string> set, PipelineState state )
-	{
-		if ( (state.Stencil & 1) == 0 )
-		{
-			set( "StencilEnable", "false" );
-			return;
-		}
-
-		set( "StencilEnable", "true" );
-		set( "StencilRef", (state.Stencil >> 8 & 0xFF).ToString() );
-		set( "StencilReadMask", (state.Stencil >> 16 & 0xFF).ToString() );
-		set( "StencilWriteMask", (state.Stencil >> 24).ToString() );
-		AppendFace( set, "", state.StencilFront );
-		AppendFace( set, "Back", state.StencilBack );
-	}
-
-	private static void AppendFace( Action<string, string> set, string prefix, uint face )
-	{
-		set( $"{prefix}StencilFailOp", _stencilOperations[face & 7] );
-		set( $"{prefix}StencilDepthFailOp", _stencilOperations[face >> 4 & 7] );
-		set( $"{prefix}StencilPassOp", _stencilOperations[face >> 8 & 7] );
-		set( $"{prefix}StencilFunc", _comparisons[face >> 12 & 7] );
-	}
-
-	private static void AppendBlend( Action<string, string> set, PipelineState state )
-	{
-		string mask = string.Concat( Enumerable.Range( 0, 4 ).Where( i => (state.ColorMask >> i & 1) != 0 ).Select( i => "RGBA"[i] ) );
-		set( "ColorWriteEnable0", mask.Length > 0 ? mask : "false" );
-		uint blend = state.Blend;
-		if ( (blend & 1) == 0 )
-		{
-			set( "BlendEnable", "false" );
-			return;
-		}
-
-		set( "BlendEnable", "true" );
-		set( "SrcBlend", _blendFactors[blend >> 4 & 15] );
-		set( "DstBlend", _blendFactors[blend >> 8 & 15] );
-		set( "BlendOp", _blendOperations[blend >> 12 & 7] );
-		set( "SrcBlendAlpha", _blendFactors[blend >> 16 & 15] );
-		set( "DstBlendAlpha", _blendFactors[blend >> 20 & 15] );
-		set( "BlendOpAlpha", _blendOperations[blend >> 24 & 7] );
-	}
+	private static string Normalize( string value, uint maximum )
+		=> string.Create( CultureInfo.InvariantCulture, $"ExactDivide( float( {value} ), {maximum}.0, {(1m / maximum):0.0###########################} )" );
 
 	private static void AppendPixel( StringBuilder text, PipelineState state, RecordLayout layout )
 	{
@@ -357,31 +289,20 @@ public static class ShaderSource
 			text.Append( "\tfloat depth : SV_Depth;\n" );
 		text.Append( "};\n" );
 
-		string[] comparisons = { "<", "==", "<=", ">", "!=", ">=" };
-		for ( int i = 0; i < PipelineState.NoTarget; i++ )
-		{
-			text.Append( $"#define COLOR_{i}( r, g, b, a )" );
-			if ( i == 0 && state.AlphaTest == 1 )
-				text.Append( " discard;" );
-			else if ( i == 0 && state.AlphaTest is > 1 and < 8 )
-				text.Append( $" if ( !(asfloat( a ) {comparisons[state.AlphaTest - 2]} {ReadFloat( RecordLayout.AlphaReference )}) ) discard;" );
-			if ( i == state.Target )
-				text.Append( state.Range switch
-				{
-					OutputRange.Unsigned => " result.color = saturate( float4( asfloat( r ), asfloat( g ), asfloat( b ), asfloat( a ) ) );",
-					OutputRange.Signed => " result.color = clamp( float4( asfloat( r ), asfloat( g ), asfloat( b ), asfloat( a ) ), -1.0, 1.0 );",
-					_ => " result.color = float4( asfloat( r ), asfloat( g ), asfloat( b ), asfloat( a ) );",
-				} );
-			text.Append( '\n' );
-		}
-
+		text.Append( "#define COLOR( index, r, g, b, a )" );
+		if ( state.IsTested )
+			text.Append( $" if ( index == 0u && FailsAlphaTest( options >> {RecordLayout.AlphaTestShift} & 7u, asfloat( a ), {ReadFloat( RecordLayout.AlphaReference )} ) ) discard;" );
+		text.Append( " if ( index == output ) result.color = LimitColor( float4( asfloat( r ), asfloat( g ), asfloat( b ), asfloat( a ) )," );
+		text.Append( $" options >> index * {RecordLayout.RangeBits}u & 3u );\n" );
 		text.Append( "#define DEPTH( value ) result.depth = value;\n" );
 		text.Append( "[shader( \"pixel\" )]\nOutput MainPs( Varyings input, bool isHostFront : SV_IsFrontFace )\n{\nOutput result;\nresult.color = 0.0;\n" );
 		if ( writesDepth )
 			text.Append( "result.depth = 0.0;\n" );
-		text.Append( state.IsPoint ? "bool isFront = true;\n" : state.IsFaceFlipped ? "bool isFront = !isHostFront;\n" : "bool isFront = isHostFront;\n" );
-		text.Append( "uint record = input.record;\nfloat4 fragment = float4( input.position.xyz, 1.0 / input.w );\n" );
-		if ( state.IsScissored )
+		text.Append( $"uint record = input.record & {RecordLayout.PlaceMask}u;\nuint output = input.record >> {RecordLayout.OutputShift};\n" );
+		text.Append( $"uint options = Heap[record + {RecordLayout.Options}];\n" );
+		text.Append( state.IsPoint ? "bool isFront = true;\n" : $"bool isFront = isHostFront != ((options >> {RecordLayout.FlipShift} & 1u) != 0u);\n" );
+		text.Append( "float4 fragment = float4( input.position.xyz, rcp( input.w ) );\n" );
+		if ( state.IsTested )
 		{
 			text.Append( $"if ( fragment.x < {ReadFloat( RecordLayout.ScissorLeft )} || fragment.y < {ReadFloat( RecordLayout.ScissorTop )}" );
 			text.Append( $" || fragment.x > {ReadFloat( RecordLayout.ScissorRight )} || fragment.y > {ReadFloat( RecordLayout.ScissorBottom )} ) discard;\n" );

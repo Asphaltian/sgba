@@ -53,6 +53,7 @@ public static class StateReader
 	private const int ViewVolumeClip = 0x64F;
 	private const int ColorMasks = 0x680;
 	private const int VertexBuffers = 0x700;
+	private const uint EnabledBuffer = 1 << 12;
 	private const int IndependentBlend = 0x780;
 	private const int LayerSizeShift = 2;
 	private const uint LinearLayout = 1 << 12;
@@ -166,8 +167,13 @@ public static class StateReader
 		{
 			bool isRead = state.Vertex.Inputs[i] != 0;
 			state.Attributes[i] = isRead ? registers[VertexAttributes + i] : 0;
-			if ( isRead && VertexFormat.TryDecode( state.Attributes[i], out VertexFormat format ) )
+			if ( !isRead || !VertexFormat.TryDecode( state.Attributes[i], out VertexFormat format ) )
+				continue;
+
+			if ( (registers[VertexBuffers + format.Buffer * 4] & EnabledBuffer) != 0 )
 				used |= 1u << format.Buffer;
+			else
+				state.Attributes[i] = VertexFormat.Disabled;
 		}
 
 		for ( int i = 0; i < PipelineState.BufferCount; i++ )
@@ -208,8 +214,7 @@ public static class StateReader
 		state.Stencil = 1u | reference << 8 | readMask << 16 | writeMask << 24;
 		uint front = ReadStencilFace( registers.AsSpan( StencilTest + StencilFailWord ) );
 		uint back = registers[StencilBack] != 0 && !state.IsPoint ? ReadStencilFace( registers.AsSpan( StencilBack + StencilFailWord ) ) : front;
-		state.StencilFront = state.IsFaceFlipped ? back : front;
-		state.StencilBack = state.IsFaceFlipped ? front : back;
+		(state.StencilFront, state.StencilBack) = IsFaceFlipped( engine, state.IsPoint ) ? (back, front) : (front, back);
 	}
 
 	public static bool HasSeparateStencilMasks( Engine3D engine )
@@ -237,39 +242,37 @@ public static class StateReader
 		state.IsPoint = isPoint;
 		state.HasProgramPointSize = isPoint && registers[ProgramPointSizeEnable] != 0 && state.Vertex.WritesPointSize;
 		state.IsPointFlipped = isPoint && (registers[PointCoordinateControl] & PointOriginTop) == 0;
-		bool isCounterClockwise = registers[CullEnable + 1] == CounterClockwise;
-		bool isFlipped = (registers[VerticalControl] & FlipFaces) == 0;
-		state.IsFaceFlipped = isCounterClockwise != isFlipped;
-		state.IsWireframe = registers[PolygonModeFront] == PolygonLine;
+		state.IsWireframe = !isPoint && registers[PolygonModeFront] == PolygonLine;
 		state.ClipDistances = (int)(registers[ClipDistanceEnable] & 0xFF & state.LastBeforePixel.ClipDistances);
 		state.Cull = CullMode.None;
-		if ( isPoint )
-		{
-			state.IsFaceFlipped = false;
-			state.IsWireframe = false;
-			return true;
-		}
-
-		if ( registers[CullEnable] == 0 )
+		if ( isPoint || registers[CullEnable] == 0 )
 			return true;
 
 		uint face = registers[CullEnable + 2];
 		if ( face == FaceBoth )
 			return false;
-		state.Cull = face == FaceFront != state.IsFaceFlipped ? CullMode.Front : CullMode.Back;
+		state.Cull = face == FaceFront != IsFaceFlipped( engine, isPoint ) ? CullMode.Front : CullMode.Back;
 		return true;
 	}
 
-	public static void ReadAlphaTest( Engine3D engine, PipelineState state )
-		=> state.AlphaTest = engine.Registers[AlphaTestEnable] != 0 ? GetComparison( engine.Registers[AlphaFunction] ) + 1 : 0;
+	public static bool IsFaceFlipped( Engine3D engine, bool isPoint )
+	{
+		bool isCounterClockwise = engine.Registers[CullEnable + 1] == CounterClockwise;
+		bool isFlipped = (engine.Registers[VerticalControl] & FlipFaces) == 0;
+		return !isPoint && isCounterClockwise != isFlipped;
+	}
 
-	public static void ReadTarget( Engine3D engine, PipelineState state, int output, in SurfaceBinding binding, int target )
+	public static int GetAlphaTest( Engine3D engine )
+	{
+		int comparison = GetComparison( engine.Registers[AlphaFunction] );
+		return engine.Registers[AlphaTestEnable] != 0 && comparison != Always ? comparison + 1 : 0;
+	}
+
+	public static void ReadTarget( Engine3D engine, PipelineState state, in SurfaceBinding binding, int target )
 	{
 		uint[] registers = engine.Registers;
 		uint mask = registers[ColorMasks + (registers[ColorMaskShared] != 0 ? 0 : target)];
-		state.Target = output;
 		state.ColorMask = mask & 1 | mask >> 3 & 2 | mask >> 6 & 4 | mask >> 9 & 8;
-		state.Range = binding.Kind.Range;
 
 		bool isIndependent = registers[BlendIndependent] != 0;
 		if ( registers[BlendEnable + (isIndependent ? target : 0)] == 0 )

@@ -21,6 +21,7 @@ public struct PlanStep
 	public bool AreLines;
 	public bool IsEncoded;
 	public Pipeline Pipeline;
+	public Pipeline Interpreter;
 	public RenderSurface Color;
 	public RenderSurface Depth;
 	public HostImage Source;
@@ -71,9 +72,8 @@ public sealed class FramePlan( int start )
 	public List<ImageCreation> Creations { get; } = new();
 	public List<HeapCopy> Copies { get; } = new();
 	public List<HostImage> Retired { get; } = new();
-	public List<Pipeline[]> Batches { get; } = new();
 
-	public bool IsEmpty => _stepCount == 0 && Copies.Count == 0 && Creations.Count == 0 && Retired.Count == 0 && Batches.Count == 0;
+	public bool IsEmpty => _stepCount == 0 && Copies.Count == 0 && Creations.Count == 0 && Retired.Count == 0;
 
 	public void Clear()
 	{
@@ -85,7 +85,6 @@ public sealed class FramePlan( int start )
 		Creations.Clear();
 		Copies.Clear();
 		Retired.Clear();
-		Batches.Clear();
 	}
 
 	public void Create( HostImage image, Action create ) => Creations.Add( new ImageCreation( image, GameTask.RunInThreadAsync( create ) ) );
@@ -107,7 +106,7 @@ public sealed class FramePlan( int start )
 			AddStep( step.Kind ) = step;
 	}
 
-	public bool HasSpace( int words ) => Count + words <= Space && ArgumentCount < ArgumentLimit;
+	public bool HasSpace( int words, int arguments = 1 ) => Count + words <= Space && ArgumentCount + arguments <= ArgumentLimit;
 
 	public int Reserve( int words )
 	{
@@ -126,6 +125,14 @@ public sealed class FramePlan( int start )
 		target[2] = firstIndex;
 		target[3] = 0;
 		target[4] = record;
+		return ArgumentCount++;
+	}
+
+	public int RepeatArguments( int first, uint flags )
+	{
+		Span<uint> target = _arguments.AsSpan( ArgumentCount * ArgumentWords, ArgumentWords );
+		_arguments.AsSpan( first * ArgumentWords, ArgumentWords ).CopyTo( target );
+		target[^1] |= flags;
 		return ArgumentCount++;
 	}
 

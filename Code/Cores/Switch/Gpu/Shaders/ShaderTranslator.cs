@@ -248,7 +248,6 @@ public sealed partial class ShaderTranslator
 		{
 			case ShaderOperation.Nop:
 			case ShaderOperation.Depbar:
-			case ShaderOperation.Membar:
 			case ShaderOperation.Votevtg:
 				return;
 			case ShaderOperation.Kil:
@@ -256,7 +255,8 @@ public sealed partial class ShaderTranslator
 				return;
 		}
 
-		bool isKnown = EmitFloat() || EmitInteger() || EmitLogic() || EmitConversion() || EmitHalf() || EmitInterface() || EmitTexture() || EmitLane() || EmitVideo() || EmitGeometry();
+		bool isKnown = EmitFloat() || EmitInteger() || EmitLogic() || EmitConversion() || EmitHalf() || EmitInterface()
+			|| EmitMemory() || EmitTexture() || EmitLane() || EmitVideo() || EmitGeometry();
 		if ( !isKnown )
 			Miss( _instruction.Operation == ShaderOperation.None ? $"0x{_instruction.Bits:X16}" : _instruction.Operation.ToString() );
 	}

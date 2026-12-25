@@ -161,7 +161,7 @@ public sealed class ShaderGraph
 			{
 				if ( !visited.Add( source.Address ) )
 					continue;
-				if ( source.WritesRegister && !EndsBlock( source ) && source.Rd == reader.Ra )
+				if ( source.Writes( reader.Ra ) && !EndsBlock( source ) )
 					return source;
 				pending.Enqueue( source.Address );
 			}

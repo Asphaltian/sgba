@@ -6,6 +6,7 @@ public readonly record struct SamplerDescriptor( uint Address, uint Filter, uint
 {
 	public const int Words = 8;
 
+	private const uint BorderMode = 3;
 	private const int CompareEnable = 1 << 9;
 	private const float NoLevels = -15f;
 	private const int LevelFraction = 8;
@@ -19,6 +20,8 @@ public readonly record struct SamplerDescriptor( uint Address, uint Filter, uint
 	public int Comparison => (Address & CompareEnable) != 0 ? (int)(Address >> 10 & 7) : 7;
 	public int FirstLevel => HasLevels ? (int)(Levels & 0xFFF) >> LevelFraction : 0;
 	public int LastLevel => HasLevels ? (int)(Levels >> 12 & 0xFFF) + LevelHalf >> LevelFraction : MaxLevel;
+	public bool HasBorder => (BorderRed | BorderGreen | BorderBlue | BorderAlpha) != 0;
+	public Color Border => new( ToFloat( BorderRed ), ToFloat( BorderGreen ), ToFloat( BorderBlue ), ToFloat( BorderAlpha ) );
 	public bool IsLinear => (Filter & 3) == 2;
 
 	private int Anisotropy => _anisotropies[Address >> 20 & 7];
@@ -34,8 +37,15 @@ public readonly record struct SamplerDescriptor( uint Address, uint Filter, uint
 		AddressModeW = GetAddress( Address >> 6 & 7 ),
 		MipLodBias = HasLevels ? LevelBias : NoLevels,
 		MaxAnisotropy = Anisotropy,
-		BorderColor = new Color( ToFloat( BorderRed ), ToFloat( BorderGreen ), ToFloat( BorderBlue ), ToFloat( BorderAlpha ) ),
 	};
+
+	public uint GetBorderAxes( int count )
+	{
+		uint axes = 0;
+		for ( int i = 0; i < count; i++ )
+			axes |= (Address >> i * 3 & 7) == BorderMode ? 1u << i : 0;
+		return axes;
+	}
 
 	private FilterMode GetFilter()
 	{
@@ -50,7 +60,7 @@ public readonly record struct SamplerDescriptor( uint Address, uint Filter, uint
 	{
 		0 => TextureAddressMode.Wrap,
 		1 => TextureAddressMode.Mirror,
-		3 => TextureAddressMode.Border,
+		BorderMode => TextureAddressMode.Border,
 		>= 5 => TextureAddressMode.MirrorOnce,
 		_ => TextureAddressMode.Clamp,
 	};

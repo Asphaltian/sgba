@@ -5,12 +5,46 @@ public sealed class ShaderProgram
 	private const ulong HashStart = 0xCBF29CE484222325;
 	private const ulong HashPrime = 0x100000001B3;
 
-	public string Vertex { get; init; }
-	public string Pixel { get; init; }
-	public string Compute { get; init; }
-	public ulong Hash { get; }
+	private const string LoopStart = "for ( ;; )";
 
-	private ShaderProgram( params ReadOnlySpan<string> texts )
+	private int _vertex;
+	private Dictionary<RenderSettings, int> _pixels;
+
+	public string Vertex { get; private set; }
+	public string Pixel { get; private set; }
+	public string Compute { get; private set; }
+	public ulong Hash { get; }
+	public bool IsCompute { get; }
+	public bool HasDiscard { get; }
+	public bool HasLoop { get; }
+	public bool IsAwaited { get; set; }
+	public bool IsInterpreter { get; init; }
+	public bool IsAlone => IsCompute || IsInterpreter;
+	public TranslatedShader Source { get; init; }
+	public Vector3Int Size { get; init; }
+	public List<Pipeline> Pipelines { get; } = new();
+	public RenderSettings[] States { get; private set; }
+	public ShaderFile File { get; private set; }
+	public ComputeShader Shader { get; private set; }
+	public bool IsReady { get; private set; }
+
+	public ShaderProgram( string vertex, string pixel )
+	{
+		Vertex = vertex;
+		Pixel = pixel;
+		HasDiscard = pixel.Contains( "discard" );
+		HasLoop = vertex.Contains( LoopStart ) || pixel.Contains( LoopStart );
+		Hash = GetHash( vertex, pixel );
+	}
+
+	public ShaderProgram( string compute )
+	{
+		Compute = compute;
+		IsCompute = true;
+		Hash = GetHash( compute );
+	}
+
+	public static ulong GetHash( params ReadOnlySpan<string> texts )
 	{
 		ulong hash = HashStart;
 		foreach ( string text in texts )
@@ -20,18 +54,29 @@ public sealed class ShaderProgram
 			hash = (hash ^ char.MaxValue) * HashPrime;
 		}
 
-		Hash = hash;
+		return hash;
 	}
 
-	public static ShaderProgram ForDraw( string vertex, string pixel ) => new( vertex, pixel ) { Vertex = vertex, Pixel = pixel };
+	public void Close() => States ??= Pipelines.SelectMany( pipeline => pipeline.Settings.GetFamily() ).Distinct().ToArray();
 
-	public static ShaderProgram ForCompute( string compute ) => new( compute ) { Compute = compute };
+	public bool Covers( RenderSettings settings ) => States is null || States.Contains( settings );
 
-	public static ulong Combine( IEnumerable<Pipeline> pipelines )
+	public void Finish( ShaderFile file, int vertex = 0, Dictionary<RenderSettings, int> pixels = null )
 	{
-		ulong hash = HashStart;
-		foreach ( Pipeline pipeline in pipelines )
-			hash = (hash ^ pipeline.Hash) * HashPrime ^ hash >> 31;
-		return hash;
+		File = file;
+		_vertex = vertex;
+		_pixels = pixels;
+		if ( IsCompute && file is not null )
+			Shader = new ComputeShader( file.Shader );
+		Vertex = Pixel = Compute = null;
+		IsReady = true;
+	}
+
+	public Material CreateMaterial( RenderSettings settings )
+	{
+		Material material = Material.FromShader( File.Shader ).CreateCopy();
+		material.SetFeature( "F_VERTEX", _vertex );
+		material.SetFeature( "F_PIXEL", _pixels[settings] );
+		return material;
 	}
 }

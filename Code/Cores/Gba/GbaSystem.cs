@@ -31,7 +31,6 @@ public static class GbaSystem
 			new InputButton( "R", "GBA_R" ),
 			new InputButton( "L", "GBA_L" ),
 		],
-		RumbleMilliseconds = 67,
 		CreateLink = () => new GbaLinkCable(),
 		StateSlotCount = GbaSerialize.SlotCount,
 		StateMagic = GbaSerialize.Magic,

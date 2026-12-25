@@ -3,34 +3,17 @@ using Sandbox.Rendering;
 
 namespace Emulotl.Switch;
 
-public sealed class PlanPlayer
+public sealed partial class PlanPlayer
 {
-	private readonly record struct Variant( Pipeline Pipeline, PipelineTarget Target );
+	private readonly record struct ShaderParts( ShaderProgram Program, uint Raster, int Samples );
 
-	private sealed class Warming( Variant variant )
-	{
-		public readonly Variant Variant = variant;
-		public int Draws;
-		public RealTimeSince Age = 0f;
-	}
-
-	private const int DrawsToStart = 3;
-	private const int StartsAtOnce = 4;
-	private const float ShortestWarming = 0.5f;
-	private const float LongestWarming = 8f;
-	private const float WarmingDecay = 0.95f;
-	private const double ProofMilliseconds = 8;
-	private const float ProofInterval = 0.1f;
 	private const int RetireDelay = 4;
 	private const int WarmingSize = 8;
-	private const int WarmingLimit = 128;
-	private const int ColdLimit = 4;
 	private const int BitmapSize = 8;
 	private const int StepsAtOnce = 256;
 	private const int FewSteps = 32;
 	private const int ManyCreations = 256;
 	private const double PlayMilliseconds = 10;
-	private const double FinishMilliseconds = 3;
 	private const double ReleaseMilliseconds = 1;
 	private const uint EmptyArgument = (Renderer.EmptyArguments + FramePlan.ArgumentWords - 1) / FramePlan.ArgumentWords;
 	private const ResourceState Readable = ResourceState.PixelShaderResource | ResourceState.NonPixelShaderResource;
@@ -38,23 +21,13 @@ public sealed class PlanPlayer
 	private readonly CommandList _list = new( "switch_frame" );
 	private readonly ComputeShader _slice = new( "shaders/switch_slice.shader" );
 	private readonly ComputeShader _words = new( "shaders/switch_words.shader" );
-	private readonly HashSet<Pipeline> _proven = new();
+	private readonly HashSet<Pipeline> _presented = new();
 	private readonly HashSet<HostImage> _images = new();
 	private readonly HashSet<HostImage> _copied = new();
 	private readonly RenderAttributes _attributes = new();
-	private readonly HashSet<Variant> _ready = new();
-	private readonly HashSet<Variant> _started = new();
-	private readonly List<Warming> _warming = new();
-	private readonly Queue<Variant> _stored = new();
-	private readonly HashSet<Variant> _cold = new();
-	private readonly Dictionary<(ImageFormat, ImageFormat, int), RenderTarget> _warmingTargets = new();
 	private readonly Dictionary<(HostImage, HostImage), RenderTarget> _targets = new();
-	private readonly List<Pipeline[]> _waiting = new();
-	private readonly HashSet<Pipeline> _needed = new();
 	private readonly HashSet<HostImage> _sources = new();
 	private readonly ShaderFiles _files = new();
-	private readonly List<ShaderBatch> _batches = new();
-	private readonly List<ShaderBatch> _retries = new();
 	private readonly Queue<(int Play, HostImage Image)> _retired = new();
 	private readonly Bitmap _bitmap = new( BitmapSize, BitmapSize );
 	private readonly Texture _output = Texture.CreateRenderTarget()
@@ -69,19 +42,19 @@ public sealed class PlanPlayer
 	private int _plays;
 	private int _nextStep;
 	private long _since;
-	private RealTimeSince _proof;
-	private float _secondsToWarm = ShortestWarming;
-	private int _proofsAtOnce = 1;
+	private long _renderTicks;
 	private bool _isImmediate;
 	private bool _hasCommands;
+	private bool _hasPresented;
 
 	public PlanQueue Queue { get; }
-	public bool IsWaiting => _needed.Count > 0 || _cold.Count > ColdLimit;
+	public bool IsWaiting => !_hasPresented && (_needed.Count > 0 || _cold.Count > 0);
 
 	public PlanPlayer( PlanQueue queue )
 	{
 		Queue = queue;
-		AddBatches( queue.StoredBatches );
+		_waiting = [.. queue.StoredBatches];
+		queue.StoredBatches.Clear();
 		_heap = new GpuBuffer<uint>( Renderer.HeapWords, GpuBuffer.UsageFlags.Structured | GpuBuffer.UsageFlags.Index | GpuBuffer.UsageFlags.IndirectDrawArguments, "switch_heap" );
 		_heap.SetData<uint>( new uint[FramePlan.ArgumentWords * 2], Renderer.EmptyArguments );
 		_attributes.Set( "Heap", _heap );
@@ -114,12 +87,17 @@ public sealed class PlanPlayer
 	public bool Play( Texture output, PlanScope scope )
 	{
 		bool isPlayed = false;
+		bool isGpuBusy = _renderTicks > PlayMilliseconds / 1000 * Stopwatch.Frequency;
+		_renderTicks = 0;
 		_files.Play = ++_plays;
 		_since = Stopwatch.GetTimestamp();
 		_files.Update();
 		FinishShaders();
+		StartShaders();
 		while ( (_files.CanPlay || scope == PlanScope.All) && Queue.TryPeek( scope, out FramePlan plan ) && (_nextStep > 0 || Prepare( plan ) || scope == PlanScope.All) )
 		{
+			if ( isPlayed && isGpuBusy && scope == PlanScope.Taken )
+				break;
 			if ( _nextStep == 0 )
 				Upload( plan );
 			if ( !TryFinish( plan, output, scope == PlanScope.All ) )
@@ -139,76 +117,31 @@ public sealed class PlanPlayer
 
 	private void Run()
 	{
+		long start = Stopwatch.GetTimestamp();
 		_list.ClearRenderTarget();
 		if ( _isImmediate )
 			_camera.RenderToBitmap( _bitmap, false );
 		else
 			_camera.RenderToTexture( _output );
+		_renderTicks += Stopwatch.GetTimestamp() - start;
 		_isImmediate = false;
 		_hasCommands = false;
 		_copied.Clear();
 		_list.Reset();
 	}
 
-	private void FinishShaders()
-	{
-		long deadline = GetDeadline( _since, FinishMilliseconds );
-		for ( int i = _batches.Count - 1; i >= 0; i-- )
-		{
-			if ( !_batches[i].TryFinish( _retries, deadline ) )
-				continue;
-
-			Expect( _batches[i].Pipelines );
-			_batches.RemoveAt( i );
-		}
-
-		_batches.AddRange( _retries );
-		_retries.Clear();
-		if ( _waiting.Count == 0 || !_batches.All( batch => batch.IsFinished ) )
-			return;
-
-		int next = _needed.Count == 0 ? 0 : Math.Max( _waiting.FindIndex( pipelines => pipelines.Any( _needed.Contains ) ), 0 );
-		_batches.Add( new ShaderBatch( _waiting[next], _files ) );
-		_waiting.RemoveAt( next );
-	}
-
-	private void Expect( ReadOnlySpan<Pipeline> pipelines )
-	{
-		foreach ( Pipeline pipeline in pipelines )
-		{
-			if ( pipeline.Compute is not null )
-				_stored.Enqueue( new Variant( pipeline, default ) );
-			if ( pipeline.Material is null )
-				continue;
-
-			foreach ( PipelineTarget target in pipeline.StoredTargets )
-				_stored.Enqueue( new Variant( pipeline, target ) );
-		}
-	}
-
-	private void AddBatches( List<Pipeline[]> batches )
-	{
-		_waiting.AddRange( batches );
-		batches.Clear();
-	}
-
 	private bool Prepare( FramePlan plan )
 	{
-		AddBatches( plan.Batches );
 		FindSources( plan );
 		FindNeeded( plan );
-		FinishShaders();
 		foreach ( ImageCreation creation in plan.Creations )
 		{
 			if ( !creation.Task.IsCompleted )
 				return false;
 		}
 
-		if ( _needed.Count > 0 )
-			return false;
-
 		FindCold( plan );
-		return _cold.Count <= ColdLimit;
+		return _needed.Count == 0 && _cold.Count == 0;
 	}
 
 	private void FindSources( FramePlan plan )
@@ -227,39 +160,29 @@ public sealed class PlanPlayer
 		}
 	}
 
-	private void FindCold( FramePlan plan )
+	private bool NeedsPipeline( in PlanStep step ) => step.Kind switch
 	{
-		_cold.Clear();
-		foreach ( ref readonly PlanStep step in plan.Steps )
-		{
-			bool isDrawn = step.Kind == PlanStepKind.Draw && step.Pipeline.Material is not null && IsKept( step );
-			bool isDispatched = step.Kind == PlanStepKind.Dispatch && step.Pipeline.Compute is not null;
-			if ( !isDrawn && !isDispatched )
-				continue;
+		PlanStepKind.Draw => IsKept( step ),
+		PlanStepKind.Dispatch => true,
+		_ => false,
+	};
 
-			Variant variant = GetVariant( step );
-			if ( !_ready.Contains( variant ) )
-				_cold.Add( variant );
-		}
+	private Pipeline Choose( in PlanStep step )
+	{
+		if ( step.Interpreter is not { } interpreter || _readyParts.Contains( GetParts( GetVariant( step, step.Pipeline ) ) ) )
+			return step.Pipeline;
+
+		bool isInterpreted = interpreter.Program.File is not null || !interpreter.Program.IsReady && step.Pipeline.Program.File is null;
+		return isInterpreted ? interpreter : step.Pipeline;
 	}
 
-	private static Variant GetVariant( in PlanStep step )
-		=> new( step.Pipeline, step.Pipeline.IsCompute
+	private static PipelineVariant GetVariant( in PlanStep step, Pipeline pipeline )
+		=> new( pipeline, pipeline.Program.IsCompute
 			? default
 			: new PipelineTarget( step.Color.Format, step.Depth?.Format ?? ImageFormat.None, step.AreLines, step.Color.Samples.HostCount ) );
 
-	private void FindNeeded( FramePlan plan )
-	{
-		_needed.Clear();
-		if ( _waiting.Count == 0 && _batches.Count == 0 )
-			return;
-
-		foreach ( ref readonly PlanStep step in plan.Steps )
-		{
-			if ( step.Pipeline is { IsReady: false } && (step.Kind != PlanStepKind.Draw || IsKept( step )) )
-				_needed.Add( step.Pipeline );
-		}
-	}
+	private static ShaderParts GetParts( in PipelineVariant variant )
+		=> new( variant.Pipeline.Program, variant.Pipeline.Settings.ShaderRaster, variant.Target.Samples );
 
 	private bool IsKept( in PlanStep step )
 		=> !step.Color.IsRedrawn || _sources.Contains( step.Color ) || step.Depth is not null && (!step.Depth.IsRedrawn || _sources.Contains( step.Depth ));
@@ -439,11 +362,11 @@ public sealed class PlanPlayer
 
 	private void Dispatch( in PlanStep step )
 	{
-		if ( step.Pipeline.Compute is not { } compute )
+		if ( step.Pipeline.Program.Shader is not { } compute )
 			return;
 
-		step.Pipeline.File.LastPlay = _plays;
-		Prove( GetVariant( step ) );
+		step.Pipeline.Program.File.LastPlay = _plays;
+		Prove( GetVariant( step, step.Pipeline ) );
 		_list.Attributes.Set( "uRecord", HeapPlace.Split( step.First ) );
 		Dispatch( compute, step.Threads );
 	}
@@ -460,142 +383,23 @@ public sealed class PlanPlayer
 
 	private void Draw( FramePlan plan, in PlanStep step, RenderTarget target )
 	{
-		if ( step.Pipeline.Material is null )
+		Pipeline pipeline = step.Kind == PlanStepKind.Draw ? Choose( step ) : step.Pipeline;
+		if ( pipeline.GetMaterial() is not { } material )
 			return;
 
-		step.Pipeline.File.LastPlay = _plays;
+		pipeline.Program.File.LastPlay = _plays;
 		_hasCommands = true;
 		if ( step.Kind == PlanStepKind.Present )
-			_isImmediate |= _proven.Add( step.Pipeline );
+		{
+			_isImmediate |= _presented.Add( pipeline );
+			_hasPresented = true;
+		}
 		else if ( IsKept( step ) )
-			Prove( GetVariant( step ) );
+			Prove( GetVariant( step, pipeline ) );
 
 		Graphics.PrimitiveType primitive = step.AreLines ? Graphics.PrimitiveType.Lines : Graphics.PrimitiveType.Triangles;
 		uint first = (uint)(plan.FirstArgument + step.First);
 		uint stride = FramePlan.ArgumentWords * sizeof( uint );
-		_list.DrawIndexedInstancedIndirect( _heap, step.Pipeline.Material, _heap, first, _attributes, primitive, (uint)step.Count, stride );
+		_list.DrawIndexedInstancedIndirect( _heap, material, _heap, first, _attributes, primitive, (uint)step.Count, stride );
 	}
-
-	private void Prove( Variant variant )
-	{
-		_isImmediate |= _ready.Add( variant );
-	}
-
-	private void Warm()
-	{
-		StartWarming();
-		if ( _proof > ProofInterval && TryProve() )
-			return;
-
-		foreach ( Warming warming in _warming )
-		{
-			if ( warming.Draws == DrawsToStart )
-				continue;
-
-			UseOnce( warming.Variant );
-			warming.Draws++;
-		}
-
-		if ( _hasCommands )
-			Run();
-	}
-
-	private bool TryProve()
-	{
-		int proofs = 0;
-		int kept = 0;
-		bool isHeldUp = _cold.Count > ColdLimit;
-		for ( int i = 0; i < _warming.Count; i++ )
-		{
-			Warming warming = _warming[i];
-			Variant variant = warming.Variant;
-			if ( _ready.Contains( variant ) )
-				continue;
-
-			bool isCold = _cold.Contains( variant );
-			if ( proofs == _proofsAtOnce || isHeldUp && !isCold || warming.Age < (isCold ? ShortestWarming : _secondsToWarm) )
-			{
-				_warming[kept++] = warming;
-				continue;
-			}
-
-			UseOnce( variant );
-			Prove( variant );
-			proofs++;
-		}
-
-		_warming.RemoveRange( kept, _warming.Count - kept );
-		if ( proofs == 0 )
-			return false;
-
-		long start = Stopwatch.GetTimestamp();
-		Run();
-		_proof = 0f;
-		bool isEarly = Stopwatch.GetElapsedTime( start ).TotalMilliseconds > ProofMilliseconds;
-		_proofsAtOnce = isEarly ? 1 : Math.Min( _proofsAtOnce * 2, WarmingLimit );
-		_secondsToWarm = isEarly ? Math.Min( _secondsToWarm * 2f, LongestWarming ) : Math.Max( _secondsToWarm * WarmingDecay, ShortestWarming );
-		return true;
-	}
-
-	private void StartWarming()
-	{
-		int starts = 0;
-		foreach ( Variant variant in _cold )
-		{
-			if ( starts < StartsAtOnce && TryStart( variant ) )
-				starts++;
-		}
-
-		while ( starts == 0 && _warming.Count < WarmingLimit && _stored.TryDequeue( out Variant variant ) )
-		{
-			if ( TryStart( variant ) )
-				starts++;
-		}
-	}
-
-	private bool TryStart( Variant variant )
-	{
-		if ( _ready.Contains( variant ) || !_started.Add( variant ) )
-			return false;
-
-		_warming.Add( new Warming( variant ) );
-		return true;
-	}
-
-	private void UseOnce( in Variant variant )
-	{
-		variant.Pipeline.File.LastWarming = _plays;
-		if ( variant.Pipeline.Compute is { } compute )
-		{
-			_list.ClearRenderTarget();
-			_list.Attributes.Set( "Heap", _heap );
-			_list.ResourceBarrierTransition( _nothing, ResourceState.IndirectArgument );
-			_list.DispatchComputeIndirect( compute, _nothing );
-			_hasCommands = true;
-			return;
-		}
-
-		Graphics.PrimitiveType primitive = variant.Target.AreLines ? Graphics.PrimitiveType.Lines : Graphics.PrimitiveType.Triangles;
-		_list.SetRenderTarget( GetWarmingTarget( variant.Target ) );
-		_list.DrawIndexedInstancedIndirect( _heap, variant.Pipeline.Material, _heap, EmptyArgument, _attributes, primitive, 1, FramePlan.ArgumentWords * sizeof( uint ) );
-		_hasCommands = true;
-	}
-
-	private RenderTarget GetWarmingTarget( in PipelineTarget kind )
-	{
-		if ( _warmingTargets.TryGetValue( (kind.Color, kind.Depth, kind.Samples), out RenderTarget target ) )
-			return target;
-
-		Texture color = CreateWarmingTexture( kind.Color, kind.Samples );
-		Texture depth = kind.Depth == ImageFormat.None ? null : CreateWarmingTexture( kind.Depth, kind.Samples );
-		return _warmingTargets[(kind.Color, kind.Depth, kind.Samples)] = RenderTarget.From( color, depth );
-	}
-
-	private static Texture CreateWarmingTexture( ImageFormat format, int samples )
-		=> Texture.CreateRenderTarget()
-			.WithSize( WarmingSize, WarmingSize )
-			.WithFormat( format )
-			.WithMSAA( SampleGrid.GetAmount( samples ) )
-			.WithUAVBinding( false )
-			.Create( $"switch_warm_{format}_{samples}" );
 }

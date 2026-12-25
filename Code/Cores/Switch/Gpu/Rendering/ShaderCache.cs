@@ -70,7 +70,7 @@ public sealed class ShaderCache
 	private static uint ReadConstant( GpuMemory memory, in BufferRange constants, int offset )
 		=> offset < (int)constants.Size ? memory.Read32( constants.Address + (ulong)offset ) : 0;
 
-	public TranslatedShader Get( GpuMemory memory, ShaderStage stage, ulong address, in BufferRange constants, int localMemory = 0 )
+	public TranslatedShader Get( GpuMemory memory, ShaderStage stage, ulong address, in BufferRange constants, ComputeMemory compute = default )
 	{
 		_entries.TryGetValue( address, out Entry first );
 		for ( Entry entry = first; entry is not null; entry = entry.Next )
@@ -97,27 +97,27 @@ public sealed class ShaderCache
 		uint[] header = new uint[ShaderHeader.Size / 4];
 		memory.ReadWords( address, header.AsSpan( 0, start / 4 ) );
 		GuestCode code = new( memory, address + (ulong)start, constants );
-		TranslatedShader shader = ShaderTranslator.Translate( stage, stage == ShaderStage.Compute ? new ShaderHeader( localMemory ) : new ShaderHeader( header ), code );
+		TranslatedShader shader = ShaderTranslator.Translate( stage, stage == ShaderStage.Compute ? new ShaderHeader( compute.Local ) : new ShaderHeader( header ), code );
 
 		int size = start + code.Size;
 		int watched = BufferCache.Watch( memory, address, (ulong)size );
 		memory.Guest.Settle( watched );
 		ulong hash = Hash( memory, address, size );
 		shader.Jumps = code.Jumps.ToArray();
-		ulong key = Mix( hash, shader.Jumps );
+		ulong key = Mix( Mix( hash, shader.Jumps ), (uint)compute.Shared );
 		if ( _byCode.TryGetValue( (stage, size, key), out TranslatedShader known ) )
 			shader = known;
 		else
-			Register( shader, size, key, memory, address, localMemory );
+			Register( shader, size, key, memory, address, compute );
 		_entries[address] = new Entry { Size = size, Hash = hash, Shader = shader, JumpOffsets = code.JumpOffsets.ToArray(), Version = watched, Changes = memory.Changes, Next = first };
 		return shader;
 	}
 
 	private static int GetStart( ShaderStage stage ) => stage == ShaderStage.Compute ? 0 : ShaderHeader.Size;
 
-	private void Register( TranslatedShader shader, int size, ulong hash, GpuMemory memory, ulong address, int localMemory )
+	private void Register( TranslatedShader shader, int size, ulong hash, GpuMemory memory, ulong address, ComputeMemory compute )
 	{
-		shader.LocalMemory = localMemory;
+		shader.Memory = compute;
 		shader.Code = new byte[size];
 		memory.Read( address, shader.Code );
 		Register( shader, hash );
@@ -129,17 +129,17 @@ public sealed class ShaderCache
 		shader.Id = _byCode.Count;
 	}
 
-	public TranslatedShader Add( ShaderStage stage, byte[] code, uint[] jumps, int localMemory )
+	public TranslatedShader Add( ShaderStage stage, byte[] code, uint[] jumps, ComputeMemory compute )
 	{
-		ShaderHeader header = stage == ShaderStage.Compute ? new ShaderHeader( localMemory ) : ReadHeader( code );
+		ShaderHeader header = stage == ShaderStage.Compute ? new ShaderHeader( compute.Local ) : ReadHeader( code );
 		TranslatedShader shader = ShaderTranslator.Translate( stage, header, new StoredCode( code, GetStart( stage ), jumps ) );
 		shader.Code = code;
 		shader.Jumps = jumps;
-		shader.LocalMemory = localMemory;
+		shader.Memory = compute;
 		ulong hash = HashStart;
 		for ( int i = 0; i < code.Length; i += 8 )
 			hash = Mix( hash, BinaryPrimitives.ReadUInt64LittleEndian( code.AsSpan( i ) ) );
-		Register( shader, Mix( hash, jumps ) );
+		Register( shader, Mix( Mix( hash, jumps ), (uint)compute.Shared ) );
 		return shader;
 	}
 

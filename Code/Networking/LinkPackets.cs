@@ -76,7 +76,7 @@ public sealed class LinkAvPacket
 	public short[] Audio { get; init; }
 	public byte[] SaveData { get; init; }
 	public byte[] Video { get; init; }
-	public float Rumble { get; init; }
+	public Vector2 Rumble { get; init; }
 
 	public byte[] Serialize()
 	{
@@ -87,7 +87,8 @@ public sealed class LinkAvPacket
 		LinkPacket.WriteSamples( writer, Audio ?? [] );
 		LinkPacket.WriteBytes( writer, SaveData );
 		LinkPacket.WriteBytes( writer, Video );
-		writer.Write( Rumble );
+		writer.Write( Rumble.x );
+		writer.Write( Rumble.y );
 		return stream.ToArray();
 	}
 
@@ -97,7 +98,7 @@ public sealed class LinkAvPacket
 		Audio = LinkPacket.ReadSamples( reader ),
 		SaveData = LinkPacket.ReadBytes( reader ),
 		Video = LinkPacket.ReadBytes( reader ),
-		Rumble = reader.ReadSingle(),
+		Rumble = new Vector2( reader.ReadSingle(), reader.ReadSingle() ),
 	};
 }
 

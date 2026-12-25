@@ -16,6 +16,7 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 		Fill,
 		GeometryBatch,
 		Jumps,
+		SharedMemory,
 	}
 
 	private readonly Dictionary<TranslatedShader, int> _shaders = new();
@@ -31,6 +32,7 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 		List<TranslatedShader> shaders = new();
 		List<Pipeline> known = new();
 		uint[] jumps = [];
+		int sharedMemory = 0;
 		try
 		{
 			using Stream stream = files.OpenRead( path );
@@ -49,10 +51,16 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 					continue;
 				}
 
+				if ( kind == RecordKind.SharedMemory )
+				{
+					sharedMemory = reader.ReadInt32();
+					continue;
+				}
+
 				if ( kind == RecordKind.Shader )
 				{
 					ShaderStage stage = (ShaderStage)reader.ReadByte();
-					shaders.Add( cache.Add( stage, reader.ReadBytes( reader.ReadInt32() ), jumps, localMemory: 0 ) );
+					shaders.Add( cache.Add( stage, reader.ReadBytes( reader.ReadInt32() ), jumps, default ) );
 					jumps = [];
 					continue;
 				}
@@ -60,9 +68,10 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 				if ( kind == RecordKind.Compute )
 				{
 					Vector3Int size = new( reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32() );
-					int localMemory = reader.ReadInt32();
-					pipelines.Get( cache.Add( ShaderStage.Compute, reader.ReadBytes( reader.ReadInt32() ), jumps, localMemory ), size );
+					ComputeMemory memory = new( reader.ReadInt32(), sharedMemory );
+					pipelines.Get( cache.Add( ShaderStage.Compute, reader.ReadBytes( reader.ReadInt32() ), jumps, memory ), size );
 					jumps = [];
+					sharedMemory = 0;
 					pipelines.KeepBatch();
 					continue;
 				}
@@ -117,17 +126,18 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 		return index < 0 ? null : shaders[index];
 	}
 
-	public void Write( List<Pipeline[]> batches )
+	public void Write( List<ShaderProgram[]> batches )
 	{
 		using MemoryStream stream = new();
 		using BinaryWriter writer = new( stream );
 		writer.Write( Version );
-		foreach ( Pipeline[] batch in batches )
+		foreach ( ShaderProgram[] batch in batches )
 		{
-			Add( writer, batch );
-			foreach ( Pipeline pipeline in batch.Where( pipeline => pipeline.IsStored ) )
+			Pipeline[] pipelines = batch.SelectMany( program => program.Pipelines ).ToArray();
+			Add( writer, pipelines );
+			foreach ( Pipeline pipeline in pipelines.Where( pipeline => pipeline.IsStored ) )
 			{
-				foreach ( PipelineTarget target in pipeline.StoredTargets )
+				foreach ( PipelineTarget target in pipeline.Targets )
 					Add( writer, pipeline, target );
 			}
 		}
@@ -138,6 +148,9 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 
 	public void Add( Pipeline[] pipelines )
 	{
+		if ( pipelines.Length == 0 )
+			return;
+
 		using Stream stream = files.OpenForWriting( path, _hasFile ? FileMode.Append : FileMode.Create );
 		using BinaryWriter writer = new( stream );
 		if ( !_hasFile )
@@ -148,15 +161,11 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 
 	private void Add( BinaryWriter writer, Pipeline[] pipelines )
 	{
-		if ( pipelines[0].Shader is not null )
-		{
-			AddCompute( writer, pipelines[0] );
-			return;
-		}
-
 		foreach ( Pipeline pipeline in pipelines )
 		{
-			if ( pipeline.Fill is { } fill )
+			if ( pipeline.Program.IsCompute )
+				AddCompute( writer, pipeline.Program );
+			else if ( pipeline.Fill is { } fill )
 				AddFill( writer, pipeline, fill );
 		}
 
@@ -189,12 +198,16 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 
 	private int GetIndex( TranslatedShader shader ) => shader is null ? -1 : _shaders[shader];
 
-	public void Add( List<(Pipeline Pipeline, PipelineTarget Target)> targets )
+	public void Add( List<PipelineVariant> variants )
 	{
 		using Stream stream = files.OpenForWriting( path, FileMode.Append );
 		using BinaryWriter writer = new( stream );
-		foreach ( (Pipeline pipeline, PipelineTarget target) in targets )
-			Add( writer, pipeline, target );
+		Add( writer, variants.Select( variant => variant.Pipeline ).Where( pipeline => pipeline.Fill is not null && !_pipelines.ContainsKey( pipeline ) ).Distinct().ToArray() );
+		foreach ( (Pipeline pipeline, PipelineTarget target) in variants )
+		{
+			if ( pipeline.IsStored )
+				Add( writer, pipeline, target );
+		}
 	}
 
 	private void Add( BinaryWriter writer, Pipeline pipeline, PipelineTarget target )
@@ -218,16 +231,22 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 		_pipelines[pipeline] = _pipelineCount++;
 	}
 
-	private static void AddCompute( BinaryWriter writer, Pipeline pipeline )
+	private static void AddCompute( BinaryWriter writer, ShaderProgram program )
 	{
-		AddJumps( writer, pipeline.Shader );
+		AddJumps( writer, program.Source );
+		if ( program.Source.Memory.Shared > 0 )
+		{
+			writer.Write( (byte)RecordKind.SharedMemory );
+			writer.Write( program.Source.Memory.Shared );
+		}
+
 		writer.Write( (byte)RecordKind.Compute );
-		writer.Write( pipeline.Size.x );
-		writer.Write( pipeline.Size.y );
-		writer.Write( pipeline.Size.z );
-		writer.Write( pipeline.Shader.LocalMemory );
-		writer.Write( pipeline.Shader.Code.Length );
-		writer.Write( pipeline.Shader.Code );
+		writer.Write( program.Size.x );
+		writer.Write( program.Size.y );
+		writer.Write( program.Size.z );
+		writer.Write( program.Source.Memory.Local );
+		writer.Write( program.Source.Code.Length );
+		writer.Write( program.Source.Code );
 	}
 
 	private static void AddJumps( BinaryWriter writer, TranslatedShader shader )

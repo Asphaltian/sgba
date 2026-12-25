@@ -1,6 +1,21 @@
 namespace Emulotl.Switch;
 
-public readonly record struct FillState( uint ColorMask, bool HasDepth, uint StencilMask, uint StencilValue );
+public readonly record struct FillState( uint ColorMask, bool HasDepth, uint StencilMask, uint StencilValue )
+{
+	private const uint DepthWrite = 0x73;
+	private const uint ReplaceAlways = 0x7222;
+	private const uint FullReadMask = 0xFF << 16;
+
+	public RenderSettings Settings => new()
+	{
+		Raster = RenderSettings.DepthClampBit,
+		ColorMask = ColorMask,
+		Depth = HasDepth ? DepthWrite : 0,
+		Stencil = StencilMask == 0 ? 0 : 1u | StencilValue << 8 | FullReadMask | StencilMask << 24,
+		StencilFront = StencilMask == 0 ? 0 : ReplaceAlways,
+		StencilBack = StencilMask == 0 ? 0 : ReplaceAlways,
+	};
+}
 
 public static class FillSource
 {
@@ -82,10 +97,6 @@ public static class FillSource
 		""";
 
 	private static string BuildPicturePixel( string result ) => $$"""
-		RenderState( CullMode, NONE );
-		RenderState( DepthEnable, false );
-		RenderState( DepthWriteEnable, false );
-		RenderState( BlendEnable, false );
 		[shader( "pixel" )]
 		float4 MainPs( Varyings input ) : SV_Target0
 		{
@@ -97,44 +108,35 @@ public static class FillSource
 
 		""";
 
-	public static ShaderProgram Picture { get; } = BuildPicture( "unit.x * 2.0 - 1.0, 1.0 - unit.y * 2.0", "float4( color.xyz, 1.0 )" );
+	private const string FillPixel = """
+		[shader( "pixel" )]
+		float4 MainPs( Varyings input ) : SV_Target0
+		{
+			return input.color;
+		}
 
-	public static ShaderProgram Copy { get; } = BuildPicture(
+		""";
+
+	public static IEnumerable<FillState> CommonFills { get; } =
+	[
+		.. Enumerable.Range( 1, (int)RenderSettings.AllChannels ).Select( mask => new FillState( (uint)mask, false, 0, 0 ) ),
+		new FillState( 0, true, 0, 0 ),
+		new FillState( 0, false, 0xFF, 0 ),
+		new FillState( 0, true, 0xFF, 0 ),
+		new FillState( RenderSettings.AllChannels, true, 0, 0 ),
+		new FillState( RenderSettings.AllChannels, true, 0xFF, 0 ),
+	];
+
+	public static RenderSettings PictureSettings { get; } = new() { ColorMask = RenderSettings.AllChannels };
+
+	public static ShaderProgram BuildFill() => new( FillVaryings + _fillVertex, FillVaryings + FillPixel );
+
+	public static ShaderProgram BuildPicture() => BuildPicture( "unit.x * 2.0 - 1.0, 1.0 - unit.y * 2.0", "float4( color.xyz, 1.0 )" );
+
+	public static ShaderProgram BuildCopy() => BuildPicture(
 		$"lerp( asfloat( uint2( Heap[record + {TargetLeft}], Heap[record + {TargetTop}] ) ), asfloat( uint2( Heap[record + {TargetRight}], Heap[record + {TargetBottom}] ) ), unit )",
 		$"clamp( color, asfloat( Heap[input.record + {Minimum}] ), asfloat( Heap[input.record + {Maximum}] ) )" );
 
 	private static ShaderProgram BuildPicture( string position, string result )
-		=> ShaderProgram.ForDraw( PictureVaryings + BuildPictureVertex( position ), PictureVaryings + BuildPicturePixel( result ) );
-
-	public static ShaderProgram BuildFill( FillState state )
-	{
-		string mask = string.Concat( Enumerable.Range( 0, 4 ).Where( i => (state.ColorMask >> i & 1) != 0 ).Select( i => "RGBA"[i] ) );
-		string pixel = $$"""
-			RenderState( CullMode, NONE );
-			RenderState( DepthClipEnable, false );
-			RenderState( DepthEnable, {{(state.HasDepth ? "true" : "false")}} );
-			RenderState( DepthWriteEnable, {{(state.HasDepth ? "true" : "false")}} );
-			RenderState( DepthFunc, ALWAYS );
-			RenderState( StencilEnable, {{(state.StencilMask != 0 ? "true" : "false")}} );
-			RenderState( StencilRef, {{state.StencilValue}} );
-			RenderState( StencilReadMask, 255 );
-			RenderState( StencilWriteMask, {{state.StencilMask}} );
-			RenderState( StencilFailOp, REPLACE );
-			RenderState( StencilDepthFailOp, REPLACE );
-			RenderState( StencilPassOp, REPLACE );
-			RenderState( StencilFunc, ALWAYS );
-			RenderState( BackStencilFailOp, REPLACE );
-			RenderState( BackStencilDepthFailOp, REPLACE );
-			RenderState( BackStencilPassOp, REPLACE );
-			RenderState( BackStencilFunc, ALWAYS );
-			RenderState( BlendEnable, false );
-			RenderState( ColorWriteEnable0, {{(mask.Length > 0 ? mask : "false")}} );
-			[shader( "pixel" )]
-			float4 MainPs( Varyings input ) : SV_Target0
-			{
-				return input.color;
-			}
-			""";
-		return ShaderProgram.ForDraw( FillVaryings + _fillVertex, FillVaryings + pixel );
-	}
+		=> new( PictureVaryings + BuildPictureVertex( position ), PictureVaryings + BuildPicturePixel( result ) );
 }

@@ -26,7 +26,7 @@ public sealed partial class NDS : IEmulatorCore
 	public MainThreadQueue MainThread { get; } = new();
 
 	public bool Running { get; private set; }
-	public float Rumble { get; private set; }
+	public Vector2 Rumble { get; private set; }
 
 	public NDS()
 	{
@@ -123,7 +123,7 @@ public sealed partial class NDS : IEmulatorCore
 				RunAwake();
 		}
 
-		Rumble = GBACartSlot.Cart is CartRumblePak pak && pak.TakeMovement() ? 1f : 0f;
+		Rumble = GBACartSlot.Cart is CartRumblePak pak && pak.TakeMovement() ? Vector2.One : default;
 	}
 
 	private void RunSleep( long frametarget )

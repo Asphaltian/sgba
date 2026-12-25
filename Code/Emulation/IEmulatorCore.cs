@@ -33,7 +33,7 @@ public interface IEmulatorCore
 
 	void SetMotion( MotionState motion ) { }
 
-	float Rumble => 0f;
+	Vector2 Rumble => default;
 
 	bool HasExited => false;
 

@@ -1,17 +1,10 @@
-using System.Buffers.Binary;
-
 namespace Emulotl.Switch;
 
 public sealed class InputService( SwitchConsole console ) : Service
 {
-	private const int VibrationSize = 16;
-	private const float LowFrequency = 160f;
-	private const float HighFrequency = 320f;
-
 	private ulong _holdType;
 	private ulong _handheldActivation;
 	private ulong _communicationMode;
-	private bool _isVibrationPermitted = true;
 	private bool _isMotionUnaltered;
 
 	public override uint Handle( IpcCall call )
@@ -125,27 +118,24 @@ public sealed class InputService( SwitchConsole console ) : Service
 				call.Write( (call.ReadUInt32() >> 16 & 0xFF) + 1 );
 				return 0;
 			case 201:
-				call.ReadUInt32();
-				SetRumble( call.ReadData( VibrationSize, 4 ), 0f );
+				console.Input.Vibrate( call.ReadUInt32(), VibrationValue.Read( call.ReadData( VibrationValue.Size, 4 ) ) );
 				return 0;
 			case 202:
-				call.Write( 0f );
-				call.Write( LowFrequency );
-				call.Write( 0f );
-				call.Write( HighFrequency );
+				VibrationValue value = console.Input.GetVibration( call.ReadUInt32() );
+				call.Write( value.LowAmplitude );
+				call.Write( value.LowFrequency );
+				call.Write( value.HighAmplitude );
+				call.Write( value.HighFrequency );
 				return 0;
 			case 203:
 				return Open( call, new VibrationDevices() );
 			case 204:
-				_isVibrationPermitted = call.ReadBool();
+				console.Input.IsVibrationPermitted = call.ReadBool();
 				return 0;
 			case 205:
-				return Reply( call, _isVibrationPermitted );
+				return Reply( call, console.Input.IsVibrationPermitted );
 			case 206:
-				ReadOnlySpan<byte> values = call.View( call.Sent( 1 ) );
-				float strength = 0f;
-				for ( int i = 0; i + VibrationSize <= values.Length; i += VibrationSize )
-					strength = SetRumble( values[i..], strength );
+				Vibrate( call, call.Sent( 0 ), call.View( call.Sent( 1 ) ) );
 				return 0;
 			case 208:
 				return Reply( call, 0ul );
@@ -176,13 +166,11 @@ public sealed class InputService( SwitchConsole console ) : Service
 		}
 	}
 
-	private float SetRumble( ReadOnlySpan<byte> value, float strength )
+	private void Vibrate( IpcCall call, IpcBuffer devices, ReadOnlySpan<byte> values )
 	{
-		float low = BinaryPrimitives.ReadSingleLittleEndian( value );
-		float high = BinaryPrimitives.ReadSingleLittleEndian( value[8..] );
-		strength = Math.Max( strength, Math.Clamp( Math.Max( low, high ), 0f, 1f ) );
-		console.Input.Rumble = _isVibrationPermitted ? strength : 0f;
-		return strength;
+		int count = Math.Min( (int)devices.Size / sizeof( uint ), values.Length / VibrationValue.Size );
+		for ( int i = 0; i < count; i++ )
+			console.Input.Vibrate( call.Memory.Read32( devices.Address + (ulong)(i * sizeof( uint )) ), VibrationValue.Read( values[(i * VibrationValue.Size)..] ) );
 	}
 }
 

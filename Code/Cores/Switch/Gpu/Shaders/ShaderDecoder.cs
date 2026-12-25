@@ -35,6 +35,7 @@ public static class ShaderDecoder
 		One( ShaderOperation.Ald, "1110111111011" );
 		One( ShaderOperation.Ast, "1110111111110" );
 		One( ShaderOperation.Atom, "11101101" );
+		One( ShaderOperation.Atoms, "11101100" );
 		One( ShaderOperation.Bar, "1111000010101" );
 		Three( ShaderOperation.Bfe, "0101110000000", "0011100x00000", "0100110000000" );
 		Four( ShaderOperation.Bfi, "0101101111110", "0011011x11110", "0100101111110", "0101001111110" );

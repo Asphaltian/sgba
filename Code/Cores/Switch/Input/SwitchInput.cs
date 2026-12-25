@@ -26,6 +26,8 @@ public sealed class SwitchInput
 	private const uint IsConnected = 1;
 	private const uint IsWired = 2;
 	private const uint TouchDiameter = 10;
+	private const float MainShare = 0.85f;
+	private const float OtherShare = 0.15f;
 
 	[SkipHotload]
 	private static int[] _padStates = [40, 1736, 2584, 3432, 4280];
@@ -35,6 +37,7 @@ public sealed class SwitchInput
 	private long _touchSample;
 	private bool _isPadActive;
 	private bool _isTouchActive;
+	private readonly VibrationValue[] _vibrations = [VibrationValue.Still, VibrationValue.Still];
 
 	public SharedMemory Shared { get; }
 	public KernelEvent StyleChanged { get; }
@@ -46,7 +49,8 @@ public sealed class SwitchInput
 	public bool IsTouched { get; set; }
 	public int TouchX { get; set; }
 	public int TouchY { get; set; }
-	public float Rumble { get; set; }
+	public bool IsVibrationPermitted { get; set; } = true;
+	public Vector2 Rumble => IsVibrationPermitted ? new( MixLow( _vibrations[1] ), MixHigh( _vibrations[0] ) ) : default;
 
 	public uint SupportedStyles
 	{
@@ -76,6 +80,16 @@ public sealed class SwitchInput
 	private Span<byte> Memory => _kernel.Memory.GetPages( Shared.Offset, SharedSize );
 
 	private Span<byte> HandheldPad => Memory.Slice( PadOffset + HandheldIndex * PadSize, PadSize );
+
+	public VibrationValue GetVibration( uint device ) => _vibrations[GetSide( device )];
+
+	public void Vibrate( uint device, VibrationValue value ) => _vibrations[GetSide( device )] = value;
+
+	private static uint GetSide( uint device ) => device >> 16 & 1;
+
+	private static float MixLow( VibrationValue value ) => Math.Min( value.LowAmplitude * MainShare + value.HighAmplitude * OtherShare, 1f );
+
+	private static float MixHigh( VibrationValue value ) => Math.Min( value.LowAmplitude * OtherShare + value.HighAmplitude * MainShare, 1f );
 
 	private void PreparePads( int offset )
 	{

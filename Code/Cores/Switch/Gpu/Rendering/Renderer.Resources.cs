@@ -17,6 +17,8 @@ public sealed partial class Renderer
 	private const int ComparisonShift = 24;
 	private const int SamplesShift = 29;
 	private const uint LinearFlag = 1 << 27;
+	private const uint FixedFlag = 1u << 31;
+	private const int BorderWords = 5;
 	private const int StorageLimit = FramePlan.Space - SplitWords << 2;
 
 	private void WriteStage( uint[] registers, GpuMemory memory, TranslatedShader shader, ReadOnlySpan<BufferRange> ranges, StageLayout layout, int record, bool hasSharedIndices )
@@ -83,23 +85,58 @@ public sealed partial class Renderer
 
 		HostImage image = _textures.Get( _plan, memory, texture, binding.Shape, _targetCount > 0 ? _targets[0] : null );
 		uint order = texture.Order;
-		uint state = (uint)sampler.Comparison << ComparisonShift | (sampler.IsLinear ? LinearFlag : 0);
+		uint state = (uint)sampler.Comparison << ComparisonShift | (sampler.IsLinear ? LinearFlag : 0) | (texture.IsFloat ? 0 : FixedFlag);
 		bool isEncoded = texture.IsEncoded;
 		if ( _textures.Copies.Count > 0 )
 			AddSteps( _textures.Copies );
 		if ( image is RenderSurface surface )
 			image = Sample( surface );
+		Color border = sampler.Border;
 		if ( image.Kind.IsReversed )
+		{
 			order = Exchange( order, RedChannel, BlueChannel );
+			border = new Color( border.b, border.g, border.r, border.a );
+		}
+
 		if ( texture.HasDepthInGreen )
 			order = Exchange( order, RedChannel, GreenChannel );
 		if ( image.Kind.IsLinearized && !isEncoded )
+		{
 			state |= FillSource.EncodeFlag;
+			border = new Color( Decode( border.r ), Decode( border.g ), Decode( border.b ), border.a );
+		}
+
 		isEncoded &= !image.Kind.IsLinearized;
 
 		_plan.Words[at + 1] = state | order << OrderShift | (uint)texture.Samples.CountBits << SamplesShift;
+		_plan.Words[at + 2] = sampler.HasBorder ? WriteBorder( sampler.GetBorderAxes( CountAxes( binding.Shape ) ), border ) : 0;
 		_plan.Images.Add( new ImagePatch( at, image, isEncoded ) );
 		_plan.Samplers.Add( new SamplerPatch( at + 1, _textures.GetSampler( sampler ) ) );
+	}
+
+	private static float Decode( float value ) => value <= 0.04045f ? value / 12.92f : MathF.Pow( (value + 0.055f) / 1.055f, 2.4f );
+
+	private static int CountAxes( TextureShape shape ) => shape switch
+	{
+		TextureShape.Line or TextureShape.LineArray => 1,
+		TextureShape.Plane or TextureShape.PlaneArray => 2,
+		TextureShape.Volume or TextureShape.VolumeArray => 3,
+		_ => 0,
+	};
+
+	private uint WriteBorder( uint axes, Color color )
+	{
+		if ( axes == 0 || !_plan.HasSpace( BorderWords ) )
+			return 0;
+
+		int at = _plan.Reserve( BorderWords );
+		Span<uint> words = _plan.Words.AsSpan( at, BorderWords );
+		words[0] = axes;
+		words[1] = ToBits( color.r );
+		words[2] = ToBits( color.g );
+		words[3] = ToBits( color.b );
+		words[4] = ToBits( color.a );
+		return (uint)(_plan.Start + at);
 	}
 
 	private void AddSteps( List<PlanStep> steps )
@@ -243,7 +280,7 @@ public sealed partial class Renderer
 
 		IndexRange indices = _buffers.GetSequence( _plan, Primitive.Triangles, Corners );
 		int argument = _plan.AddArguments( Corners, 1, (uint)indices.First, (uint)(_plan.Start + record) );
-		AddDraw( kind, pipeline, color, depth, argument, 1 );
+		AddDraw( kind, new PassPipeline( pipeline ), color, depth, argument, 1 );
 	}
 
 	public bool TryPresent( GuestMemory memory, ulong address, in PictureArea area )
@@ -266,7 +303,7 @@ public sealed partial class Renderer
 
 		int record = _plan.Reserve( FillSource.PictureWords );
 		WritePicture( record, surface, new CopyArea( left, top, right, bottom ), IdentityOrder << OrderShift | (surface.Kind.IsLinearized ? FillSource.EncodeFlag : 0), false, true );
-		AddRectangle( PlanStepKind.Present, _pipelines.Get( FillSource.Picture ), record, null, null );
+		AddRectangle( PlanStepKind.Present, _pipelines.Picture, record, null, null );
 		return true;
 	}
 }

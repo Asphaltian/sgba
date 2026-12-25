@@ -47,7 +47,6 @@ public static class SwitchSystem
 			new InputStick( InputAnalog.RightStickX, InputAnalog.RightStickY, "Switch_RightStickUp", "Switch_RightStickDown", "Switch_RightStickLeft", "Switch_RightStickRight" ),
 		],
 		HasTouchscreen = true,
-		RumbleMilliseconds = 16,
 		ReadGameCode = _ => null,
 		ReadAssets = ReadAssets,
 		CreateCore = () => new SwitchCore(),

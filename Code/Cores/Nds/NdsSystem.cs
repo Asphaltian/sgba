@@ -39,7 +39,6 @@ public static class NdsSystem
 			new InputButton( "Y", "Nds_Y" ),
 		],
 		HasTouchscreen = true,
-		RumbleMilliseconds = 16,
 		CreateLink = () => new NdsLocalWireless(),
 		StateSlotCount = NDS.StateSlotCount,
 		StateMagic = NDS.StateMagic,

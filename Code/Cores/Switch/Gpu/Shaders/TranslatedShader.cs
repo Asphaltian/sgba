@@ -10,7 +10,7 @@ public sealed class TranslatedShader
 	public ShaderStage Stage { get; init; }
 	public byte[] Code { get; set; }
 	public uint[] Jumps { get; set; } = [];
-	public int LocalMemory { get; set; }
+	public ComputeMemory Memory { get; set; }
 	public string Declarations { get; set; }
 	public string Body { get; set; }
 	public int[] UniformSizes { get; } = new int[UniformSlots];
@@ -21,6 +21,7 @@ public sealed class TranslatedShader
 	public HashSet<int> FixedLevels { get; } = new();
 	public List<int> Storages { get; } = new();
 	public HashSet<int> WrittenStorages { get; } = new();
+	public bool UsesSharedMemory { get; set; }
 	public int StripTriangles { get; set; }
 	public byte ClipDistances { get; set; }
 	public bool WritesPointSize { get; set; }

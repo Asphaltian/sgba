@@ -11,6 +11,9 @@ public sealed partial class ShaderTranslator
 			case ShaderOperation.Vmad:
 				EmitVideoMultiply();
 				return true;
+			case ShaderOperation.Vmnmx:
+				EmitVideoLimit();
+				return true;
 			case ShaderOperation.Vsetp:
 				EmitVideoComparison();
 				return true;
@@ -65,6 +68,49 @@ public sealed partial class ShaderTranslator
 		string product = $"{Extract( Register( op.Ra ), FirstPart )} * {VideoSecond()}";
 		string addend = Negate( Register( op.Rc ), mode == NegatedAddend );
 		Write( op.Rd, $"{Negate( $"({product})", mode == NegatedProduct )} + {addend}{(mode == Rounded ? " + 1u" : "")}" );
+	}
+
+	private void EmitVideoLimit()
+	{
+		const int SaturateBit = 55;
+		const int MaximumBit = 56;
+
+		ShaderInstruction op = _instruction;
+		bool isMaximum = op.Has( MaximumBit );
+		bool isTargetSigned = op.Has( 54 );
+		bool isFirstSigned = (FirstPart & SignedPart) != 0;
+		bool isSecondSigned = (SecondPart & SignedPart) != 0;
+		bool isSigned = isFirstSigned && isSecondSigned || isFirstSigned != isSecondSigned && !isMaximum;
+		string first = Temporary( "uint", Extract( Register( op.Ra ), FirstPart ) );
+		string second = Temporary( "uint", VideoSecond() );
+		string value = Limit( first, second, isMaximum, isSigned );
+		if ( isFirstSigned != isSecondSigned )
+		{
+			(string signed, string unsigned) = isFirstSigned ? (first, second) : (second, first);
+			value = isMaximum ? $"(int({signed}) < 0 ? {unsigned} : {value})" : $"(int({unsigned}) < 0 ? {signed} : {value})";
+		}
+
+		if ( op.Has( SaturateBit ) && isTargetSigned != isSigned )
+			value = isSigned ? Limit( value, "0u", true, true ) : Limit( value, "0x7FFFFFFFu", false, false );
+
+		string third = Register( op.Rc );
+		Write( op.Rd, op.Field( 51, 3 ) switch
+		{
+			0 => $"Insert( {third}, {value}, 16u, 16u )",
+			1 => $"Insert( {third}, {value}, 0u, 16u )",
+			2 => $"Insert( {third}, {value}, 0u, 8u )",
+			3 => $"Insert( {third}, {value}, 16u, 8u )",
+			4 => $"{value} + {third}",
+			5 => Limit( value, third, false, isTargetSigned ),
+			6 => Limit( value, third, true, isTargetSigned ),
+			_ => value,
+		} );
+	}
+
+	private static string Limit( string first, string second, bool isMaximum, bool isSigned )
+	{
+		string function = isMaximum ? "max" : "min";
+		return isSigned ? $"uint({function}( int({first}), int({second}) ))" : $"{function}( {first}, {second} )";
 	}
 
 	private void EmitVideoComparison()

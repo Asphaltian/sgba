@@ -2,7 +2,7 @@ namespace Emulotl.Switch;
 
 public sealed class StageLayout
 {
-	public const int TextureSize = 2;
+	public const int TextureSize = 3;
 	public const int StorageSize = 2;
 
 	public int[] Uniforms { get; } = new int[TranslatedShader.UniformSlots];

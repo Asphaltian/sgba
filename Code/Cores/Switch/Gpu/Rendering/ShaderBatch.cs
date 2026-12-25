@@ -1,117 +1,73 @@
-using System.Diagnostics;
-using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace Emulotl.Switch;
 
 public sealed class ShaderBatch
 {
-	public const int Limit = 32;
+	public const int Limit = 8;
 
 	private const string FileName = "batch.shader";
 
-	private readonly Pipeline[] _pipelines;
-	private readonly Dictionary<string, int> _vertices = new();
-	private readonly Dictionary<string, int> _pixels = new();
+	private readonly ProgramBatch _batch;
 	private readonly ShaderFiles _files;
-	private readonly Task<ShaderFile> _compilation;
-	private int _finished;
+	private readonly StageList _stages;
+	private readonly Task<Shader> _compilation;
 
-	public ShaderBatch( Pipeline[] pipelines, ShaderFiles files, CancellationToken token = default )
+	public ShaderBatch( ProgramBatch batch, ShaderFiles files )
 	{
+		_batch = batch;
 		_files = files;
-		_pipelines = pipelines;
-		foreach ( Pipeline pipeline in pipelines.Where( pipeline => !pipeline.IsCompute ) )
-		{
-			_vertices.TryAdd( pipeline.Program.Vertex, _vertices.Count );
-			_pixels.TryAdd( pipeline.Program.Pixel, _pixels.Count );
-		}
-
-		_compilation = Compile( token );
+		_stages = batch.Programs[0].IsCompute ? null : new StageList( batch.Programs );
+		_compilation = Compile( batch.Programs[0].Compute );
 	}
 
-	public ReadOnlySpan<Pipeline> Pipelines => _pipelines;
+	public PipelineVariant[] Variants => _batch.Variants;
 	public bool IsFinished => _compilation.IsCompleted;
-	public bool IsCompiled => _compilation.IsCompletedSuccessfully && _compilation.Result is not null;
+	public bool IsCompiled => _compilation.IsCompletedSuccessfully && _compilation.Result is { IsValid: true };
 
-	public bool TryFinish( List<ShaderBatch> retries, long deadline )
+	public void Finish( List<ShaderBatch> retries )
 	{
-		if ( !IsFinished )
-			return false;
-
+		ShaderProgram[] programs = _batch.Programs;
 		if ( IsCompiled )
 		{
-			ShaderFile file = _compilation.Result;
-			while ( _finished < _pipelines.Length && Stopwatch.GetTimestamp() < deadline )
+			ShaderFile file = new( _compilation.Result );
+			_files.Add( file );
+			foreach ( ShaderProgram program in programs )
 			{
-				Pipeline pipeline = _pipelines[_finished++];
-				if ( pipeline.IsCompute )
-					pipeline.Finish( file, null, new ComputeShader( file.Shader ) );
+				if ( program.IsCompute )
+					program.Finish( file );
 				else
-					pipeline.Finish( file, CreateMaterial( file.Shader, pipeline.Program ), null );
+					program.Finish( file, _stages.Vertices[program.Vertex], _stages.Pixels[program.Pixel] );
 			}
 
-			return _finished == _pipelines.Length;
+			return;
 		}
 
-		if ( _pipelines.Length > 1 )
+		if ( programs.Length > 1 )
 		{
-			int half = _pipelines.Length / 2;
-			retries.Add( new ShaderBatch( _pipelines[..half], _files ) );
-			retries.Add( new ShaderBatch( _pipelines[half..], _files ) );
-			return true;
+			int half = programs.Length / 2;
+			retries.Add( new ShaderBatch( _batch.Take( ..half ), _files ) );
+			retries.Add( new ShaderBatch( _batch.Take( half.. ), _files ) );
+			return;
 		}
 
-		_pipelines[0].Finish( null, null, null );
+		programs[0].Finish( null );
 		EmuLog.Write( LogCategory.Video, LogLevel.Error, $"Shader failed to compile: {_compilation.Exception?.InnerException?.Message}" );
-		return true;
 	}
 
-	private Material CreateMaterial( Shader shader, ShaderProgram program )
+	private async Task<Shader> Compile( string compute )
 	{
-		Material material = Material.FromShader( shader ).CreateCopy();
-		material.SetFeature( "F_VERTEX", _vertices[program.Vertex] );
-		material.SetFeature( "F_PIXEL", _pixels[program.Pixel] );
-		return material;
+		(BaseFileSystem files, string path) = await GameTask.RunInThreadAsync( () => WriteFile( compute ) );
+		return await Shader.CompileFileAsync( files, path );
 	}
 
-	private async Task<ShaderFile> Compile( CancellationToken token )
+	private (BaseFileSystem Files, string Path) WriteFile( string compute )
 	{
-		string folder = $"switch_{ShaderProgram.Combine( _pipelines ):x16}";
-		BaseFileSystem files = await GameTask.RunInThreadAsync( () => WriteFile( folder ) );
-		Shader shader = await Shader.CompileFileAsync( files, $"{folder}/{FileName}", token );
-		if ( shader is not { IsValid: true } )
-			return null;
-
-		ShaderFile file = new( shader );
-		_files?.Add( file );
-		return file;
-	}
-
-	private BaseFileSystem WriteFile( string folder )
-	{
+		string text = compute is null ? _stages.Write() : ShaderLibrary.ComputeHeader + ShaderLibrary.Complete( compute );
+		string folder = $"switch_{ShaderProgram.GetHash( text ):x16}";
 		BaseFileSystem files = FileSystem.CreateMemoryFileSystem();
 		files.CreateDirectory( folder );
-		files.WriteAllText( $"{folder}/{FileName}", _pipelines[0].Program.Compute is { } compute ? ShaderLibrary.ComputeHeader + ShaderLibrary.Complete( compute ) : WriteStages() );
-		return files;
-	}
-
-	private string WriteStages()
-	{
-		StringBuilder text = new( ShaderLibrary.DrawHeader );
-		text.Append( $"\nFeature( F_VERTEX, 0..{_vertices.Count - 1}, \"Program\" );\nFeature( F_PIXEL, 0..{_pixels.Count - 1}, \"Program\" );\n" );
-		AddStage( text, 1, "VERTEX", _vertices );
-		AddStage( text, 2, "PIXEL", _pixels );
-		return text.ToString();
-	}
-
-	private static void AddStage( StringBuilder text, int stage, string name, Dictionary<string, int> programs )
-	{
-		text.Append( $"#if PROGRAM == {stage}\nStaticCombo( S_{name}, F_{name}, Sys( ALL ) );\n" );
-		foreach ( (string program, int i) in programs )
-			text.Append( $"#if S_{name} == {i}\n{ShaderLibrary.Complete( program )}\n#endif\n" );
-
-		text.Append( "#endif\n" );
+		files.WriteAllText( $"{folder}/{FileName}", text );
+		return (files, $"{folder}/{FileName}");
 	}
 }

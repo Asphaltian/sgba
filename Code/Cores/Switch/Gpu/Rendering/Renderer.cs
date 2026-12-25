@@ -35,6 +35,8 @@ public sealed partial class Renderer : IGpuRenderer
 		public readonly bool AreLines = areLines;
 	}
 
+	private readonly record struct PassPipeline( Pipeline Pipeline, Pipeline Interpreter = null );
+
 	private readonly HeapAllocator _allocator = new( EmptyArguments + EmptyWords, HeapWords - EmptyArguments - EmptyWords );
 	private readonly BufferCache _buffers;
 	private readonly SurfaceCache _surfaces = new();
@@ -45,15 +47,16 @@ public sealed partial class Renderer : IGpuRenderer
 	private readonly Dictionary<(int, int, SampleGrid), RenderSurface> _placeholders = new();
 	private readonly HashSet<string> _reported = new();
 	private readonly List<GroupedDraw> _group = new();
-	private readonly List<Pipeline> _groupPipelines = new();
-	private readonly Pipeline[] _drawPipelines = new Pipeline[StateReader.TargetCount];
+	private readonly List<PassPipeline> _groupPipelines = new();
+	private readonly PassPipeline[] _drawPipelines = new PassPipeline[StateReader.TargetCount];
 	private readonly RenderSurface[] _targets = new RenderSurface[StateReader.TargetCount];
 	private readonly SurfaceBinding[] _bindings = new SurfaceBinding[StateReader.TargetCount];
 	private readonly int[] _outputs = new int[StateReader.TargetCount];
 	private readonly RenderSurface[] _nextTargets = new RenderSurface[StateReader.TargetCount];
+	private readonly int[] _nextOutputs = new int[StateReader.TargetCount];
 	private readonly int[] _extents = new int[PipelineState.BufferCount];
 	private RenderSurface _depth;
-	private RecordLayout _layout;
+	private DrawShape _shape;
 	private int _targetCount;
 	private FramePlan _plan;
 
@@ -62,12 +65,11 @@ public sealed partial class Renderer : IGpuRenderer
 	public Renderer( PipelineArchive archive = null )
 	{
 		_pipelines = new PipelineCache( archive, _shaders );
-		_pipelines.TakeBatches( Queue.StoredBatches );
+		_pipelines.TakeStored( Queue.StoredBatches );
 		_buffers = new BufferCache( _allocator );
 		_textures = new TextureCache( _surfaces );
 	}
 
-	public List<Pipeline[]> SortBatches() => _pipelines.SortBatches();
 
 	private void Report( string message )
 	{
@@ -77,7 +79,7 @@ public sealed partial class Renderer : IGpuRenderer
 
 	private void Prepare( int storageWords = 0 )
 	{
-		if ( _plan is not null && _plan.HasSpace( SplitWords + storageWords ) )
+		if ( _plan is not null && _plan.HasSpace( SplitWords + storageWords, (_group.Count + 1) * (StateReader.TargetCount + 1) ) )
 			return;
 
 		Submit();
@@ -97,7 +99,7 @@ public sealed partial class Renderer : IGpuRenderer
 		_targetCount = 0;
 		_depth = null;
 		Array.Clear( _targets );
-		_pipelines.TakeBatches( _plan.Batches );
+		_pipelines.TakeNew( Queue.NewBatches );
 		if ( _plan.IsEmpty )
 			return;
 
@@ -138,11 +140,11 @@ public sealed partial class Renderer : IGpuRenderer
 		if ( area.IsEmpty )
 			return;
 
-		_state.IsScissored = area != new PixelRectangle( 0, 0, main.PixelWidth, main.PixelHeight );
+		int alphaTest = StateReader.GetAlphaTest( engine );
+		_state.IsTested = alphaTest != 0 || area != new PixelRectangle( 0, 0, main.PixelWidth, main.PixelHeight );
 		StateReader.ReadCoverage( engine, _state, main );
 		StateReader.ReadVertices( engine, _state );
 		StateReader.ReadDepth( engine, _state, depth is not null, depth is not null && depth.Kind.HasStencil );
-		StateReader.ReadAlphaTest( engine, _state );
 		if ( StateReader.HasSeparateStencilMasks( engine ) )
 			Report( "Separate stencil masks are not supported" );
 		if ( main.Samples.Count > 1 && StateReader.HasAlphaToOne( engine ) )
@@ -154,13 +156,15 @@ public sealed partial class Renderer : IGpuRenderer
 
 		SetTargets( count, depth );
 		FindPipelines( engine, count );
-		RecordLayout layout = _layout;
+		RecordLayout layout = _shape.Layout;
 		int record = _plan.Reserve( layout.Size );
 		int baseVertex = draw.IsIndexed ? draw.BaseVertex : draw.First;
 		if ( !WriteBuffers( engine, memory, layout, record, indices, baseVertex, draw ) )
 			return;
 
 		WriteHeader( engine, record, main, area, baseVertex, draw.FirstInstance );
+		_plan.Words[record + RecordLayout.Options] = GetOptions( engine, count, alphaTest );
+		FindInterpreters( count, record );
 		if ( primitive == Primitive.Points )
 		{
 			_plan.Words[record + layout.Point] = ToBits( StateReader.GetPointSize( engine ) );
@@ -259,7 +263,7 @@ public sealed partial class Renderer : IGpuRenderer
 
 			_nextTargets[count] = surface;
 			_bindings[count] = binding;
-			_outputs[count] = i;
+			_nextOutputs[count] = i;
 			count++;
 		}
 
@@ -286,7 +290,7 @@ public sealed partial class Renderer : IGpuRenderer
 	{
 		bool isSame = count == _targetCount && depth == _depth;
 		for ( int i = 0; i < count && isSame; i++ )
-			isSame = _targets[i] == _nextTargets[i];
+			isSame = _targets[i] == _nextTargets[i] && _outputs[i] == _nextOutputs[i];
 		if ( isSame )
 		{
 			MarkWritten();
@@ -297,6 +301,7 @@ public sealed partial class Renderer : IGpuRenderer
 		_targetCount = count;
 		_depth = depth;
 		Array.Copy( _nextTargets, _targets, count );
+		Array.Copy( _nextOutputs, _outputs, count );
 		MarkWritten();
 	}
 
@@ -312,22 +317,47 @@ public sealed partial class Renderer : IGpuRenderer
 	{
 		if ( count == 0 )
 		{
-			_state.Target = PipelineState.NoTarget;
 			_state.ColorMask = 0;
 			_state.Blend = 0;
-			_state.Range = OutputRange.Full;
-			(_drawPipelines[0], _layout) = _pipelines.Get( _state );
+			_drawPipelines[0] = FindPipeline();
 			return;
 		}
 
 		for ( int i = 0; i < count; i++ )
 		{
-			StateReader.ReadTarget( engine, _state, _outputs[i], _bindings[i], _outputs[i] );
-			(_drawPipelines[i], RecordLayout layout) = _pipelines.Get( _state );
-			if ( i == 0 )
-				_layout = layout;
+			StateReader.ReadTarget( engine, _state, _bindings[i], _outputs[i] );
+			_drawPipelines[i] = FindPipeline();
 			if ( i == 0 && count > 1 )
 				RepeatDepth();
+		}
+	}
+
+	private PassPipeline FindPipeline()
+	{
+		(Pipeline pipeline, _shape) = _pipelines.Get( _state );
+		return new PassPipeline( pipeline );
+	}
+
+	private void FindInterpreters( int count, int record )
+	{
+		for ( int i = 0; i < Math.Max( count, 1 ); i++ )
+		{
+			Pipeline pipeline = _drawPipelines[i].Pipeline;
+			if ( pipeline.IsProven )
+				continue;
+
+			bool isScreenEffect = pipeline.Settings.Depth == 0;
+			if ( isScreenEffect && pipeline.Program.HasLoop || _shape.GetInterpreted() is not { } interpreted )
+			{
+				pipeline.Program.IsAwaited = true;
+				continue;
+			}
+
+			Pipeline interpreter = _pipelines.GetInterpreter( pipeline.Settings );
+			Span<uint> header = _plan.Words.AsSpan( record, RecordLayout.HeaderSize );
+			interpreted.WritePlaces( _plan, header );
+			header[RecordLayout.DepthBias] = (uint)(pipeline.Settings.DepthBias - interpreter.Settings.DepthBias);
+			_drawPipelines[i] = new PassPipeline( pipeline, interpreter );
 		}
 	}
 
@@ -443,6 +473,17 @@ public sealed partial class Renderer : IGpuRenderer
 		words[RecordLayout.AlphaReference] = registers[AlphaReference];
 	}
 
+	private uint GetOptions( Engine3D engine, int count, int alphaTest )
+	{
+		uint options = (uint)alphaTest << RecordLayout.AlphaTestShift;
+		if ( StateReader.IsFaceFlipped( engine, _state.IsPoint ) )
+			options |= 1u << RecordLayout.FlipShift;
+		options |= (uint)_state.Cull << RecordLayout.CullShift;
+		for ( int i = 0; i < count; i++ )
+			options |= (uint)_bindings[i].Kind.Range << _outputs[i] * RecordLayout.RangeBits;
+		return options;
+	}
+
 	private static uint ToBits( float value ) => BitConverter.SingleToUInt32Bits( value );
 
 	private void FlushGroup()
@@ -454,15 +495,16 @@ public sealed partial class Renderer : IGpuRenderer
 		for ( int pass = 0; pass < passes; pass++ )
 		{
 			RenderSurface color = _targetCount > 0 ? _targets[pass] : GetPlaceholder( _depth );
+			int repeated = _targetCount > 0 && _outputs[pass] > 0 ? RepeatArguments( _outputs[pass] ) : -1;
 			for ( int i = 0; i < _group.Count; )
 			{
 				GroupedDraw draw = _group[i];
-				Pipeline pipeline = _groupPipelines[draw.FirstPipeline + pass];
+				PassPipeline pipeline = _groupPipelines[draw.FirstPipeline + pass];
 				int end = i + 1;
 				while ( end < _group.Count && _groupPipelines[_group[end].FirstPipeline + pass] == pipeline
 					&& _group[end].AreLines == draw.AreLines && _group[end].Argument == draw.Argument + end - i )
 					end++;
-				AddDraw( PlanStepKind.Draw, pipeline, color, _depth, draw.Argument, end - i, draw.AreLines );
+				AddDraw( PlanStepKind.Draw, pipeline, color, _depth, repeated < 0 ? draw.Argument : repeated + i, end - i, draw.AreLines );
 				i = end;
 			}
 		}
@@ -471,13 +513,27 @@ public sealed partial class Renderer : IGpuRenderer
 		_groupPipelines.Clear();
 	}
 
-	private void AddDraw( PlanStepKind kind, Pipeline pipeline, RenderSurface color, RenderSurface depth, int first, int count, bool areLines = false )
+	private int RepeatArguments( int output )
 	{
-		_pipelines.Use( pipeline );
+		int first = _plan.ArgumentCount;
+		foreach ( GroupedDraw draw in _group )
+			_plan.RepeatArguments( draw.Argument, (uint)output << RecordLayout.OutputShift );
+		return first;
+	}
+
+	private void AddDraw( PlanStepKind kind, PassPipeline pass, RenderSurface color, RenderSurface depth, int first, int count, bool areLines = false )
+	{
 		if ( kind == PlanStepKind.Draw )
-			_pipelines.AddTarget( pipeline, new PipelineTarget( color.Format, depth?.Format ?? ImageFormat.None, areLines, color.Samples.HostCount ) );
+		{
+			PipelineTarget target = new( color.Format, depth?.Format ?? ImageFormat.None, areLines, color.Samples.HostCount );
+			_pipelines.AddTarget( pass.Pipeline, target );
+			if ( pass.Interpreter is not null )
+				_pipelines.AddTarget( pass.Interpreter, target );
+		}
+
 		ref PlanStep step = ref _plan.AddStep( kind );
-		step.Pipeline = pipeline;
+		step.Pipeline = pass.Pipeline;
+		step.Interpreter = pass.Interpreter;
 		step.Color = color;
 		step.Depth = depth;
 		step.First = first;
@@ -510,7 +566,7 @@ public sealed partial class Renderer : IGpuRenderer
 	{
 		ComputeDescriptor descriptor = ComputeDescriptor.Read( engine.Memory, parameters );
 		ulong start = (ulong)engine.Registers[ShaderBase] << 32 | engine.Registers[ShaderBase + 1];
-		TranslatedShader shader = _shaders.Get( engine.Memory, ShaderStage.Compute, start + descriptor.Program, descriptor.GetBuffer( JumpTableSlot ), descriptor.LocalMemorySize );
+		TranslatedShader shader = _shaders.Get( engine.Memory, ShaderStage.Compute, start + descriptor.Program, descriptor.GetBuffer( JumpTableSlot ), descriptor.Memory );
 		ReportMissing( shader );
 		Vector3Int groups = new( descriptor.GroupsX, descriptor.GroupsY, descriptor.GroupsZ );
 		if ( shader.Body is null || groups.x * groups.y * groups.z == 0 )
@@ -523,7 +579,6 @@ public sealed partial class Renderer : IGpuRenderer
 
 		Vector3Int size = new( descriptor.SizeX, descriptor.SizeY, descriptor.SizeZ );
 		(Pipeline pipeline, StageLayout layout) = _pipelines.Get( shader, size );
-		_pipelines.Use( pipeline );
 		LeaveTargets();
 		int record = _plan.Reserve( layout.End );
 		WriteStage( engine.Registers, engine.Memory, shader, ranges, layout, record, descriptor.HasSharedIndices );

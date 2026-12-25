@@ -14,7 +14,6 @@ public sealed class SwitchCore : IEmulatorCore
 	private Stream _update;
 	private string _fileName = DefaultFileName;
 	private string _playerName;
-	private string _shaderPath;
 	private Renderer _renderer;
 	private SwitchConsole _console;
 	private readonly GpuJob[] _frameEnds = new GpuJob[GpuQueue.FramesAhead];
@@ -26,7 +25,7 @@ public sealed class SwitchCore : IEmulatorCore
 	public IReadOnlyList<IVideoOutput> Screens { get; }
 	public IAudioOutput Audio => _console.Mixer;
 	public ISaveData SaveData => null;
-	public float Rumble => _console.Input.Rumble;
+	public Vector2 Rumble => _console.Input.Rumble;
 	public MainThreadQueue MainThread { get; } = new();
 	public SystemPrompt Prompt => _console?.Applets.Prompt;
 	public bool HasExited { get; private set; }
@@ -48,13 +47,11 @@ public sealed class SwitchCore : IEmulatorCore
 
 	public void Reset()
 	{
-		Close();
-		PipelineMerger.Cancel();
+		Stop();
 		_shownVersion = 0;
 		IProgram program = ReadProgram();
 		FileSystem.Data.CreateDirectory( ShaderRoot );
-		_shaderPath = $"{ShaderRoot}/{program.SaveName}.bin";
-		_renderer = new Renderer( new PipelineArchive( FileSystem.Data, _shaderPath ) );
+		_renderer = new Renderer( new PipelineArchive( FileSystem.Data, $"{ShaderRoot}/{program.SaveName}.bin" ) );
 		_renderer.Queue.Blocked = RequestPlay;
 		_screen.Plans = _renderer.Queue;
 		_console = new SwitchConsole( FileSystem.Data, FileSystem.Mounted.ReadAllBytes( FontPath ).ToArray(), program, _renderer );
@@ -75,13 +72,6 @@ public sealed class SwitchCore : IEmulatorCore
 	}
 
 	public void Stop()
-	{
-		Close();
-		if ( _shaderPath is not null )
-			PipelineMerger.Start( FileSystem.Data, _shaderPath, _renderer.SortBatches() );
-	}
-
-	private void Close()
 	{
 		_renderer?.Queue.Close();
 		_console?.Stop();

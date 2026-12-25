@@ -20,11 +20,10 @@ public sealed class PipelineState : IEquatable<PipelineState>
 {
 	public const int AttributeCount = 32;
 	public const int BufferCount = 16;
-	public const int NoTarget = 8;
 
 	private const int VertexWord = 0;
 	private const int PixelWord = 1;
-	private const int TargetWord = 2;
+	private const int OldTargetWord = 2;
 	private const int ColorWord = 3;
 	private const int BlendWord = 4;
 	private const int DepthWord = 5;
@@ -40,6 +39,11 @@ public sealed class PipelineState : IEquatable<PipelineState>
 	private const int DivisorWord = StrideWord + BufferCount;
 	private const int GeometryWord = DivisorWord + BufferCount;
 	private const int WordCount = GeometryWord + 1;
+	private const int TestedBit = 3;
+	private const int OldRasterStart = 5;
+	private const int OldRasterLength = 7;
+	private const int OldAlphaTestStart = 8;
+	private const int OldAlphaTestLength = 4;
 
 	private readonly uint[] _words;
 
@@ -60,13 +64,30 @@ public sealed class PipelineState : IEquatable<PipelineState>
 
 	public PipelineState Copy() => new( this );
 
+	public PipelineState GetShape()
+	{
+		PipelineState shape = Copy();
+		shape._words.AsSpan( ColorWord..RasterWord ).Clear();
+		shape._words.AsSpan( BiasWord..AttributeWord ).Clear();
+		shape._words[RasterWord] &= ~RenderSettings.RasterBits;
+		return shape;
+	}
+
 	public static PipelineState Read( BinaryReader reader, TranslatedShader vertex, TranslatedShader geometry, TranslatedShader pixel )
 	{
 		PipelineState state = new();
 		for ( int i = 0; i < GeometryWord; i++ )
 			state._words[i] = reader.ReadUInt32();
 		state.SetShaders( vertex, geometry, pixel );
+		state.Simplify();
 		return state;
+	}
+
+	private void Simplify()
+	{
+		IsTested |= GetRaster( OldAlphaTestStart, OldAlphaTestLength ) is > 0 and < 8;
+		SetRaster( OldRasterStart, OldRasterLength, 0 );
+		_words[OldTargetWord] = 0;
 	}
 
 	public void Write( BinaryWriter writer )
@@ -79,7 +100,20 @@ public sealed class PipelineState : IEquatable<PipelineState>
 	public Span<uint> Strides => _words.AsSpan( StrideWord, BufferCount );
 	public Span<uint> Divisors => _words.AsSpan( DivisorWord, BufferCount );
 
-	public int Target { get => (int)_words[TargetWord]; set => _words[TargetWord] = (uint)value; }
+	public RenderSettings Settings => new RenderSettings
+	{
+		Raster = _words[RasterWord] & RenderSettings.RasterBits,
+		ColorMask = ColorMask,
+		Blend = Blend,
+		Depth = Depth,
+		Stencil = Stencil,
+		StencilFront = StencilFront,
+		StencilBack = StencilBack,
+		DepthBias = DepthBias,
+		SlopeBias = SlopeBias,
+		BiasLimit = BiasLimit,
+	}.Simplify();
+
 	public uint ColorMask { get => _words[ColorWord]; set => _words[ColorWord] = value; }
 	public uint Blend { get => _words[BlendWord]; set => _words[BlendWord] = value; }
 	public uint Depth { get => _words[DepthWord]; set => _words[DepthWord] = value; }
@@ -92,11 +126,8 @@ public sealed class PipelineState : IEquatable<PipelineState>
 
 	public CullMode Cull { get => (CullMode)(_words[RasterWord] & 3); set => SetRaster( 0, 2, (uint)value ); }
 	public bool IsWireframe { get => GetRaster( 2, 1 ) != 0; set => SetRaster( 2, 1, value ? 1u : 0u ); }
-	public bool IsScissored { get => GetRaster( 3, 1 ) != 0; set => SetRaster( 3, 1, value ? 1u : 0u ); }
+	public bool IsTested { get => GetRaster( TestedBit, 1 ) != 0; set => SetRaster( TestedBit, 1, value ? 1u : 0u ); }
 	public bool IsDepthClamped { get => GetRaster( 4, 1 ) != 0; set => SetRaster( 4, 1, value ? 1u : 0u ); }
-	public bool IsFaceFlipped { get => GetRaster( 5, 1 ) != 0; set => SetRaster( 5, 1, value ? 1u : 0u ); }
-	public OutputRange Range { get => (OutputRange)GetRaster( 6, 2 ); set => SetRaster( 6, 2, (uint)value ); }
-	public int AlphaTest { get => (int)GetRaster( 8, 4 ); set => SetRaster( 8, 4, (uint)value ); }
 	public bool IsPoint { get => GetRaster( 12, 1 ) != 0; set => SetRaster( 12, 1, value ? 1u : 0u ); }
 	public bool HasProgramPointSize { get => GetRaster( 13, 1 ) != 0; set => SetRaster( 13, 1, value ? 1u : 0u ); }
 	public bool IsPointFlipped { get => GetRaster( 14, 1 ) != 0; set => SetRaster( 14, 1, value ? 1u : 0u ); }

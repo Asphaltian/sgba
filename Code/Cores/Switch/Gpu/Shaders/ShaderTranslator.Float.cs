@@ -115,7 +115,7 @@ public sealed partial class ShaderTranslator
 			1 => $"sin({value})",
 			2 => $"exp2({value})",
 			3 => $"log2({value})",
-			4 => $"(1.0 / {value})",
+			4 => $"rcp({value})",
 			5 => $"rsqrt({value})",
 			8 => $"sqrt({value})",
 			_ => null,

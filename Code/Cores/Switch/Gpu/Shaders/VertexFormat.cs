@@ -14,7 +14,10 @@ public enum VertexKind : byte
 
 public readonly record struct VertexFormat( int Buffer, int Offset, VertexKind Kind, int Components, int Bits, bool IsSmallFloat )
 {
-	private const int ConstantFlag = 0x40;
+	public const uint Disabled = Vector << 21 | ConstantFlag;
+
+	private const uint ConstantFlag = 0x40;
+	private const uint Vector = 0x01;
 	private const int PackedTen = 10;
 	private const int PackedEleven = 11;
 
@@ -40,8 +43,10 @@ public readonly record struct VertexFormat( int Buffer, int Offset, VertexKind K
 		};
 
 		format = new VertexFormat( (int)(attribute & 0xF), (int)(attribute >> 7 & 0x3FFF), (VertexKind)(attribute >> 27 & 7), components, bits, bits == PackedEleven );
-		return components > 0 && format.Kind != VertexKind.None && (attribute & ConstantFlag) == 0;
+		return components > 0 && format.Kind != VertexKind.None && !IsConstant( attribute );
 	}
+
+	public static bool IsConstant( uint attribute ) => (attribute & ConstantFlag) != 0;
 
 	public int GetWidth( int component ) => Bits switch
 	{
