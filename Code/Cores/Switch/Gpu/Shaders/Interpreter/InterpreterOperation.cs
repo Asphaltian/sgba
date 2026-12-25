@@ -23,6 +23,7 @@ public sealed class InterpreterOperation
 	public const string Export = "export";
 	public const string LoadLocal = "local[]";
 	public const string StoreLocal = "local[]=";
+	public const string StoreHeap = "Heap[]=";
 	public const string End = "return";
 
 	public const int SimpleOperands = 3;
@@ -42,7 +43,7 @@ public sealed class InterpreterOperation
 	public string Text { get; }
 	public int Code { get; private set; }
 	public bool IsWide { get; }
-	public bool IsPixelOnly { get; init; }
+	public ShaderStage? Stage { get; init; }
 
 	private InterpreterOperation( string name, string signature, string text = null )
 	{
@@ -92,8 +93,9 @@ public sealed class InterpreterOperation
 		new( LoadLocal, "u u>u", "r[GetPlace( {0}, {1} )]" ),
 		new( StoreLocal, "u u u", "r[GetPlace( {0}, {1} )] = {2}" ),
 		new( Export, "u u4", "exports[{0}] = {1}" ),
-		new( Discard, "", "discard" ) { IsPixelOnly = true },
-		new( Color, "u u u u u", "WriteColor( {0}, asfloat( uint4( {1}, {2}, {3}, {4} ) ) )" ) { IsPixelOnly = true },
+		new( StoreHeap, "u u", "Heap[{0}] = {1}" ) { Stage = ShaderStage.Compute },
+		new( Discard, "", "discard" ) { Stage = ShaderStage.Fragment },
+		new( Color, "u u u u u", "WriteColor( {0}, asfloat( uint4( {1}, {2}, {3}, {4} ) ) )" ) { Stage = ShaderStage.Fragment },
 	];
 
 	private static InterpreterOperation[] DescribeArithmetic() =>
@@ -162,17 +164,19 @@ public sealed class InterpreterOperation
 		new( "ReadBytes", "u>u" ),
 		new( "ReadUniform", "u u>u" ),
 		new( "ReadStorage", "u2 u>u" ),
+		new( "AddOffset", "u2 i>u2" ),
+		new( "IsWithin", "u2 u2 u>b" ),
 		new( "SelectSample", "i2 u u>i2" ),
 		new( "Swizzle", "f4 u>f4" ),
 	];
 
 	private static InterpreterOperation[] DescribeTextures() =>
 	[
-		new( "SamplePlane", "u3 f2>f4" ) { IsPixelOnly = true },
-		new( "SamplePlanes", "u3 f3>f4" ) { IsPixelOnly = true },
-		new( "SampleVolume", "u3 f3>f4" ) { IsPixelOnly = true },
-		new( "SampleCube", "u3 f3>f4" ) { IsPixelOnly = true },
-		new( "SampleBiasPlane", "u3 f2 f>f4" ) { IsPixelOnly = true },
+		new( "SamplePlane", "u3 f2>f4" ) { Stage = ShaderStage.Fragment },
+		new( "SamplePlanes", "u3 f3>f4" ) { Stage = ShaderStage.Fragment },
+		new( "SampleVolume", "u3 f3>f4" ) { Stage = ShaderStage.Fragment },
+		new( "SampleCube", "u3 f3>f4" ) { Stage = ShaderStage.Fragment },
+		new( "SampleBiasPlane", "u3 f2 f>f4" ) { Stage = ShaderStage.Fragment },
 		new( "SampleLevelPlane", "u3 f2 f>f4" ),
 		new( "SampleLevelPlanes", "u3 f3 f>f4" ),
 		new( "SampleLevelVolume", "u3 f3 f>f4" ),
@@ -182,7 +186,7 @@ public sealed class InterpreterOperation
 		new( "GatherPlane", "u3 f2 u>f4" ),
 		new( "FetchPlane", "u3 i2 i>f4" ),
 		new( "ShiftPlane", "u3 f2 i2 f>f2" ),
-		new( "MeasureLevelPlane", "u3 f2>u2" ) { IsPixelOnly = true },
+		new( "MeasureLevelPlane", "u3 f2>u2" ) { Stage = ShaderStage.Fragment },
 		new( "MeasureSizePlane", "u3 u>u4" ),
 	];
 }

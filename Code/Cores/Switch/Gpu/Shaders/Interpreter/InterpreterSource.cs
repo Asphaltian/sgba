@@ -6,6 +6,7 @@ namespace Emulotl.Switch;
 public static class InterpreterSource
 {
 	private const int StepLimit = 1 << 14;
+	private const int ThreadCount = 64;
 	private const string Names = "abcdefgh";
 
 	private static readonly string _varyings = $$"""
@@ -26,7 +27,7 @@ public static class InterpreterSource
 	private static string BuildVertex()
 	{
 		StringBuilder text = new( _varyings );
-		AppendMachine( text, operation => !operation.IsPixelOnly );
+		AppendMachine( text, ShaderStage.Vertex );
 		text.Append( CultureInfo.InvariantCulture, $$"""
 			[shader( "vertex" )]
 			Varyings MainVs( uint index : SV_VertexID, uint instance : SV_InstanceID, uint argument : SV_StartInstanceLocation )
@@ -73,7 +74,7 @@ public static class InterpreterSource
 
 
 			""" );
-		AppendMachine( text, _ => true );
+		AppendMachine( text, ShaderStage.Fragment );
 		text.Append( CultureInfo.InvariantCulture, $$"""
 			[shader( "pixel" )]
 			Output MainPs( Varyings input, bool isHostFront : SV_IsFrontFace )
@@ -101,9 +102,39 @@ public static class InterpreterSource
 		return text.ToString();
 	}
 
-	private static void AppendMachine( StringBuilder text, Func<InterpreterOperation, bool> isIncluded )
+	public static ShaderProgram BuildCompute()
 	{
-		ILookup<bool, InterpreterOperation> operations = InterpreterOperation.All.Where( isIncluded ).ToLookup( operation => operation.IsWide );
+		StringBuilder text = new();
+		AppendMachine( text, ShaderStage.Compute );
+		text.Append( CultureInfo.InvariantCulture, $$"""
+			int2 uRecord < Attribute( "uRecord" ); >;
+			int2 uCode < Attribute( "uCode" ); >;
+			int3 uSize < Attribute( "uSize" ); >;
+			int3 uThreads < Attribute( "uThreads" ); >;
+
+			[numthreads( {{ThreadCount}}, 1, 1 )]
+			[shader( "compute" )]
+			void MainCs( uint3 thread : SV_DispatchThreadID )
+			{
+				uint3 size = uint3( uSize );
+				uint3 threads = uint3( uThreads );
+				uint row = thread.x / threads.x;
+				uint3 place = uint3( thread.x % threads.x, row % threads.y, row / threads.y );
+				if ( place.z >= threads.z ) return;
+				imports[0] = uint4( place % size, uint( uRecord.x ) );
+				imports[1] = uint4( place / size, uint( uRecord.y ) );
+				Run( {{HeapPlace.Join( "uCode" )}} );
+			}
+
+			""" );
+		return new ShaderProgram( text.ToString() ) { IsInterpreter = true };
+	}
+
+	private static void AppendMachine( StringBuilder text, ShaderStage stage )
+	{
+		ILookup<bool, InterpreterOperation> operations = InterpreterOperation.All
+			.Where( operation => operation.Stage is null || operation.Stage == stage )
+			.ToLookup( operation => operation.IsWide );
 		text.Append( CultureInfo.InvariantCulture, $$"""
 			static uint r[{{InterpreterCode.RegisterCount}}];
 			static uint4 imports[{{InterpreterInterface.SlotCount}}];
@@ -112,7 +143,7 @@ public static class InterpreterSource
 			uint Read( uint operand )
 			{
 				uint place = operand & 0xFFFFu;
-				uint value = (operand & {{InterpreterCode.FromHeap}}u) != 0u ? Heap[r[operand >> {{InterpreterCode.BaseShift}} & 0xFFu] + place] : r[place];
+				uint value = (operand & {{InterpreterCode.FromHeap}}u) != 0u ? ReadWord( r[operand >> {{InterpreterCode.BaseShift}} & 0xFFu] + place ) : r[place];
 				if ( (operand & {{InterpreterCode.Absolute}}u) != 0u ) value &= {{~InterpreterCode.Negated}}u;
 				return value ^ (operand & {{InterpreterCode.Negated}}u);
 			}

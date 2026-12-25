@@ -15,6 +15,13 @@ public sealed class InterpreterInterface
 
 	private const string PointCoordinate = "pointCoordinate";
 
+	public static InterpreterPort[] ComputeInputs { get; } =
+	[
+		new( "thread", ScalarKind.Uint, [0, 1, 2] ),
+		new( "group", ScalarKind.Uint, [4, 5, 6] ),
+		new( "uRecord", ScalarKind.Int, [3, 7] ),
+	];
+
 	private readonly List<InterpreterPort> _varyings = new();
 
 	public InterpreterInterface( PipelineState state )

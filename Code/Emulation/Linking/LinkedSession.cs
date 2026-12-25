@@ -115,13 +115,7 @@ public sealed class LinkedSession
 	private void RequestMainThread( LinkedConsole console )
 	{
 		console.UsedMainThread = true;
-		SignalMainThread();
-	}
-
-	private void SignalMainThread()
-	{
-		try { _mainThreadWork.Release(); }
-		catch ( SemaphoreFullException ) { }
+		_mainThreadWork.Signal();
 	}
 
 	private void StartConsole( LinkedConsole console )
@@ -169,7 +163,7 @@ public sealed class LinkedSession
 			console.Step( token );
 
 			if ( console.FrameCount != frame )
-				SignalMainThread();
+				_mainThreadWork.Signal();
 			else if ( !_link.IsWaiting( console ) )
 				await GameTask.Yield();
 		}

@@ -23,14 +23,25 @@ public sealed class StageList
 		}
 	}
 
+	public string Declare() => $"""
+		{ShaderLibrary.DrawHeader}
+		Feature( F_VERTEX, 0..{Vertices.Count - 1}, "Program" );
+		Feature( F_PIXEL, 0..{_pixelCount - 1}, "Program" );
+		#if PROGRAM == 1
+		StaticCombo( S_VERTEX, F_VERTEX, Sys( ALL ) );
+		#endif
+		#if PROGRAM == 2
+		StaticCombo( S_PIXEL, F_PIXEL, Sys( ALL ) );
+		#endif
+
+		""";
+
 	public string Write()
 	{
-		StringBuilder text = new( ShaderLibrary.DrawHeader );
-		text.Append( $"\nFeature( F_VERTEX, 0..{Vertices.Count - 1}, \"Program\" );\nFeature( F_PIXEL, 0..{_pixelCount - 1}, \"Program\" );\n" );
-		text.Append( "#if PROGRAM == 1\nStaticCombo( S_VERTEX, F_VERTEX, Sys( ALL ) );\n" );
+		StringBuilder text = new( "#if PROGRAM == 1\n" );
 		foreach ( (string program, int i) in Vertices )
 			text.Append( $"#if S_VERTEX == {i}\n{ShaderLibrary.Complete( program )}\n#endif\n" );
-		text.Append( "#endif\n#if PROGRAM == 2\nStaticCombo( S_PIXEL, F_PIXEL, Sys( ALL ) );\n" );
+		text.Append( "#endif\n#if PROGRAM == 2\n" );
 		foreach ( (string program, Dictionary<RenderSettings, int> places) in Pixels )
 		{
 			foreach ( (RenderSettings state, int i) in places )

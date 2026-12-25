@@ -7,6 +7,9 @@ public readonly record struct SamplerDescriptor( uint Address, uint Filter, uint
 	public const int Words = 8;
 
 	private const uint BorderMode = 3;
+	private const uint FirstMirroredOnce = 5;
+	private const uint MirroredBorderMode = 6;
+	private const int MirrorShift = 3;
 	private const int CompareEnable = 1 << 9;
 	private const float NoLevels = -15f;
 	private const int LevelFraction = 8;
@@ -20,7 +23,7 @@ public readonly record struct SamplerDescriptor( uint Address, uint Filter, uint
 	public int Comparison => (Address & CompareEnable) != 0 ? (int)(Address >> 10 & 7) : 7;
 	public int FirstLevel => HasLevels ? (int)(Levels & 0xFFF) >> LevelFraction : 0;
 	public int LastLevel => HasLevels ? (int)(Levels >> 12 & 0xFFF) + LevelHalf >> LevelFraction : MaxLevel;
-	public bool HasBorder => (BorderRed | BorderGreen | BorderBlue | BorderAlpha) != 0;
+	private bool HasBorder => (BorderRed | BorderGreen | BorderBlue | BorderAlpha) != 0;
 	public Color Border => new( ToFloat( BorderRed ), ToFloat( BorderGreen ), ToFloat( BorderBlue ), ToFloat( BorderAlpha ) );
 	public bool IsLinear => (Filter & 3) == 2;
 
@@ -39,11 +42,18 @@ public readonly record struct SamplerDescriptor( uint Address, uint Filter, uint
 		MaxAnisotropy = Anisotropy,
 	};
 
-	public uint GetBorderAxes( int count )
+	public uint GetAxes( int count )
 	{
 		uint axes = 0;
 		for ( int i = 0; i < count; i++ )
-			axes |= (Address >> i * 3 & 7) == BorderMode ? 1u << i : 0;
+		{
+			uint mode = Address >> i * 3 & 7;
+			if ( HasBorder && mode is BorderMode or MirroredBorderMode )
+				axes |= 1u << i;
+			if ( mode >= FirstMirroredOnce )
+				axes |= 1u << i + MirrorShift;
+		}
+
 		return axes;
 	}
 
@@ -60,8 +70,7 @@ public readonly record struct SamplerDescriptor( uint Address, uint Filter, uint
 	{
 		0 => TextureAddressMode.Wrap,
 		1 => TextureAddressMode.Mirror,
-		BorderMode => TextureAddressMode.Border,
-		>= 5 => TextureAddressMode.MirrorOnce,
+		BorderMode or MirroredBorderMode => TextureAddressMode.Border,
 		_ => TextureAddressMode.Clamp,
 	};
 

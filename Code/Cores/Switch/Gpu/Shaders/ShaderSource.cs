@@ -29,7 +29,8 @@ public static class ShaderSource
 		StringBuilder text = new();
 		if ( shader.UsesSharedMemory )
 			text.Append( $"groupshared uint {SharedWords}[{Math.Max( shader.Memory.Shared / 4, 1 )}];\n" );
-		text.Append( $"int2 uRecord;\n[numthreads( {size.x}, {size.y}, {size.z} )]\n[shader( \"compute\" )]\n" );
+		text.Append( "int2 uRecord < Attribute( \"uRecord\" ); >;\n" );
+		text.Append( $"[numthreads( {size.x}, {size.y}, {size.z} )]\n[shader( \"compute\" )]\n" );
 		text.Append( "void MainCs( uint3 thread : SV_GroupThreadID, uint3 group : SV_GroupID )\n{\n" );
 		text.Append( $"uint record = {HeapPlace.Join( "uRecord" )};\n" );
 		AppendResources( text, shader, layout );
@@ -247,7 +248,7 @@ public static class ShaderSource
 			if ( read != bit / 32 )
 			{
 				read = bit / 32;
-				text.Append( isAligned ? $"uint word{read} = Heap[at + {read}];\n" : $"uint word{read} = ReadBytes( at + {read * 4}u );\n" );
+				text.Append( isAligned ? $"uint word{read} = ReadWord( at + {read} );\n" : $"uint word{read} = ReadBytes( at + {read * 4}u );\n" );
 			}
 
 			text.Append( $"a{attribute}.{Components[i]} = {Convert( format, i, $"word{read}", bit % 32 )};\n" );

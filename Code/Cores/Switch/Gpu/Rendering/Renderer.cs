@@ -3,9 +3,11 @@ namespace Emulotl.Switch;
 public sealed partial class Renderer : IGpuRenderer
 {
 	public const int HeapWords = 64 << 20;
+	public const int ZeroWord = HeapWords - 1;
 	public const int EmptyArguments = PlanQueue.TransientWords;
 
 	private const int EmptyWords = 16;
+	private const int ZeroWords = 16;
 	private const int SplitWords = 1 << 20;
 	private const int FirstVertexStage = 0x800;
 	private const int SecondVertexStage = 0x810;
@@ -37,7 +39,7 @@ public sealed partial class Renderer : IGpuRenderer
 
 	private readonly record struct PassPipeline( Pipeline Pipeline, Pipeline Interpreter = null );
 
-	private readonly HeapAllocator _allocator = new( EmptyArguments + EmptyWords, HeapWords - EmptyArguments - EmptyWords );
+	private readonly HeapAllocator _allocator = new( EmptyArguments + EmptyWords, HeapWords - EmptyArguments - EmptyWords - ZeroWords );
 	private readonly BufferCache _buffers;
 	private readonly SurfaceCache _surfaces = new();
 	private readonly TextureCache _textures;
@@ -65,7 +67,7 @@ public sealed partial class Renderer : IGpuRenderer
 	public Renderer( PipelineArchive archive = null )
 	{
 		_pipelines = new PipelineCache( archive, _shaders );
-		_pipelines.TakeStored( Queue.StoredBatches );
+		_pipelines.TakeStored( Queue );
 		_buffers = new BufferCache( _allocator );
 		_textures = new TextureCache( _surfaces );
 	}
@@ -99,7 +101,7 @@ public sealed partial class Renderer : IGpuRenderer
 		_targetCount = 0;
 		_depth = null;
 		Array.Clear( _targets );
-		_pipelines.TakeNew( Queue.NewBatches );
+		_pipelines.TakeNew( Queue );
 		if ( _plan.IsEmpty )
 			return;
 
@@ -346,8 +348,7 @@ public sealed partial class Renderer : IGpuRenderer
 			if ( pipeline.IsProven )
 				continue;
 
-			bool isScreenEffect = pipeline.Settings.Depth == 0;
-			if ( isScreenEffect && pipeline.Program.HasLoop || _shape.GetInterpreted() is not { } interpreted )
+			if ( pipeline.IsScreenLoop || _shape.GetInterpreted() is not { } interpreted )
 			{
 				pipeline.Program.IsAwaited = true;
 				continue;
@@ -427,8 +428,10 @@ public sealed partial class Renderer : IGpuRenderer
 				return false;
 			}
 
-			ulong address = StateReader.GetVertexBuffer( engine, i ) + (ulong)(first * stride);
-			_plan.Words[record + layout.Buffers[i]] = (uint)(_buffers.Get( _plan, memory, address, (int)size ) - first * stride / 4);
+			ulong start = (ulong)(first * stride);
+			ulong available = Math.Max( StateReader.GetVertexBufferSize( engine, i ), start ) - start;
+			ulong address = StateReader.GetVertexBuffer( engine, i ) + start;
+			_plan.Words[record + layout.Buffers[i]] = (uint)(_buffers.Get( _plan, memory, address, available, (int)size ) - first * stride / 4);
 		}
 
 		return true;
@@ -578,15 +581,20 @@ public sealed partial class Renderer : IGpuRenderer
 		Prepare( CountStorageWords( engine.Memory, shader, ranges ) );
 
 		Vector3Int size = new( descriptor.SizeX, descriptor.SizeY, descriptor.SizeZ );
-		(Pipeline pipeline, StageLayout layout) = _pipelines.Get( shader, size );
+		ComputePipeline compute = _pipelines.Get( shader, size );
 		LeaveTargets();
-		int record = _plan.Reserve( layout.End );
-		WriteStage( engine.Registers, engine.Memory, shader, ranges, layout, record, descriptor.HasSharedIndices );
+		int record = _plan.Reserve( compute.Layout.End );
+		WriteStage( engine.Registers, engine.Memory, shader, ranges, compute.Layout, record, descriptor.HasSharedIndices );
 		AddSteps( _buffers.Steps );
 		ref PlanStep step = ref _plan.AddStep( PlanStepKind.Dispatch );
-		step.Pipeline = pipeline;
+		step.Pipeline = compute.Pipeline;
 		step.First = _plan.Start + record;
 		step.Threads = groups * size;
+		if ( compute.Pipeline.IsProven || compute.Pipeline.IsScreenLoop || compute.GetInterpreted() is not { } interpreted )
+			return;
+
+		step.Interpreter = _pipelines.ComputeInterpreter;
+		step.Place = interpreted.Write( _plan );
 	}
 
 	public ulong GetCounter( uint type ) => 1;

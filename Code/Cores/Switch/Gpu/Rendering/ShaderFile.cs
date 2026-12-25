@@ -8,7 +8,6 @@ public sealed class ShaderFile( Shader shader )
 	public int LastPlay { get; set; }
 	public int LastWarming { get; set; }
 	public int LastUse => Math.Max( LastPlay, LastWarming );
-	public int Refresh { get; set; }
 
 	public Material GetProbe()
 	{

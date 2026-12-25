@@ -17,6 +17,7 @@ public sealed class Pipeline( ShaderProgram program, RenderSettings settings )
 	public IReadOnlyList<PipelineTarget> Targets => _targets;
 	public bool IsProven { get => _isProven; set => _isProven = value; }
 	public bool IsStored => State is not null || Fill is not null;
+	public bool IsScreenLoop => settings.Depth == 0 && program.HasLoop;
 
 	public bool AddTarget( PipelineTarget target )
 	{

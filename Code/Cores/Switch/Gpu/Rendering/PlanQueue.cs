@@ -23,10 +23,14 @@ public sealed class PlanQueue
 	private long _frame = 1;
 	private long _posted;
 	private long _taken;
+	private int _merged;
+	private volatile bool _isBacklogged;
 	private bool _isClosed;
 
 	public Action Blocked { get; set; }
 	public List<ProgramBatch> StoredBatches { get; } = new();
+	public Queue<ProgramBatch> Merges { get; } = new();
+	public bool IsBacklogged { get => _isBacklogged; set => _isBacklogged = value; }
 	public ConcurrentQueue<ProgramBatch> NewBatches { get; } = new();
 
 	public PlanQueue()
@@ -54,6 +58,10 @@ public sealed class PlanQueue
 			_completed.Wait( 1 );
 		}
 	}
+
+	public void AddMerged() => Interlocked.Increment( ref _merged );
+
+	public int TakeMerged() => Interlocked.Exchange( ref _merged, 0 );
 
 	public void Close()
 	{

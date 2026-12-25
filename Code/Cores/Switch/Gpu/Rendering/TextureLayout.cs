@@ -144,7 +144,7 @@ public sealed class TextureLayout
 				{
 					Span<byte> target = result.AsSpan( at, hostSize );
 					Span<byte> linear = rows is null ? target : rows.AsSpan( 0, rowSize * level.Height );
-					ReadLevel( source, layer * _layerSize + level.Offset, level, z, linear );
+					ReadLevel( source, layer % _descriptor.Layers * _layerSize + level.Offset, level, z, linear );
 					if ( rows is not null )
 						TexelConverter.Convert( _format, linear, Math.Max( _descriptor.Width >> i, 1 ), Math.Max( _descriptor.Height >> i, 1 ), target );
 				}

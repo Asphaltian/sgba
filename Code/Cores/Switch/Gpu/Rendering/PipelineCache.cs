@@ -1,10 +1,6 @@
-using System.Collections.Concurrent;
-
 namespace Emulotl.Switch;
 
 public readonly record struct DrawPipeline( Pipeline Pipeline, DrawShape Shape );
-
-public readonly record struct ComputePipeline( Pipeline Pipeline, StageLayout Layout );
 
 public sealed class PipelineCache
 {
@@ -20,11 +16,13 @@ public sealed class PipelineCache
 	private readonly List<Pipeline> _newPipelines = new();
 	private readonly List<PipelineVariant> _newVariants = new();
 	private readonly List<ShaderProgram[]> _batches = new();
+	private readonly List<ShaderProgram[]> _merges = new();
 	private readonly ulong _fill;
 	private readonly ulong _interpreter;
 
 	public Pipeline Copy { get; }
 	public Pipeline Picture { get; }
+	public Pipeline ComputeInterpreter { get; }
 
 	public PipelineCache( PipelineArchive archive, ShaderCache shaders )
 	{
@@ -36,6 +34,7 @@ public sealed class PipelineCache
 			Get( fill );
 		_interpreter = Add( InterpreterSource.Build() );
 		GetInterpreter( FillSource.PictureSettings ).AddTarget( new PipelineTarget( ImageFormat.RGBA8888, ImageFormat.None, false, 1 ) );
+		ComputeInterpreter = Find( Add( InterpreterSource.BuildCompute() ), default, InterpreterSource.BuildCompute );
 		KeepBasics();
 		bool isIntact = archive is null || archive.TryLoad( shaders, this );
 		foreach ( DrawPipeline known in _pipelines.Values )
@@ -46,6 +45,32 @@ public sealed class PipelineCache
 		_newVariants.Clear();
 		if ( !isIntact )
 			archive.Write( _batches );
+		Merge( archive?.MergeCount ?? 0 );
+	}
+
+	private void Merge( int doneCount )
+	{
+		Dictionary<bool, List<ShaderProgram[]>> parts = new() { [false] = new(), [true] = new() };
+		foreach ( ShaderProgram[] batch in _batches.Where( batch => !batch[0].IsAlone && !_basics.Contains( batch[0] ) ).ToArray() )
+		{
+			List<ShaderProgram[]> open = parts[batch[0].HasDiscard];
+			open.Add( batch );
+			if ( open.Sum( part => part.Length ) < ShaderBatch.MergeLimit )
+				continue;
+
+			ShaderProgram[] merged = open.SelectMany( part => part ).ToArray();
+			if ( doneCount-- > 0 )
+			{
+				_batches.RemoveAll( open.Contains );
+				_batches.Add( merged );
+			}
+			else
+			{
+				_merges.Add( merged );
+			}
+
+			open.Clear();
+		}
 	}
 
 	public void KeepBatch()
@@ -55,7 +80,7 @@ public sealed class PipelineCache
 		_newPrograms.Clear();
 	}
 
-	private static void Close( List<ShaderProgram> programs )
+	private static void Close( IEnumerable<ShaderProgram> programs )
 	{
 		foreach ( ShaderProgram program in programs )
 			program.Close();
@@ -132,6 +157,7 @@ public sealed class PipelineCache
 
 		Pipeline pipeline = new( program, settings ) { State = state, Fill = fill };
 		program.Pipelines.Add( pipeline );
+		program.IsAwaited |= program.IsCompute || pipeline.IsScreenLoop;
 		_newPipelines.Add( pipeline );
 		return _bySettings[(hash, settings)] = pipeline;
 	}
@@ -142,29 +168,45 @@ public sealed class PipelineCache
 			_newVariants.Add( new PipelineVariant( pipeline, target ) );
 	}
 
-	public void TakeStored( List<ProgramBatch> batches ) => batches.AddRange( _batches.Select( ProgramBatch.Describe ) );
-
-	public void TakeNew( ConcurrentQueue<ProgramBatch> batches )
+	public void TakeStored( PlanQueue queue )
 	{
-		Close( _newPrograms );
+		queue.StoredBatches.AddRange( _batches.OrderBy( programs => !programs.Any( program => program.IsAwaited || _basics.Contains( program ) ) ).Select( ProgramBatch.Describe ) );
+		foreach ( ShaderProgram[] programs in _merges )
+			queue.Merges.Enqueue( new ProgramBatch( programs, [] ) );
+	}
+
+	public void TakeNew( PlanQueue queue )
+	{
 		foreach ( ShaderProgram[] programs in Split( _newPrograms ) )
 		{
+			if ( queue.IsBacklogged && CanGrow( programs ) )
+				continue;
+
+			Close( programs );
 			_batches.Add( programs );
-			batches.Enqueue( new ProgramBatch( programs, [] ) );
-			_archive?.Add( _newPipelines.Where( pipeline => programs.Contains( pipeline.Program ) ).ToArray() );
+			_newPrograms.RemoveAll( programs.Contains );
+			queue.NewBatches.Enqueue( new ProgramBatch( programs, [] ) );
+			_archive?.Add( Remove( _newPipelines, pipeline => programs.Contains( pipeline.Program ) ) );
 		}
 
 		if ( _newPipelines.Count > 0 )
-			_archive?.Add( _newPipelines.Where( pipeline => !_newPrograms.Contains( pipeline.Program ) ).ToArray() );
-		if ( _newVariants.Count > 0 )
+			_archive?.Add( Remove( _newPipelines, pipeline => !_newPrograms.Contains( pipeline.Program ) ) );
+		if ( _newVariants.Count > 0 && Remove( _newVariants, variant => !_newPrograms.Contains( variant.Pipeline.Program ) ) is { Length: > 0 } variants )
 		{
-			batches.Enqueue( new ProgramBatch( [], [.. _newVariants] ) );
-			_archive?.Add( _newVariants );
+			queue.NewBatches.Enqueue( new ProgramBatch( [], variants ) );
+			_archive?.Add( variants );
 		}
 
-		_newPrograms.Clear();
-		_newPipelines.Clear();
-		_newVariants.Clear();
+		_archive?.AddMerges( queue.TakeMerged() );
+	}
+
+	private static bool CanGrow( ShaderProgram[] batch ) => batch.Length < ShaderBatch.Limit && !batch[0].IsAlone && !batch[0].IsAwaited;
+
+	private static T[] Remove<T>( List<T> items, Predicate<T> isTaken )
+	{
+		T[] taken = items.FindAll( isTaken ).ToArray();
+		items.RemoveAll( isTaken );
+		return taken;
 	}
 
 	private static List<ShaderProgram[]> Split( List<ShaderProgram> programs )

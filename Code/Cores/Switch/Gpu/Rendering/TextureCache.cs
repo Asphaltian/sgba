@@ -30,9 +30,10 @@ public sealed class TextureCache( SurfaceCache surfaces )
 		public int SurfaceCount = -1;
 	}
 
+	public const int CubeFaces = 6;
+
 	private const long PlansToLive = 600;
 	private const int MaximumLayers = 2048;
-	private const int CubeFaces = 6;
 
 	private readonly Dictionary<Key, Entry> _entries = new();
 	private readonly Dictionary<SamplerDescriptor, SamplerImage> _samplers = new();
@@ -163,7 +164,8 @@ public sealed class TextureCache( SurfaceCache surfaces )
 		{
 			Discard( plan, entry );
 			bool hasSpareLayer = shape == TextureShape.PlaneArray && entry.Layers == CubeFaces;
-			entry.Assembled = CreateTarget( plan, shape, kind, layout.Width, layout.Height, isVolume ? layout.Depth : hasSpareLayer ? CubeFaces + 1 : entry.Layers, layout.LevelCount );
+			int layers = hasSpareLayer ? CubeFaces + 1 : GetHostLayers( shape, entry.Layers );
+			entry.Assembled = CreateTarget( plan, shape, kind, layout.Width, layout.Height, isVolume ? layout.Depth : layers, layout.LevelCount );
 			entry.Stages = layout.LevelCount == 1 || !isVolume ? [] : new TextureImage[layout.LevelCount];
 		}
 		else
@@ -217,8 +219,10 @@ public sealed class TextureCache( SurfaceCache surfaces )
 		int size = 0;
 		for ( int level = 0; level < image.Levels; level++ )
 			size += Math.Max( image.Width >> level, 1 ) * Math.Max( image.Height >> level, 1 );
-		return size * CubeFaces * image.Kind.HostTexelSize;
+		return size * image.Depth * image.Kind.HostTexelSize;
 	}
+
+	private static int GetHostLayers( TextureShape shape, int layers ) => shape == TextureShape.CubeArray ? Math.Max( layers, 2 * CubeFaces ) : layers;
 
 	private static bool IsDirect( TextureShape shape, int level ) => shape != TextureShape.Volume || level == 0;
 
@@ -280,18 +284,18 @@ public sealed class TextureCache( SurfaceCache surfaces )
 		if ( entry.Image is not null )
 			plan.Retired.Add( entry.Image );
 
+		int layers = GetHostLayers( shape, entry.Layers );
 		entry.Image = new TextureImage
 		{
 			Shape = shape,
 			Format = entry.Format.Host,
 			Width = entry.Layout.Width,
 			Height = entry.Layout.Height,
-			Depth = shape == TextureShape.Volume ? entry.Layout.Depth : entry.Layers,
+			Depth = shape == TextureShape.Volume ? entry.Layout.Depth : layers,
 			Levels = entry.Layout.LevelCount,
 		};
 		TextureImage image = entry.Image;
 		TextureLayout layout = entry.Layout;
-		int layers = entry.Layers;
 		plan.Create( image, () => Decode( image, layout, source, layers ) );
 	}
 
@@ -307,7 +311,7 @@ public sealed class TextureCache( SurfaceCache surfaces )
 		if ( _blanks[(int)shape] is { } blank )
 			return blank;
 
-		int depth = shape is TextureShape.Cube or TextureShape.CubeArray ? CubeFaces : 1;
+		int depth = GetHostLayers( shape, shape == TextureShape.Cube ? CubeFaces : 1 );
 		TextureImage created = new TextureImage { Shape = shape, Format = ImageFormat.RGBA8888, Width = 1, Height = 1, Depth = depth, Levels = 1 };
 		plan.Create( created, () => created.CreateHost( RentCleared( depth * 4 ), depth * 4 ) );
 		return _blanks[(int)shape] = created;

@@ -17,12 +17,15 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 		GeometryBatch,
 		Jumps,
 		SharedMemory,
+		Merge,
 	}
 
 	private readonly Dictionary<TranslatedShader, int> _shaders = new();
 	private readonly Dictionary<Pipeline, int> _pipelines = new();
 	private int _pipelineCount;
 	private bool _hasFile;
+
+	public int MergeCount { get; private set; }
 
 	public bool TryLoad( ShaderCache cache, PipelineCache pipelines )
 	{
@@ -43,6 +46,12 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 			while ( stream.Position < stream.Length )
 			{
 				RecordKind kind = (RecordKind)reader.ReadByte();
+				if ( kind == RecordKind.Merge )
+				{
+					MergeCount++;
+					continue;
+				}
+
 				if ( kind == RecordKind.Jumps )
 				{
 					jumps = new uint[reader.ReadInt32()];
@@ -108,6 +117,7 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 		catch ( Exception ex ) when ( ex is EndOfStreamException or ArgumentOutOfRangeException )
 		{
 			EmuLog.Write( LogCategory.Video, LogLevel.Error, $"{path} is damaged: {ex.Message}" );
+			MergeCount = 0;
 			return false;
 		}
 
@@ -163,7 +173,7 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 	{
 		foreach ( Pipeline pipeline in pipelines )
 		{
-			if ( pipeline.Program.IsCompute )
+			if ( pipeline.Program.Source is not null )
 				AddCompute( writer, pipeline.Program );
 			else if ( pipeline.Fill is { } fill )
 				AddFill( writer, pipeline, fill );
@@ -198,8 +208,22 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 
 	private int GetIndex( TranslatedShader shader ) => shader is null ? -1 : _shaders[shader];
 
-	public void Add( List<PipelineVariant> variants )
+	public void AddMerges( int count )
 	{
+		if ( count == 0 )
+			return;
+
+		byte[] records = new byte[count];
+		Array.Fill( records, (byte)RecordKind.Merge );
+		using Stream stream = files.OpenForWriting( path, FileMode.Append );
+		stream.Write( records );
+	}
+
+	public void Add( PipelineVariant[] variants )
+	{
+		if ( variants.Length == 0 )
+			return;
+
 		using Stream stream = files.OpenForWriting( path, FileMode.Append );
 		using BinaryWriter writer = new( stream );
 		Add( writer, variants.Select( variant => variant.Pipeline ).Where( pipeline => pipeline.Fill is not null && !_pipelines.ContainsKey( pipeline ) ).Distinct().ToArray() );

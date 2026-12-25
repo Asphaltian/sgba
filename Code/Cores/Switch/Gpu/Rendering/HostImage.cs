@@ -49,7 +49,7 @@ public sealed class TextureImage : HostImage
 				host = (data is null ? volume : volume.WithData( data, size )).Finish();
 				break;
 			case TextureShape.Cube or TextureShape.CubeArray:
-				TextureCubeBuilder cube = Texture.CreateCube( Width, Height, Format ).WithMips( Levels );
+				TextureCubeBuilder cube = Texture.CreateCube( Width, Height, Format ).WithArrayCount( Depth / TextureCache.CubeFaces ).WithMips( Levels );
 				if ( IsTarget )
 					cube = cube.WithUAVBinding();
 				host = (data is null ? cube : cube.WithData( data, size )).Finish();
@@ -76,12 +76,6 @@ public sealed class SamplerImage( SamplerDescriptor descriptor )
 
 public sealed class RenderSurface : HostImage
 {
-	private const int RepeatsToTrust = 30;
-	private const int LongestGap = 8;
-
-	private long _playedPlan;
-	private int _repeats;
-
 	public GpuMemory Memory { get; init; }
 	public ulong Address { get; init; }
 	public ulong GuestAddress { get; init; }
@@ -100,7 +94,6 @@ public sealed class RenderSurface : HostImage
 	public long LastPlan { get; set; }
 	public int PixelWidth => Math.Max( Width / Samples.X, 1 );
 	public int PixelHeight => Math.Max( Height / Samples.Y, 1 );
-	public bool IsRedrawn => _repeats >= RepeatsToTrust;
 
 	public void CreateHost()
 		=> SetHost( Texture.CreateRenderTarget()
@@ -109,13 +102,4 @@ public sealed class RenderSurface : HostImage
 			.WithMSAA( SampleGrid.GetAmount( Samples.HostCount ) )
 			.WithUAVBinding( IsSnapshot && !Kind.IsDepth )
 			.Create() );
-
-	public void Play( long plan )
-	{
-		if ( plan == _playedPlan )
-			return;
-
-		_repeats = plan - _playedPlan <= LongestGap ? _repeats + 1 : 0;
-		_playedPlan = plan;
-	}
 }

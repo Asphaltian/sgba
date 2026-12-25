@@ -194,6 +194,13 @@ public static class ShaderLibrary
 			}
 		}
 
+		float3 Fold( float3 position, uint border )
+		{
+			if ( border == 0u ) return position;
+			uint axes = Heap[border];
+			return select( bool3( (axes & 8u) != 0u, (axes & 16u) != 0u, (axes & 32u) != 0u ), abs( position ), position );
+		}
+
 		float Cover( float texel, float size, bool isLinear )
 		{
 			if ( isLinear ) return saturate( texel + 0.5 ) * saturate( size - texel + 0.5 );
@@ -255,11 +262,13 @@ public static class ShaderLibrary
 			return uint4( size.xy >> GetSampleBits( state ), size.zw );
 		}
 
+		uint ReadWord( uint at ) { return Heap[min( at, {{Renderer.ZeroWord}}u )]; }
+
 		uint ReadBytes( uint address )
 		{
 			uint shift = (address & 3u) * 8u;
-			uint word = Heap[address >> 2];
-			return shift == 0u ? word : (word >> shift) | (Heap[(address >> 2) + 1u] << (32u - shift));
+			uint word = ReadWord( address >> 2 );
+			return shift == 0u ? word : (word >> shift) | (ReadWord( (address >> 2) + 1u ) << (32u - shift));
 		}
 
 		uint ReadUniform( uint start, uint at )
@@ -322,6 +331,8 @@ public static class ShaderLibrary
 		public bool IsCube => Type.StartsWith( "TextureCube" );
 		private bool IsLayered => Type.EndsWith( "Array" );
 
+		public string Fold => IsCube ? "" : PositionType == "float2" ? "position = Fold( float3( position, 0.0 ), image.z ).xy;\n\t" : "position = Fold( position, image.z );\n\t";
+
 		public string Enclose( string color, string level ) => IsCube ? color : $"Finish{Shape}( image, {color}, position, {level} )";
 	}
 
@@ -375,22 +386,22 @@ public static class ShaderLibrary
 
 			float4 Sample{{kind.Shape}}( uint3 image, {{kind.PositionType}} position )
 			{
-				return {{kind.Enclose( $"{kind.Image}.Sample( {Filter}, position )", $"image.z == 0u ? 0.0 : {level}" )}};
+				{{kind.Fold}}return {{kind.Enclose( $"{kind.Image}.Sample( {Filter}, position )", $"image.z == 0u ? 0.0 : {level}" )}};
 			}
 
 			float4 SampleBias{{kind.Shape}}( uint3 image, {{kind.PositionType}} position, float bias )
 			{
-				return {{kind.Enclose( $"{kind.Image}.SampleBias( {Filter}, position, bias )", $"image.z == 0u ? 0.0 : {level} + bias" )}};
+				{{kind.Fold}}return {{kind.Enclose( $"{kind.Image}.SampleBias( {Filter}, position, bias )", $"image.z == 0u ? 0.0 : {level} + bias" )}};
 			}
 
 			float4 SampleLevel{{kind.Shape}}( uint3 image, {{kind.PositionType}} position, float level )
 			{
-				return {{kind.Enclose( $"{kind.Image}.SampleLevel( {Filter}, position, level )", "level" )}};
+				{{kind.Fold}}return {{kind.Enclose( $"{kind.Image}.SampleLevel( {Filter}, position, level )", "level" )}};
 			}
 
 			float4 SampleGradient{{kind.Shape}}( uint3 image, {{kind.PositionType}} position, {{kind.PlaceType}} x, {{kind.PlaceType}} y )
 			{
-				return {{kind.Enclose( $"{kind.Image}.SampleGrad( {Filter}, position, x, y )", "0.0" )}};
+				{{kind.Fold}}return {{kind.Enclose( $"{kind.Image}.SampleGrad( {Filter}, position, x, y )", "0.0" )}};
 			}
 			""";
 	}
@@ -421,7 +432,7 @@ public static class ShaderLibrary
 	private static string DescribeGathers( TextureKind kind ) => $$"""
 		float4 GatherChannel{{kind.Shape}}( uint3 image, {{kind.PositionType}} position, uint channel )
 		{
-			float4 texels = channel == 2u ? {{kind.Image}}.GatherRed( {{Filter}}, position )
+			{{kind.Fold}}float4 texels = channel == 2u ? {{kind.Image}}.GatherRed( {{Filter}}, position )
 				: channel == 3u ? {{kind.Image}}.GatherGreen( {{Filter}}, position )
 				: channel == 4u ? {{kind.Image}}.GatherBlue( {{Filter}}, position )
 				: {{kind.Image}}.GatherAlpha( {{Filter}}, position );

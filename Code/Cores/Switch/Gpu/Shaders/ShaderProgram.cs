@@ -10,9 +10,9 @@ public sealed class ShaderProgram
 	private int _vertex;
 	private Dictionary<RenderSettings, int> _pixels;
 
-	public string Vertex { get; private set; }
-	public string Pixel { get; private set; }
-	public string Compute { get; private set; }
+	public string Vertex { get; }
+	public string Pixel { get; }
+	public string Compute { get; }
 	public ulong Hash { get; }
 	public bool IsCompute { get; }
 	public bool HasDiscard { get; }
@@ -41,6 +41,7 @@ public sealed class ShaderProgram
 	{
 		Compute = compute;
 		IsCompute = true;
+		HasLoop = compute.Contains( LoopStart );
 		Hash = GetHash( compute );
 	}
 
@@ -68,7 +69,6 @@ public sealed class ShaderProgram
 		_pixels = pixels;
 		if ( IsCompute && file is not null )
 			Shader = new ComputeShader( file.Shader );
-		Vertex = Pixel = Compute = null;
 		IsReady = true;
 	}
 

@@ -64,7 +64,14 @@ public sealed partial class EmulatorComponent
 		private bool _waitPrologueVideoFrameWait;
 		private bool _waitPrologueAudioWait;
 
-		public EmulatorCoreThread( IEmulatorCore core, SemaphoreSlim coreGate, Func<ushort> readInputKeysActive, Func<long> readSticks, Func<int> readTouchState, Action<string> logError, Action resetCallback )
+		public EmulatorCoreThread(
+			IEmulatorCore core,
+			SemaphoreSlim coreGate,
+			Func<ushort> readInputKeysActive,
+			Func<long> readSticks,
+			Func<int> readTouchState,
+			Action<string> logError,
+			Action resetCallback )
 		{
 			Core = core;
 			_coreGate = coreGate;
@@ -108,14 +115,14 @@ public sealed partial class EmulatorComponent
 			Sync.SetAudioSync( false );
 			Sync.SetVideoSync( false );
 			Sync.ForceFrame();
-			SignalStateOnThread();
+			_stateOnThreadSignal.Signal();
 			_cts = null;
 		}
 
 		public void Reset()
 		{
 			SendRequest( EmulatorCoreThreadRequest.Reset );
-			SignalStateOnThread();
+			_stateOnThreadSignal.Signal();
 			Sync.ForceFrame();
 		}
 
@@ -123,7 +130,7 @@ public sealed partial class EmulatorComponent
 		{
 			SendRequest( EmulatorCoreThreadRequest.Pause );
 			WaitPrologue();
-			SignalStateOnThread();
+			_stateOnThreadSignal.Signal();
 			Sync.ForceFrame();
 		}
 
@@ -131,7 +138,7 @@ public sealed partial class EmulatorComponent
 		{
 			CancelRequest( EmulatorCoreThreadRequest.Pause );
 			WaitEpilogue();
-			SignalStateOnThread();
+			_stateOnThreadSignal.Signal();
 			Sync.ForceFrame();
 		}
 
@@ -150,7 +157,7 @@ public sealed partial class EmulatorComponent
 
 			_runQueue.Enqueue( run );
 			SendRequest( EmulatorCoreThreadRequest.RunOn );
-			SignalStateOnThread();
+			_stateOnThreadSignal.Signal();
 			Sync.ForceFrame();
 		}
 
@@ -334,12 +341,6 @@ public sealed partial class EmulatorComponent
 			{
 				_state = state;
 			}
-		}
-
-		private void SignalStateOnThread()
-		{
-			try { _stateOnThreadSignal.Release(); }
-			catch ( SemaphoreFullException ) { }
 		}
 	}
 }

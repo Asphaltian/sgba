@@ -26,8 +26,11 @@ public sealed partial class Renderer
 		uint[] words = _plan.Words;
 		for ( int i = 0; i < layout.Uniforms.Length; i++ )
 		{
-			if ( layout.Uniforms[i] >= 0 )
-				words[record + layout.Uniforms[i]] = (uint)_buffers.Get( _plan, memory, i < ranges.Length ? ranges[i].Address : 0, shader.UniformSizes[i] * 4 );
+			if ( layout.Uniforms[i] < 0 )
+				continue;
+
+			BufferRange range = i < ranges.Length ? ranges[i] : default;
+			words[record + layout.Uniforms[i]] = (uint)_buffers.Get( _plan, memory, range.Address, range.Size, shader.UniformSizes[i] * 4 );
 		}
 
 		for ( int i = 0; i < shader.Storages.Count; i++ )
@@ -109,7 +112,7 @@ public sealed partial class Renderer
 		isEncoded &= !image.Kind.IsLinearized;
 
 		_plan.Words[at + 1] = state | order << OrderShift | (uint)texture.Samples.CountBits << SamplesShift;
-		_plan.Words[at + 2] = sampler.HasBorder ? WriteBorder( sampler.GetBorderAxes( CountAxes( binding.Shape ) ), border ) : 0;
+		_plan.Words[at + 2] = WriteBorder( sampler.GetAxes( CountAxes( binding.Shape ) ), border );
 		_plan.Images.Add( new ImagePatch( at, image, isEncoded ) );
 		_plan.Samplers.Add( new SamplerPatch( at + 1, _textures.GetSampler( sampler ) ) );
 	}

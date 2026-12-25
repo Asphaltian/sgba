@@ -7,7 +7,7 @@ public readonly record struct IndexRange( int First, int Count, uint Minimum, ui
 
 public sealed class BufferCache( HeapAllocator allocator )
 {
-	private readonly record struct Key( ulong Address, int Size, int Kind );
+	private readonly record struct Key( ulong Address, int Length, int Size, int Kind );
 
 	private sealed class Entry
 	{
@@ -78,19 +78,23 @@ public sealed class BufferCache( HeapAllocator allocator )
 		entry.Reuses = 0;
 	}
 
-	public int Get( FramePlan plan, GpuMemory memory, ulong address, int size )
+	public int Get( FramePlan plan, GpuMemory memory, ulong address, int size ) => Get( plan, memory, address, (ulong)size, size );
+
+	public int Get( FramePlan plan, GpuMemory memory, ulong address, ulong available, int size )
 	{
 		if ( (address & 3) == 0 && _written.IsWritten( address, size ) )
 			return _written.Get( plan, memory, address, size );
 
+		int length = (int)Math.Min( available, (ulong)size );
 		int words = size + 3 >> 2;
-		Entry entry = Find( plan, memory, new Key( address, size, 0 ), out bool isCurrent );
+		Entry entry = Find( plan, memory, new Key( address, length, size, 0 ), out bool isCurrent );
 		if ( isCurrent )
 			return entry.Persistent >= 0 ? entry.Persistent : entry.Transient;
 
 		int at = plan.Reserve( words );
 		Span<uint> target = plan.Words.AsSpan( at, words );
-		CopyWords( memory, address, size, plan.Words, at );
+		CopyWords( memory, address, length, plan.Words, at );
+		target[(length + 3 >> 2)..].Clear();
 		if ( entry.Loaded != plan.Number || !target.SequenceEqual( plan.Words.AsSpan( entry.Transient - plan.Start, words ) ) )
 			return Finish( plan, entry, at, words );
 
@@ -103,7 +107,7 @@ public sealed class BufferCache( HeapAllocator allocator )
 	public IndexRange GetIndices( FramePlan plan, GpuMemory memory, ulong address, int size, int count, Primitive primitive, bool hasRestart, uint restart )
 	{
 		int kind = (int)primitive + 1 << KindPrimitive | size | (hasRestart ? KindRestart : 0);
-		Entry entry = Find( plan, memory, new Key( address, count * size, kind ), out bool isCurrent );
+		Entry entry = Find( plan, memory, new Key( address, count * size, count * size, kind ), out bool isCurrent );
 		if ( isCurrent )
 			return entry.Range with { First = entry.Persistent >= 0 ? entry.Persistent : entry.Transient };
 
@@ -191,7 +195,7 @@ public sealed class BufferCache( HeapAllocator allocator )
 		bool isComplete = true;
 		if ( entry.Changes != memory.Changes || !entry.IsSettled )
 		{
-			int version = Watch( memory, key.Address, (ulong)key.Size );
+			int version = Watch( memory, key.Address, (ulong)key.Length );
 			bool isSettled = memory.Guest.IsSettled( version );
 			isUnchanged = version == entry.Version;
 			isComplete = isUnchanged && isSettled == entry.IsSettled;

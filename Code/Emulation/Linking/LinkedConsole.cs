@@ -57,11 +57,11 @@ public sealed class LinkedConsole
 
 	public byte[] TakeState() => Interlocked.Exchange( ref _latestState, null );
 
-	public void Wake() => Signal( _wake );
+	public void Wake() => _wake.Signal();
 
 	internal void WaitForWake( int milliseconds ) => _wake.Wait( milliseconds );
 
-	internal void GrantFrame() => Signal( _frameCredit );
+	internal void GrantFrame() => _frameCredit.Signal( FrameCreditMax );
 
 	internal bool TakeFrameCredit( int milliseconds, CancellationToken token ) =>
 		_midFrame || _frameCredit.Wait( milliseconds, token );
@@ -105,11 +105,5 @@ public sealed class LinkedConsole
 
 		if ( !IsLocal && frame % StateIntervalFrames == 0 )
 			Interlocked.Exchange( ref _latestState, Core.SaveState( null ) );
-	}
-
-	private static void Signal( SemaphoreSlim semaphore )
-	{
-		try { semaphore.Release(); }
-		catch ( SemaphoreFullException ) { }
 	}
 }

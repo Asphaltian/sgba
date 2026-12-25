@@ -18,7 +18,7 @@ public sealed partial class InterpreterAssembler
 	private readonly List<string> _outputs = new();
 	private readonly List<Scope> _scopes = new();
 
-	private InterpreterAssembler( string text, string entry, InterpreterInterface ports )
+	private InterpreterAssembler( string text, string entry, InterpreterInterface ports = null )
 	{
 		int start = text.IndexOf( entry, StringComparison.Ordinal );
 		_tokens = new InterpreterTokens( text, text.IndexOf( '{', start ) );
@@ -26,18 +26,29 @@ public sealed partial class InterpreterAssembler
 	}
 
 	public static uint[] AssembleVertex( string text, PipelineState state )
-		=> new InterpreterAssembler( text, "MainVs(", new InterpreterInterface( state ) ).Assemble( isVertex: true );
+	{
+		InterpreterInterface ports = new( state );
+		return new InterpreterAssembler( text, "MainVs(", ports ).Assemble( ports.VertexInputs );
+	}
 
 	public static uint[] AssemblePixel( string text, PipelineState state )
-		=> new InterpreterAssembler( text, "MainPs(", new InterpreterInterface( state ) ).Assemble( isVertex: false );
-
-	private uint[] Assemble( bool isVertex )
 	{
-		foreach ( InterpreterPort port in isVertex ? _interface.VertexInputs : _interface.PixelInputs )
+		InterpreterInterface ports = new( state );
+		return new InterpreterAssembler( text, "MainPs(", ports ).Assemble( ports.PixelInputs );
+	}
+
+	public static uint[] AssembleCompute( string text ) => new InterpreterAssembler( text, "MainCs(" ).Assemble( InterpreterInterface.ComputeInputs );
+
+	private uint[] Assemble( IEnumerable<InterpreterPort> inputs )
+	{
+		foreach ( InterpreterPort port in inputs )
 			Import( port );
 		ReadStatement();
+		AddEnd();
 		return _code.Assemble();
 	}
+
+	private void AddEnd() => _code.Add( InterpreterOperation.Find( InterpreterOperation.End, default ), -1, [] );
 
 	private void Import( in InterpreterPort port )
 	{
@@ -239,7 +250,7 @@ public sealed partial class InterpreterAssembler
 		_tokens.Take();
 		_tokens.Expect( ";" );
 		Export();
-		_code.Add( InterpreterOperation.Find( InterpreterOperation.End, default ), -1, [] );
+		AddEnd();
 	}
 
 	private void Export()
@@ -272,6 +283,12 @@ public sealed partial class InterpreterAssembler
 		{
 			name = _tokens.Take();
 			ReadDeclaration( name, type );
+			return;
+		}
+
+		if ( name == Heap )
+		{
+			StoreWord();
 			return;
 		}
 
@@ -339,6 +356,14 @@ public sealed partial class InterpreterAssembler
 		Value index = ReadExpression();
 		_tokens.Expect( "]" );
 		return index;
+	}
+
+	private void StoreWord()
+	{
+		Value address = ReadIndex();
+		_tokens.Expect( "=" );
+		Value value = Convert( ReadExpression(), ScalarKind.Uint );
+		_code.Add( InterpreterOperation.Find( InterpreterOperation.StoreHeap, ScalarKind.Uint ), -1, [address.Parts[0], value.Parts[0]] );
 	}
 
 	private void StoreElement( in Variable array )

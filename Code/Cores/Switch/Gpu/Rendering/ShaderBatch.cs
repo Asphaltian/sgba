@@ -5,20 +5,20 @@ namespace Emulotl.Switch;
 public sealed class ShaderBatch
 {
 	public const int Limit = 8;
+	public const int MergeLimit = 32;
 
-	private const string FileName = "batch.shader";
+	private const string Folder = "switch";
 
 	private readonly ProgramBatch _batch;
 	private readonly ShaderFiles _files;
-	private readonly StageList _stages;
+	private StageList _stages;
 	private readonly Task<Shader> _compilation;
 
 	public ShaderBatch( ProgramBatch batch, ShaderFiles files )
 	{
 		_batch = batch;
 		_files = files;
-		_stages = batch.Programs[0].IsCompute ? null : new StageList( batch.Programs );
-		_compilation = Compile( batch.Programs[0].Compute );
+		_compilation = Compile();
 	}
 
 	public PipelineVariant[] Variants => _batch.Variants;
@@ -55,19 +55,32 @@ public sealed class ShaderBatch
 		EmuLog.Write( LogCategory.Video, LogLevel.Error, $"Shader failed to compile: {_compilation.Exception?.InnerException?.Message}" );
 	}
 
-	private async Task<Shader> Compile( string compute )
+	private async Task<Shader> Compile()
 	{
-		(BaseFileSystem files, string path) = await GameTask.RunInThreadAsync( () => WriteFile( compute ) );
+		(BaseFileSystem files, string path) = await GameTask.RunInThreadAsync( WriteFile );
 		return await Shader.CompileFileAsync( files, path );
 	}
 
-	private (BaseFileSystem Files, string Path) WriteFile( string compute )
+	private (BaseFileSystem Files, string Path) WriteFile()
 	{
-		string text = compute is null ? _stages.Write() : ShaderLibrary.ComputeHeader + ShaderLibrary.Complete( compute );
-		string folder = $"switch_{ShaderProgram.GetHash( text ):x16}";
 		BaseFileSystem files = FileSystem.CreateMemoryFileSystem();
-		files.CreateDirectory( folder );
-		files.WriteAllText( $"{folder}/{FileName}", text );
-		return (files, $"{folder}/{FileName}");
+		files.CreateDirectory( Folder );
+		string header = ShaderLibrary.ComputeHeader;
+		string text;
+		if ( _batch.Programs[0].Compute is { } compute )
+		{
+			text = ShaderLibrary.Complete( compute );
+		}
+		else
+		{
+			_stages = new StageList( _batch.Programs );
+			header = _stages.Declare();
+			text = _stages.Write();
+		}
+
+		string name = $"{ShaderProgram.GetHash( header, text ):x16}";
+		files.WriteAllText( $"{Folder}/{name}.slangh", text );
+		files.WriteAllText( $"{Folder}/{name}.shader", $"{header}#include \"{name}.slangh\"\n" );
+		return (files, $"{Folder}/{name}.shader");
 	}
 }

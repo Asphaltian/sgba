@@ -26,7 +26,6 @@ public sealed partial class PlanPlayer
 	private readonly HashSet<HostImage> _copied = new();
 	private readonly RenderAttributes _attributes = new();
 	private readonly Dictionary<(HostImage, HostImage), RenderTarget> _targets = new();
-	private readonly HashSet<HostImage> _sources = new();
 	private readonly ShaderFiles _files = new();
 	private readonly Queue<(int Play, HostImage Image)> _retired = new();
 	private readonly Bitmap _bitmap = new( BitmapSize, BitmapSize );
@@ -57,6 +56,7 @@ public sealed partial class PlanPlayer
 		queue.StoredBatches.Clear();
 		_heap = new GpuBuffer<uint>( Renderer.HeapWords, GpuBuffer.UsageFlags.Structured | GpuBuffer.UsageFlags.Index | GpuBuffer.UsageFlags.IndirectDrawArguments, "switch_heap" );
 		_heap.SetData<uint>( new uint[FramePlan.ArgumentWords * 2], Renderer.EmptyArguments );
+		_heap.SetData<uint>( new uint[1], Renderer.ZeroWord );
 		_attributes.Set( "Heap", _heap );
 		_nothing.SetData( new GpuBuffer.IndirectDispatchArguments[1] );
 		_scene = new Scene();
@@ -94,6 +94,7 @@ public sealed partial class PlanPlayer
 		_files.Update();
 		FinishShaders();
 		StartShaders();
+		MergeShaders();
 		while ( (_files.CanPlay || scope == PlanScope.All) && Queue.TryPeek( scope, out FramePlan plan ) && (_nextStep > 0 || Prepare( plan ) || scope == PlanScope.All) )
 		{
 			if ( isPlayed && isGpuBusy && scope == PlanScope.Taken )
@@ -132,7 +133,6 @@ public sealed partial class PlanPlayer
 
 	private bool Prepare( FramePlan plan )
 	{
-		FindSources( plan );
 		FindNeeded( plan );
 		foreach ( ImageCreation creation in plan.Creations )
 		{
@@ -144,28 +144,7 @@ public sealed partial class PlanPlayer
 		return _needed.Count == 0 && _cold.Count == 0;
 	}
 
-	private void FindSources( FramePlan plan )
-	{
-		_sources.Clear();
-		bool isKept = false;
-		for ( int i = plan.Steps.Length - 1; i >= 0; i-- )
-		{
-			ref readonly PlanStep step = ref plan.Steps[i];
-			if ( step.Kind == PlanStepKind.Draw )
-				isKept = IsKept( step );
-			else if ( isKept && step.Kind == PlanStepKind.Sample )
-				_sources.Add( step.Color );
-			else if ( isKept && step.Kind is PlanStepKind.Copy or PlanStepKind.CopySlice )
-				_sources.Add( step.Source );
-		}
-	}
-
-	private bool NeedsPipeline( in PlanStep step ) => step.Kind switch
-	{
-		PlanStepKind.Draw => IsKept( step ),
-		PlanStepKind.Dispatch => true,
-		_ => false,
-	};
+	private static bool NeedsPipeline( in PlanStep step ) => step.Kind is PlanStepKind.Draw or PlanStepKind.Dispatch;
 
 	private Pipeline Choose( in PlanStep step )
 	{
@@ -183,9 +162,6 @@ public sealed partial class PlanPlayer
 
 	private static ShaderParts GetParts( in PipelineVariant variant )
 		=> new( variant.Pipeline.Program, variant.Pipeline.Settings.ShaderRaster, variant.Target.Samples );
-
-	private bool IsKept( in PlanStep step )
-		=> !step.Color.IsRedrawn || _sources.Contains( step.Color ) || step.Depth is not null && (!step.Depth.IsRedrawn || _sources.Contains( step.Depth ));
 
 	private void Upload( FramePlan plan )
 	{
@@ -301,8 +277,6 @@ public sealed partial class PlanPlayer
 					if ( target != bound )
 						_list.SetRenderTarget( target );
 					bound = target;
-					step.Color?.Play( plan.Number );
-					step.Depth?.Play( plan.Number );
 					Draw( plan, step, target );
 					break;
 			}
@@ -362,13 +336,23 @@ public sealed partial class PlanPlayer
 
 	private void Dispatch( in PlanStep step )
 	{
-		if ( step.Pipeline.Program.Shader is not { } compute )
+		Pipeline pipeline = Choose( step );
+		if ( pipeline.Program.Shader is not { } compute )
 			return;
 
-		step.Pipeline.Program.File.LastPlay = _plays;
-		Prove( GetVariant( step, step.Pipeline ) );
+		pipeline.Program.File.LastPlay = _plays;
+		Prove( GetVariant( step, pipeline ) );
 		_list.Attributes.Set( "uRecord", HeapPlace.Split( step.First ) );
-		Dispatch( compute, step.Threads );
+		Vector3Int threads = step.Threads;
+		if ( pipeline == step.Interpreter )
+		{
+			_list.Attributes.Set( "uCode", HeapPlace.Split( step.Place ) );
+			_list.Attributes.Set( "uSize", step.Pipeline.Program.Size );
+			_list.Attributes.Set( "uThreads", threads );
+			threads = new Vector3Int( threads.x * threads.y * threads.z, 1, 1 );
+		}
+
+		Dispatch( compute, threads );
 	}
 
 	private void Dispatch( ComputeShader compute, Vector3Int threads )
@@ -394,7 +378,7 @@ public sealed partial class PlanPlayer
 			_isImmediate |= _presented.Add( pipeline );
 			_hasPresented = true;
 		}
-		else if ( IsKept( step ) )
+		else
 			Prove( GetVariant( step, pipeline ) );
 
 		Graphics.PrimitiveType primitive = step.AreLines ? Graphics.PrimitiveType.Lines : Graphics.PrimitiveType.Triangles;

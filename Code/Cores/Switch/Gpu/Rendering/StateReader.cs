@@ -55,6 +55,7 @@ public static class StateReader
 	private const int VertexBuffers = 0x700;
 	private const uint EnabledBuffer = 1 << 12;
 	private const int IndependentBlend = 0x780;
+	private const int VertexBufferEnds = 0x7C0;
 	private const int LayerSizeShift = 2;
 	private const uint LinearLayout = 1 << 12;
 	private const uint ClampDisabled = 1 << 11;
@@ -186,6 +187,12 @@ public static class StateReader
 
 	public static ulong GetVertexBuffer( Engine3D engine, int index )
 		=> (ulong)engine.Registers[VertexBuffers + index * 4 + 1] << 32 | engine.Registers[VertexBuffers + index * 4 + 2];
+
+	public static ulong GetVertexBufferSize( Engine3D engine, int index )
+	{
+		ulong end = (ulong)engine.Registers[VertexBufferEnds + index * 2] << 32 | engine.Registers[VertexBufferEnds + index * 2 + 1];
+		return end - GetVertexBuffer( engine, index ) + 1;
+	}
 
 	public static void ReadDepth( Engine3D engine, PipelineState state, bool hasDepth, bool hasStencil )
 	{

@@ -2,22 +2,24 @@ namespace Emulotl.Switch;
 
 public sealed class InterpretedProgram
 {
-	private readonly uint[] _vertex;
-	private readonly uint[] _pixel;
+	private readonly uint[] _code;
+	private readonly int _pixel;
 	private long _planNumber;
 	private int _place;
 
-	private InterpretedProgram( uint[] vertex, uint[] pixel )
+	private InterpretedProgram( uint[] first, uint[] second )
 	{
-		_vertex = vertex;
-		_pixel = pixel;
+		_code = [.. first, .. second];
+		_pixel = first.Length;
 	}
 
-	public static InterpretedProgram Assemble( ShaderProgram program, PipelineState state )
+	public static InterpretedProgram Assemble( ShaderProgram program, PipelineState state = null )
 	{
 		try
 		{
-			return new InterpretedProgram( InterpreterAssembler.AssembleVertex( program.Vertex, state ), InterpreterAssembler.AssemblePixel( program.Pixel, state ) );
+			return program.IsCompute
+				? new InterpretedProgram( InterpreterAssembler.AssembleCompute( program.Compute ), [] )
+				: new InterpretedProgram( InterpreterAssembler.AssembleVertex( program.Vertex, state ), InterpreterAssembler.AssemblePixel( program.Pixel, state ) );
 		}
 		catch ( NotSupportedException ex )
 		{
@@ -26,17 +28,23 @@ public sealed class InterpretedProgram
 		}
 	}
 
-	public void WritePlaces( FramePlan plan, Span<uint> header )
+	public int Write( FramePlan plan )
 	{
 		if ( _planNumber != plan.Number )
 		{
 			_planNumber = plan.Number;
-			_place = plan.Reserve( _vertex.Length + _pixel.Length );
-			_vertex.CopyTo( plan.Words, _place );
-			_pixel.CopyTo( plan.Words, _place + _vertex.Length );
+			int at = plan.Reserve( _code.Length );
+			_code.CopyTo( plan.Words, at );
+			_place = plan.Start + at;
 		}
 
-		header[RecordLayout.VertexCode] = (uint)(plan.Start + _place);
-		header[RecordLayout.PixelCode] = (uint)(plan.Start + _place + _vertex.Length);
+		return _place;
+	}
+
+	public void WritePlaces( FramePlan plan, Span<uint> header )
+	{
+		int place = Write( plan );
+		header[RecordLayout.VertexCode] = (uint)place;
+		header[RecordLayout.PixelCode] = (uint)(place + _pixel);
 	}
 }

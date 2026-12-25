@@ -170,6 +170,8 @@ public sealed partial class InterpreterAssembler
 				return Reinterpret( arguments[0], ScalarKind.Uint );
 			case "abs" when arguments[0].Kind == ScalarKind.Float:
 				return arguments[0] with { Parts = arguments[0].Parts.Select( part => part.Clear() ).ToArray() };
+			case "ReadWord":
+				return new Value( ScalarKind.Uint, [ReadHeap( arguments[0] )] );
 			case "UnpackHalves":
 				Value shifted = Call( ">>", arguments[0], new Value( ScalarKind.Uint, [Constant( 16 )] ) );
 				return Join( ScalarKind.Float, [Call( "f16tof32", arguments[0] ), Call( "f16tof32", shifted )] );

@@ -34,7 +34,7 @@ public sealed partial class EmulatorComponent
 			lock ( _videoFrameLock )
 			{
 				VideoFramePending++;
-				Signal( _videoFrameAvailable );
+				_videoFrameAvailable.Signal();
 			}
 
 			while ( true )
@@ -51,8 +51,8 @@ public sealed partial class EmulatorComponent
 
 		public void ForceFrame()
 		{
-			Signal( _videoFrameAvailable );
-			Signal( _videoFrameRequired );
+			_videoFrameAvailable.Signal();
+			_videoFrameRequired.Signal();
 		}
 
 		public void WaitPrologue( out bool videoFrameWait, out bool audioWait )
@@ -61,15 +61,15 @@ public sealed partial class EmulatorComponent
 			{
 				videoFrameWait = VideoFrameWait;
 				VideoFrameWait = false;
-				Signal( _videoFrameAvailable );
-				Signal( _videoFrameRequired );
+				_videoFrameAvailable.Signal();
+				_videoFrameRequired.Signal();
 			}
 
 			lock ( _audioBufferLock )
 			{
 				audioWait = AudioWait;
 				AudioWait = false;
-				Signal( _audioRequired );
+				_audioRequired.Signal();
 			}
 		}
 
@@ -83,7 +83,7 @@ public sealed partial class EmulatorComponent
 			lock ( _videoFrameLock )
 			{
 				VideoFrameWait = videoFrameWait;
-				Signal( _videoFrameAvailable );
+				_videoFrameAvailable.Signal();
 			}
 		}
 
@@ -103,7 +103,7 @@ public sealed partial class EmulatorComponent
 		{
 			Drain( _videoFrameAvailable );
 			VideoFramePending--;
-			Signal( _videoFrameRequired );
+			_videoFrameRequired.Signal();
 		}
 
 		public bool WaitFrameStart( MainThreadQueue mainThread )
@@ -114,7 +114,7 @@ public sealed partial class EmulatorComponent
 				if ( !VideoFrameWait && VideoFramePending <= 0 )
 					return false;
 
-				Signal( _videoFrameRequired );
+				_videoFrameRequired.Signal();
 
 				if ( VideoFrameWait && VideoFramePending <= 0 )
 				{
@@ -171,7 +171,7 @@ public sealed partial class EmulatorComponent
 					return;
 
 				VideoFrameWait = wait;
-				Signal( _videoFrameAvailable );
+				_videoFrameAvailable.Signal();
 			}
 		}
 
@@ -180,7 +180,7 @@ public sealed partial class EmulatorComponent
 			lock ( _audioBufferLock )
 			{
 				AudioWait = wait;
-				Signal( _audioRequired );
+				_audioRequired.Signal();
 			}
 		}
 
@@ -216,13 +216,7 @@ public sealed partial class EmulatorComponent
 				}
 			}
 
-			Signal( _audioRequired );
-		}
-
-		private static void Signal( SemaphoreSlim signal )
-		{
-			try { signal.Release(); }
-			catch ( SemaphoreFullException ) { }
+			_audioRequired.Signal();
 		}
 
 		private static void Drain( SemaphoreSlim signal )

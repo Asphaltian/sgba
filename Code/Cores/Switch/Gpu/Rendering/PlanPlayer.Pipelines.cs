@@ -21,6 +21,7 @@ public sealed partial class PlanPlayer
 	private const double ProofMilliseconds = 8;
 	private const float ProofInterval = 0.1f;
 	private const int WarmingLimit = 128;
+	private const float MergeSeconds = 30f;
 
 	private readonly HashSet<PipelineVariant> _ready = new();
 	private readonly HashSet<ShaderParts> _readyParts = new();
@@ -32,8 +33,11 @@ public sealed partial class PlanPlayer
 	private readonly Dictionary<(ImageFormat, ImageFormat, int), RenderTarget> _warmingTargets = new();
 	private readonly List<ProgramBatch> _waiting;
 	private readonly HashSet<ShaderProgram> _needed = new();
+	private readonly HashSet<ShaderProgram> _interpreted = new();
 	private readonly List<ShaderBatch> _batches = new();
 	private readonly List<ShaderBatch> _retries = new();
+	private ShaderBatch _merge;
+	private RealTimeUntil? _mergeEnd;
 	private RealTimeSince _proof;
 	private float _secondsToWarm = ShortestWarming;
 	private int _proofsAtOnce = 1;
@@ -56,6 +60,25 @@ public sealed partial class PlanPlayer
 		_retries.Clear();
 	}
 
+	private void MergeShaders()
+	{
+		if ( _merge is { IsFinished: true } )
+		{
+			if ( _merge.IsCompiled )
+				Queue.AddMerged();
+			else
+				Queue.Merges.Clear();
+			_merge = null;
+		}
+
+		if ( _merge is not null || _batches.Count + _waiting.Count + _stored.Count + _warming.Count > 0 )
+			return;
+
+		_mergeEnd ??= MergeSeconds;
+		if ( !_mergeEnd.Value && Queue.Merges.TryDequeue( out ProgramBatch next ) )
+			_merge = new ShaderBatch( next, _files );
+	}
+
 	private void AddStored( PipelineVariant[] variants )
 	{
 		foreach ( PipelineVariant variant in variants )
@@ -72,12 +95,13 @@ public sealed partial class PlanPlayer
 				_waiting.Insert( place++, batch );
 		}
 
+		Queue.IsBacklogged = _waiting.Count > 0;
 		if ( _batches.Count > 0 || _waiting.Count == 0 )
 			return;
 
-		int next = Math.Max( _waiting.FindIndex( batch => _needed.Overlaps( batch.Programs ) ), 0 );
-		_batches.Add( new ShaderBatch( _waiting[next], _files ) );
-		_waiting.RemoveAt( next );
+		ProgramBatch next = _waiting.MaxBy( batch => (batch.Programs.Count( _needed.Contains ), batch.Programs.Count( _interpreted.Contains )) );
+		_batches.Add( new ShaderBatch( next, _files ) );
+		_waiting.Remove( next );
 	}
 
 	private void FindCold( FramePlan plan )
@@ -98,13 +122,20 @@ public sealed partial class PlanPlayer
 	private void FindNeeded( FramePlan plan )
 	{
 		_needed.Clear();
+		_interpreted.Clear();
 		if ( _waiting.Count == 0 && _batches.Count == 0 && Queue.NewBatches.IsEmpty )
 			return;
 
 		foreach ( ref readonly PlanStep step in plan.Steps )
 		{
-			if ( NeedsPipeline( step ) && Choose( step ).Program is { IsReady: false } program )
-				_needed.Add( program );
+			if ( !NeedsPipeline( step ) || step.Pipeline.Program is not { IsReady: false } program )
+				continue;
+
+			Pipeline chosen = Choose( step );
+			if ( chosen != step.Pipeline )
+				_interpreted.Add( program );
+			if ( !chosen.Program.IsReady )
+				_needed.Add( chosen.Program );
 		}
 	}
 
