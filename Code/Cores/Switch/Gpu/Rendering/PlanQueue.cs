@@ -30,6 +30,7 @@ public sealed class PlanQueue
 	private bool _isClosed;
 
 	public Action Blocked { get; set; }
+	public SampleCounter Samples { get; } = new();
 	public List<ProgramBatch> StoredBatches { get; } = new();
 	public Queue<ProgramBatch> Merges { get; } = new();
 	public bool IsBacklogged { get => _isBacklogged; set => _isBacklogged = value; }

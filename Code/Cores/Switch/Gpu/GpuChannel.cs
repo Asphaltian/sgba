@@ -16,6 +16,7 @@ public sealed class GpuChannel
 	private const int ShadowControl = 0x49;
 	private const uint ReleaseOperation = 2;
 	private const uint ShortRelease = 1 << 24;
+	private const int InstanceCountArgument = 2;
 
 	private readonly MacroProcessor _macros = new();
 	private readonly uint[] _host = new uint[HostMethods];
@@ -90,7 +91,7 @@ public sealed class GpuChannel
 			_words = new uint[length];
 
 		Memory.ReadWords( address, _words, 0, length );
-		Process( _words.AsSpan( 0, length ) );
+		Process( _words.AsSpan( 0, length ), address );
 	}
 
 	public void AdvancePoint( uint id )
@@ -102,14 +103,15 @@ public sealed class GpuChannel
 
 	public void Finish() => _graphics.Flush();
 
-	private void Process( ReadOnlySpan<uint> words )
+	private void Process( ReadOnlySpan<uint> words, ulong address )
 	{
 		int at = 0;
 		while ( at < words.Length )
 		{
 			if ( _remaining == 0 )
 			{
-				Start( words[at++] );
+				Start( words[at], address + (ulong)at * sizeof( uint ) );
+				at++;
 				continue;
 			}
 
@@ -123,14 +125,15 @@ public sealed class GpuChannel
 			}
 
 			_remaining--;
-			Send( _method, words[at++], _remaining == 0 );
+			Send( _method, words[at], _remaining == 0, address + (ulong)at * sizeof( uint ) );
+			at++;
 			if ( !_isFixed )
 				_method++;
 			_isFixed |= _isFixedAfterFirst;
 		}
 	}
 
-	private void Start( uint word )
+	private void Start( uint word, ulong address )
 	{
 		uint operation = word >> 29;
 		_method = (int)(word & 0xFFF);
@@ -138,7 +141,7 @@ public sealed class GpuChannel
 		uint count = word >> 16 & 0x1FFF;
 		if ( operation == 4 )
 		{
-			Send( _method, count, true );
+			Send( _method, count, true, address );
 			return;
 		}
 
@@ -150,30 +153,44 @@ public sealed class GpuChannel
 		_isFixedAfterFirst = operation == 5;
 	}
 
-	private void Send( int method, uint value, bool isLast )
+	private void Send( int method, uint value, bool isLast, ulong address )
 	{
 		if ( method < HostMethods )
 			WriteHost( method, value );
 		else if ( method < GpuEngine.MethodCount )
 			_engines[_subchannel]?.Write( method, value );
 		else
-			CallMacro( method, value, isLast );
+			CallMacro( method, value, isLast, address );
 	}
 
-	private void CallMacro( int method, uint value, bool isLast )
+	private void CallMacro( int method, uint value, bool isLast, ulong address )
 	{
 		if ( _engines[_subchannel] is not { } engine )
 			return;
 
 		if ( (method & 1) != 0 )
-			_macros.Push( value );
+			_macros.Push( value, address );
 		else
-			_macros.Begin( value );
+			_macros.Begin( value, address );
 		if ( !isLast )
 			return;
 
-		_macros.Run( method >> 1 & 0x7F, engine );
+		int index = method >> 1 & 0x7F;
+		if ( _macros.IsIndirectDraw( index ) )
+			_graphics.CountAddress = FindWrittenCount();
+		_macros.Run( index, engine );
 		_graphics.Flush();
+		_graphics.CountAddress = 0;
+	}
+
+	private ulong FindWrittenCount()
+	{
+		ulong address = _macros.GetAddress( InstanceCountArgument );
+		if ( address == 0 || !Renderer.IsWritten( address, sizeof( uint ) ) )
+			return 0;
+
+		_macros.Replace( InstanceCountArgument, 1 );
+		return address;
 	}
 
 	private void WriteHost( int method, uint value )

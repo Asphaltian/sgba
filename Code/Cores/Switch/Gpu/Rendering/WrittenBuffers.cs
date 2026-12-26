@@ -9,22 +9,24 @@ public sealed class WrittenBuffers( HeapAllocator allocator )
 		public GpuMemory Memory { get; init; }
 		public ulong Start { get; init; }
 		public ulong End { get; init; }
+		public (ulong Guest, int Size, int Index)[] Pages { get; init; }
 		public int Place { get; init; }
-		public uint[] Guest { get; init; }
 		public int Version { get; set; }
 		public int Changes { get; set; }
 		public long Plan { get; set; }
 
+		public int Words => IndexOf( End );
+
 		public int IndexOf( ulong address ) => (int)(address - Start >> 2);
 	}
 
-	private const uint Overwritten = 0x5A5A5A;
 	private const long PlansToLive = 600;
 	private const int WordsToKeep = 16 << 20;
 
 	private readonly List<Region> _regions = new();
 	private readonly List<Region> _overlaps = new();
 	private readonly List<(int Start, int Size)> _released = new();
+	private readonly List<int> _writes = new();
 	private ulong _lowest = ulong.MaxValue;
 	private ulong _highest;
 	private int _words;
@@ -52,15 +54,6 @@ public sealed class WrittenBuffers( HeapAllocator allocator )
 		return region.Place + region.IndexOf( address );
 	}
 
-	public int Overwrite( FramePlan plan, GpuMemory memory, ulong address, int size )
-	{
-		Region region = Find( plan, memory, address, size );
-		int index = region.IndexOf( address );
-		region.Guest.AsSpan( index, size >> 2 ).Fill( Overwritten );
-		memory.FillUnseen( address, size >> 2, Overwritten );
-		return region.Place + index;
-	}
-
 	private Region Find( FramePlan plan, GpuMemory memory, ulong address, int size )
 	{
 		ulong start = address & ~3ul;
@@ -72,9 +65,9 @@ public sealed class WrittenBuffers( HeapAllocator allocator )
 				_overlaps.Add( region );
 		}
 
-		Region found = _overlaps.Count == 1 && _overlaps[0].Start <= start && _overlaps[0].End >= end ? _overlaps[0] : Merge( plan, memory, start, end );
 		foreach ( Region region in _overlaps )
 			Refresh( plan, memory, region );
+		Region found = _overlaps.Count == 1 && _overlaps[0].Start <= start && _overlaps[0].End >= end ? _overlaps[0] : Merge( plan, memory, start, end );
 		if ( _overlaps.Count == 0 || found != _overlaps[0] )
 			Replace( found );
 		found.Plan = plan.Number;
@@ -93,12 +86,34 @@ public sealed class WrittenBuffers( HeapAllocator allocator )
 		if ( !plan.HasSpace( words ) || !allocator.TryAllocate( words, out int place ) )
 			throw new InvalidDataException( "No space for a buffer written by a shader" );
 
-		int version = BufferCache.Watch( memory, start, end - start );
-		memory.Guest.Settle( version );
+		Region merged = new() { Memory = memory, Start = start, End = end, Place = place, Pages = [.. FindPages( memory, start, end )], Changes = memory.Changes };
+		foreach ( (ulong guest, _, _) in merged.Pages )
+			memory.Guest.Track( guest );
+		merged.Version = BufferCache.Watch( memory, start, end - start );
+		TakeWrites( merged );
+		memory.Guest.Settle( merged.Version );
 		int at = plan.Reserve( words );
 		memory.ReadWords( start, plan.Words, at, words );
 		plan.Copies.Add( new HeapCopy( at, words, place ) );
-		return new Region { Memory = memory, Start = start, End = end, Place = place, Guest = plan.Words.AsSpan( at, words ).ToArray(), Version = version, Changes = memory.Changes };
+		return merged;
+	}
+
+	private static IEnumerable<(ulong Guest, int Size, int Index)> FindPages( GpuMemory memory, ulong start, ulong end )
+	{
+		for ( ulong at = start; at < end; )
+		{
+			int size = (int)Math.Min( end - at, GuestMemory.PageSize - (at & GuestMemory.PageMask) );
+			if ( memory.TryTranslate( at, out ulong guest ) && memory.Guest.IsMapped( guest ) )
+				yield return (guest, size, (int)(at - start >> 2));
+			at += (ulong)size;
+		}
+	}
+
+	private void TakeWrites( Region region )
+	{
+		_writes.Clear();
+		foreach ( (ulong guest, int size, int index) in region.Pages )
+			region.Memory.Guest.TakeWrites( guest, size, index, _writes );
 	}
 
 	private void Refresh( FramePlan plan, GpuMemory memory, Region region )
@@ -112,43 +127,35 @@ public sealed class WrittenBuffers( HeapAllocator allocator )
 			return;
 
 		region.Version = version;
+		TakeWrites( region );
+		if ( _writes.Count == 0 )
+			return;
+
 		memory.Guest.Settle( version );
-		int words = region.Guest.Length;
-		if ( !plan.HasSpace( words * 3 ) )
+		if ( !plan.HasSpace( _writes.Count * 2 ) )
 			throw new InvalidDataException( "No space for changes to a buffer written by a shader" );
 
-		int at = plan.Reserve( words * 2 );
-		int copy = plan.Reserve( words );
-		Span<uint> changes = plan.Words.AsSpan( at, words * 2 );
-		Span<uint> current = plan.Words.AsSpan( copy, words );
-		memory.ReadWords( region.Start, plan.Words, copy, words );
-		int count = 0;
-		for ( int i = 0; i < words; i++ )
+		int at = plan.Reserve( _writes.Count * 2 );
+		Span<uint> changes = plan.Words.AsSpan( at, _writes.Count * 2 );
+		for ( int i = 0; i < _writes.Count; i++ )
 		{
-			if ( current[i] == region.Guest[i] )
-				continue;
-
-			region.Guest[i] = current[i];
-			changes[count * 2] = (uint)i;
-			changes[count * 2 + 1] = current[i];
-			count++;
+			changes[i * 2] = (uint)_writes[i];
+			changes[i * 2 + 1] = memory.Read32( region.Start + (ulong)_writes[i] * sizeof( uint ) );
 		}
 
-		plan.Trim( at + count * 2 );
-		if ( count > 0 )
-			Steps.Add( new PlanStep { Kind = PlanStepKind.PatchWords, First = plan.Start + at, Place = region.Place, Count = count } );
+		Steps.Add( new PlanStep { Kind = PlanStepKind.PatchWords, First = plan.Start + at, Place = region.Place, Count = _writes.Count } );
 	}
 
 	private void Replace( Region merged )
 	{
 		foreach ( Region region in _overlaps )
 		{
-			Steps.Add( new PlanStep { Kind = PlanStepKind.CopyWords, First = region.Place, Place = merged.Place + (int)(region.Start - merged.Start >> 2), Count = region.Guest.Length } );
+			Steps.Add( new PlanStep { Kind = PlanStepKind.CopyWords, First = region.Place, Place = merged.Place + (int)(region.Start - merged.Start >> 2), Count = region.Words } );
 			Remove( region );
 		}
 
 		_regions.Add( merged );
-		_words += merged.Guest.Length;
+		_words += merged.Words;
 		_lowest = Math.Min( _lowest, merged.Start );
 		_highest = Math.Max( _highest, merged.End );
 	}
@@ -156,8 +163,10 @@ public sealed class WrittenBuffers( HeapAllocator allocator )
 	private void Remove( Region region )
 	{
 		_regions.Remove( region );
-		_words -= region.Guest.Length;
-		_released.Add( (region.Place, region.Guest.Length) );
+		_words -= region.Words;
+		_released.Add( (region.Place, region.Words) );
+		foreach ( (ulong guest, _, _) in region.Pages )
+			region.Memory.Guest.Untrack( guest );
 	}
 
 	public void TakeReleased( List<(long Plan, int Start, int Size)> released, long plan )

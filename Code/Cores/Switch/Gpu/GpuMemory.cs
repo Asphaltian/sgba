@@ -102,23 +102,6 @@ public sealed class GpuMemory( GuestMemory memory )
 		Observe();
 	}
 
-	public void FillUnseen( ulong address, int count, uint value )
-	{
-		while ( count > 0 )
-		{
-			int length = Math.Min( count, GuestMemory.PageSize - ((int)address & PageMask) >> 2 );
-			if ( TryTranslate( address, out ulong source ) )
-			{
-				Span<byte> page = memory.Slice( source, (ulong)length * 4 );
-				for ( int i = 0; i < page.Length; i += 4 )
-					BinaryPrimitives.WriteUInt32LittleEndian( page[i..], value );
-			}
-
-			count -= length;
-			address += (ulong)length * 4;
-		}
-	}
-
 	public void ReadWords( ulong address, uint[] target, int start, int count )
 	{
 		while ( count > 0 )

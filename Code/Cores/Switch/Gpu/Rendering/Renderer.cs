@@ -32,10 +32,16 @@ public sealed partial class Renderer : IGpuRenderer
 	private const int GeometryStageIndex = 3;
 	private const int PixelStageIndex = 4;
 	private const uint AllChannels = 15;
+	private const uint SamplesPassed = 0x15;
+	private const uint ResetSamples = 1;
+	private const int IndirectWords = 4;
+	private const int FirstInstanceWord = 3;
+	private const int FirstInstanceUniform = 0x644 / sizeof( uint );
 
-	private readonly struct GroupedDraw( int argument, int firstPipeline, bool areLines )
+	private readonly struct GroupedDraw( int argument, int countPlace, int firstPipeline, bool areLines )
 	{
 		public readonly int Argument = argument;
+		public readonly int CountPlace = countPlace;
 		public readonly int FirstPipeline = firstPipeline;
 		public readonly bool AreLines = areLines;
 	}
@@ -55,6 +61,7 @@ public sealed partial class Renderer : IGpuRenderer
 	private readonly Dictionary<DrawShape, List<int>> _assemblies = new();
 	private readonly List<GroupedDraw> _group = new();
 	private readonly List<PassPipeline> _groupPipelines = new();
+	private readonly List<(int Target, int Source)> _firstInstances = new();
 	private readonly PassPipeline[] _drawPipelines = new PassPipeline[StateReader.TargetCount];
 	private readonly RenderSurface[] _targets = new RenderSurface[StateReader.TargetCount];
 	private readonly SurfaceBinding[] _bindings = new SurfaceBinding[StateReader.TargetCount];
@@ -172,15 +179,20 @@ public sealed partial class Renderer : IGpuRenderer
 		if ( !StateReader.ReadRaster( engine, _state, primitive == Primitive.Points && _state.Geometry is null ) )
 			return;
 
-		int layers = _state.LastBeforePixel.WritesLayer ? StateReader.CountLayers( engine ) : 1;
+		int layers = _state.IsLayered ? StateReader.CountLayers( engine ) : 1;
 		for ( int layer = 0; layer < layers; layer++ )
-			DrawLayer( engine, memory, draw, primitive, layer );
+			DrawLayer( engine, memory, draw, primitive, layer, layers );
 	}
 
 	private void RunVertices( Engine3D engine, GpuMemory memory, in DrawParameters draw, Primitive primitive, bool hasFeedback )
 	{
 		if ( hasFeedback && _state.Geometry is not null )
 			Report( "Transform feedback of a geometry program is not supported" );
+		if ( draw.CountAddress != 0 )
+		{
+			Report( "A vertex program that writes memory needs its instance count from the CPU" );
+			return;
+		}
 
 		uint[] registers = engine.Registers;
 		TranslatedShader vertex = _state.Vertex;
@@ -233,13 +245,13 @@ public sealed partial class Renderer : IGpuRenderer
 			uint length = (uint)(vertices * feedback.GetStride( i ) * sizeof( uint ));
 			(ulong address, uint size) = StateReader.GetFeedbackBuffer( engine, i );
 			uint space = size > offset ? Math.Min( size - offset, length ) : 0;
-			_plan.Words[at] = space == 0 ? 0 : (uint)_buffers.GetOverwritten( _plan, memory, address + offset, (int)space );
+			_plan.Words[at] = space == 0 ? 0 : (uint)_buffers.GetWritten( _plan, memory, address + offset, (int)space );
 			_plan.Words[at + 1] = space >> 2;
 			engine.FeedbackOffsets[i] += space;
 		}
 	}
 
-	private void DrawLayer( Engine3D engine, GpuMemory memory, in DrawParameters draw, Primitive primitive, int layer )
+	private void DrawLayer( Engine3D engine, GpuMemory memory, in DrawParameters draw, Primitive primitive, int layer, int layers )
 	{
 		uint[] registers = engine.Registers;
 		Prepare( CountStorageWords( engine, _state.Vertex, 0 )
@@ -270,6 +282,11 @@ public sealed partial class Renderer : IGpuRenderer
 		if ( indices.Count == 0 || !_plan.HasSpace( 0 ) )
 			return;
 
+		int counter = 0;
+		_state.IsCounted = count == 0 && image is null && main.Samples.Count == 1 && !WritesDepth() && Queue.Samples.TryAdd( _plan, out counter );
+		if ( !_state.IsCounted )
+			Queue.Samples.Skip();
+
 		SetTargets( count, depth, count > 0 ? null : GetPlaceholder( main.Width, main.Height, main.Samples ) );
 		bool writesDepth = depth is not null && WritesDepth();
 		FindPipelines( engine, count );
@@ -290,7 +307,10 @@ public sealed partial class Renderer : IGpuRenderer
 		}
 
 		if ( _state.IsLayered )
-			_plan.Words[record + layout.Layer] = (uint)layer;
+			_plan.Words[record + layout.Layer] = (uint)(layer | layers << RecordLayout.LayerBits);
+
+		if ( _state.IsCounted )
+			_plan.Words[record + layout.Counter] = (uint)(_plan.Start / FramePlan.Capacity * SampleCounter.Capacity + counter);
 
 		IndexRange corners = indices;
 		if ( _state.Geometry is not null )
@@ -305,6 +325,13 @@ public sealed partial class Renderer : IGpuRenderer
 			WriteStage( registers, memory, _state.Geometry, GetUniforms( engine, GeometryStageIndex ), layout.Geometry, record, hasSharedIndices );
 		if ( _state.Pixel is not null )
 			WriteStage( registers, memory, _state.Pixel, GetUniforms( engine, PixelStageIndex ), layout.Pixel, record, hasSharedIndices );
+		int countPlace = -1;
+		if ( draw.CountAddress != 0 )
+		{
+			countPlace = _buffers.GetWritten( _plan, memory, draw.CountAddress, IndirectWords * sizeof( uint ) );
+			TakeFirstInstance( memory, GetUniforms( engine, 0 )[0], layout.Vertex, record, countPlace + FirstInstanceWord );
+		}
+
 		if ( _buffers.Steps.Count > 0 )
 			AddSteps( _buffers.Steps );
 
@@ -314,7 +341,7 @@ public sealed partial class Renderer : IGpuRenderer
 			BindImage( image );
 
 		int argument = _plan.AddArguments( (uint)corners.Count, (uint)draw.InstanceCount, (uint)corners.First, (uint)(_plan.Start + record) );
-		_group.Add( new GroupedDraw( argument, _groupPipelines.Count, _state.Geometry is null && IndexConverter.IsLine( primitive ) ) );
+		_group.Add( new GroupedDraw( argument, countPlace, _groupPipelines.Count, _state.Geometry is null && IndexConverter.IsLine( primitive ) ) );
 		for ( int i = 0; i < Math.Max( count, 1 ); i++ )
 			_groupPipelines.Add( _drawPipelines[i] );
 		for ( int i = 1; i < count; i++ )
@@ -503,7 +530,7 @@ public sealed partial class Renderer : IGpuRenderer
 			if ( pipeline is null or { IsProven: true } )
 				continue;
 
-			if ( pipeline.IsScreenLoop || _shape.IsRefused )
+			if ( pipeline.IsScreenLoop || _shape.IsRefused || _state.IsCounted )
 			{
 				pipeline.Program.IsAwaited = true;
 				continue;
@@ -565,6 +592,18 @@ public sealed partial class Renderer : IGpuRenderer
 		return _buffers.GetIndices( _plan, memory, address, size, draw.Count, primitive, hasRestart, restart );
 	}
 
+	private void TakeFirstInstance( GpuMemory memory, BufferRange uniforms, StageLayout layout, int record, int source )
+	{
+		_firstInstances.Add( (_plan.Start + record + RecordLayout.FirstInstance, source) );
+		int size = _state.Vertex.UniformSizes[0];
+		if ( size <= FirstInstanceUniform )
+			return;
+
+		int place = _buffers.Copy( _plan, memory, uniforms.Address, uniforms.Size, size * sizeof( uint ) );
+		_plan.Words[record + layout.Uniforms[0]] = (uint)place;
+		_firstInstances.Add( (place + FirstInstanceUniform, source) );
+	}
+
 	private bool WriteBuffers( Engine3D engine, GpuMemory memory, PipelineState state, RecordLayout layout, int record,
 		in IndexRange indices, int baseVertex, in DrawParameters draw )
 	{
@@ -584,10 +623,12 @@ public sealed partial class Renderer : IGpuRenderer
 			long divisor = state.Divisors[i];
 			long first = divisor == 0 ? (long)indices.Minimum + baseVertex : draw.FirstInstance;
 			long last = divisor == 0 ? (long)indices.Maximum + baseVertex : draw.FirstInstance + (draw.InstanceCount - 1) / divisor;
-			if ( stride == 0 )
+			if ( stride == 0 || draw.CountAddress != 0 && divisor != 0 )
 				first = last = 0;
 			first &= ~3L;
 			long size = (last - first) * stride + _extents[i];
+			if ( draw.CountAddress != 0 && divisor != 0 && stride != 0 )
+				size = (long)StateReader.GetVertexBufferSize( engine, i );
 			if ( first < 0 || size <= 0 || !_plan.HasSpace( (int)Math.Min( size >> 2, int.MaxValue >> 1 ) + 1 ) )
 			{
 				Report( $"Vertex buffer of {size} bytes is not supported" );
@@ -661,10 +702,15 @@ public sealed partial class Renderer : IGpuRenderer
 			return;
 
 		int passes = Math.Max( _targetCount, 1 );
+		Span<int> arguments = stackalloc int[passes];
+		for ( int pass = 0; pass < passes; pass++ )
+			arguments[pass] = _targetCount > 0 && _outputs[pass] > 0 ? RepeatArguments( _outputs[pass] ) : -1;
+		AddCounts( arguments );
+		AddFirstInstances();
 		for ( int pass = 0; pass < passes; pass++ )
 		{
 			RenderSurface color = _targetCount > 0 ? _targets[pass] : _placeholder;
-			int repeated = _targetCount > 0 && _outputs[pass] > 0 ? RepeatArguments( _outputs[pass] ) : -1;
+			int repeated = arguments[pass];
 			for ( int i = 0; i < _group.Count; )
 			{
 				GroupedDraw draw = _group[i];
@@ -682,6 +728,54 @@ public sealed partial class Renderer : IGpuRenderer
 		_group.Clear();
 		_groupPipelines.Clear();
 		_hasLayers = false;
+	}
+
+	private void AddCounts( ReadOnlySpan<int> repeated )
+	{
+		int start = _plan.Count;
+		for ( int i = 0; i < _group.Count; i++ )
+		{
+			if ( _group[i].CountPlace < 0 )
+				continue;
+
+			AddCount( _group[i].Argument, _group[i].CountPlace );
+			foreach ( int first in repeated )
+			{
+				if ( first >= 0 )
+					AddCount( first + i, _group[i].CountPlace );
+			}
+		}
+
+		AddPairs( PlanStepKind.CountInstances, start );
+	}
+
+	private void AddCount( int argument, int place )
+		=> AddPair( argument * FramePlan.ArgumentWords + FramePlan.InstanceCountWord, place );
+
+	private void AddFirstInstances()
+	{
+		int start = _plan.Count;
+		foreach ( (int target, int source) in _firstInstances )
+			AddPair( target, source );
+		AddPairs( PlanStepKind.CopyEach, start );
+		_firstInstances.Clear();
+	}
+
+	private void AddPair( int target, int source )
+	{
+		int at = _plan.Reserve( 2 );
+		_plan.Words[at] = (uint)target;
+		_plan.Words[at + 1] = (uint)source;
+	}
+
+	private void AddPairs( PlanStepKind kind, int start )
+	{
+		if ( _plan.Count == start )
+			return;
+
+		ref PlanStep step = ref _plan.AddStep( kind );
+		step.First = _plan.Start + start;
+		step.Count = _plan.Count - start >> 1;
 	}
 
 	private int RepeatArguments( int output )
@@ -776,7 +870,13 @@ public sealed partial class Renderer : IGpuRenderer
 		step.Place = interpreted.Write( _plan );
 	}
 
-	public ulong GetCounter( uint type ) => 1;
+	public bool IsWritten( ulong address, int size ) => _buffers.IsWritten( address, size );
 
-	public void ResetCounter( uint type ) { }
+	public ulong GetCounter( uint type, ulong address ) => type == SamplesPassed ? Queue.Samples.Report( _plan, address ) : 1;
+
+	public void ResetCounter( uint type )
+	{
+		if ( type == ResetSamples )
+			Queue.Samples.Reset();
+	}
 }

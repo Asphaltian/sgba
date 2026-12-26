@@ -54,7 +54,7 @@ public sealed class PipelineState : IEquatable<PipelineState>
 	public FeedbackLayout Feedback { get; private set; }
 	public bool IsVertexRun => Vertex.WritesMemory || Feedback is not null;
 	public TranslatedShader LastBeforePixel => Geometry ?? Vertex;
-	public bool IsLayered => LastBeforePixel.WritesLayer || Pixel is { ReadsLayer: true };
+	public bool IsLayered => LastBeforePixel.WritesLayer;
 
 	public PipelineState() => _words = new uint[WordCount];
 
@@ -140,6 +140,7 @@ public sealed class PipelineState : IEquatable<PipelineState>
 	public bool HasAlphaCoverage { get => GetRaster( 15, 1 ) != 0; set => SetRaster( 15, 1, value ? 1u : 0u ); }
 	public int ClipDistances { get => (int)GetRaster( 16, 8 ); set => SetRaster( 16, 8, (uint)value ); }
 	public int InputVertices { get => (int)GetRaster( 24, 2 ); set => SetRaster( 24, 2, (uint)value ); }
+	public bool IsCounted { get => GetRaster( 26, 1 ) != 0; set => SetRaster( 26, 1, value ? 1u : 0u ); }
 
 	private uint GetRaster( int start, int length ) => _words[RasterWord] >> start & (1u << length) - 1;
 

@@ -176,7 +176,7 @@ public sealed class TextureCache( SurfaceCache surfaces )
 		foreach ( Part part in _parts )
 		{
 			if ( !IsDirect( shape, part.Level ) )
-				entry.Stages[part.Level] ??= CreateTarget( plan, shape, newest.Kind,
+				entry.Stages[part.Level] ??= CreateTarget( plan, shape, kind,
 					Math.Max( layout.Width >> part.Level, 1 ), Math.Max( layout.Height >> part.Level, 1 ), layout.GetDepth( part.Level ), 1 );
 		}
 
@@ -184,7 +184,11 @@ public sealed class TextureCache( SurfaceCache surfaces )
 	}
 
 	private static SurfaceFormat GetWritable( TextureShape shape, in SurfaceFormat kind )
-		=> shape is TextureShape.Cube or TextureShape.CubeArray && kind.Host == ImageFormat.R11G11B10F ? kind with { Host = ImageFormat.RGBA16161616F } : kind;
+	{
+		if ( kind.IsDepth )
+			return kind with { Host = ImageFormat.R32F };
+		return shape is TextureShape.Cube or TextureShape.CubeArray && kind.Host == ImageFormat.R11G11B10F ? kind with { Host = ImageFormat.RGBA16161616F } : kind;
+	}
 
 	private static TextureImage CreateTarget( FramePlan plan, TextureShape shape, in SurfaceFormat kind, int width, int height, int depth, int levels )
 	{

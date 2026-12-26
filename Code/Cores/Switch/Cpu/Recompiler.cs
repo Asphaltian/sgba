@@ -11,7 +11,7 @@ public sealed class Recompiler
 	private const int MaxWorkers = 4;
 	private const int MaxAge = 30;
 	private const int MaxAgeAhead = 4;
-	private const int MinWeight = 2;
+	private const int MinWeight = 300;
 	private const double SaveSeconds = 10;
 	private const long WorkPerSample = 25_000;
 

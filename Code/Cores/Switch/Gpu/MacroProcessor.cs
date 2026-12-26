@@ -5,11 +5,17 @@ public sealed class MacroProcessor
 	private const int MacroCount = 0x80;
 	private const int CodeSize = 0x10000;
 	private const int StepLimit = 0x1000000;
+	private const int IndirectDrawSize = 31;
+	private const ulong IndirectDrawHash = 0xCAE2DBC4ECA9387C;
+	private const ulong HashStart = 0xCBF29CE484222325;
+	private const ulong HashFactor = 0x100000001B3;
 
 	private readonly uint[] _code = new uint[CodeSize];
 	private readonly int[] _starts = new int[MacroCount];
 	private readonly uint[] _registers = new uint[8];
 	private readonly List<uint> _arguments = new();
+	private readonly List<ulong> _addresses = new();
+	private readonly bool?[] _areIndirectDraws = new bool?[MacroCount];
 	private int _nextArgument;
 	private int _codePointer;
 	private int _startPointer;
@@ -25,21 +31,42 @@ public sealed class MacroProcessor
 	{
 		_code[_codePointer] = value;
 		_codePointer = (_codePointer + 1) % CodeSize;
+		Array.Clear( _areIndirectDraws );
 	}
 
 	public void LoadStart( uint value )
 	{
 		_starts[_startPointer] = (int)(value % CodeSize);
+		_areIndirectDraws[_startPointer] = null;
 		_startPointer = (_startPointer + 1) % MacroCount;
 	}
 
-	public void Begin( uint argument )
+	public void Begin( uint argument, ulong address )
 	{
 		_arguments.Clear();
-		_arguments.Add( argument );
+		_addresses.Clear();
+		Push( argument, address );
 	}
 
-	public void Push( uint argument ) => _arguments.Add( argument );
+	public void Push( uint argument, ulong address )
+	{
+		_arguments.Add( argument );
+		_addresses.Add( address );
+	}
+
+	public ulong GetAddress( int argument ) => argument < _addresses.Count ? _addresses[argument] : 0;
+
+	public void Replace( int argument, uint value ) => _arguments[argument] = value;
+
+	public bool IsIndirectDraw( int index ) => _areIndirectDraws[index] ??= GetHash( _starts[index], IndirectDrawSize ) == IndirectDrawHash;
+
+	private ulong GetHash( int start, int size )
+	{
+		ulong hash = HashStart;
+		for ( int i = 0; i < size; i++ )
+			hash = (hash ^ _code[(start + i) % CodeSize]) * HashFactor;
+		return hash;
+	}
 
 	public void Run( int index, GpuEngine engine )
 	{

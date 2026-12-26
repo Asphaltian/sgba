@@ -112,6 +112,8 @@ public static class ShaderSource
 
 		if ( HasPointCoordinate( state ) )
 			text.Append( $"\tfloat2 pointCoordinate : TEXCOORD{TranslatedShader.UserAttributes + 2};\n" );
+		if ( HasLayer( state ) )
+			text.Append( $"\tnointerpolation uint layer : TEXCOORD{TranslatedShader.UserAttributes + 3};\n" );
 		text.Append( "\tfloat4 position : SV_Position;\n" );
 		if ( state.ClipDistances != 0 )
 			text.Append( $"\tfloat clips[{ClipCount}] : SV_ClipDistance;\n" );
@@ -160,12 +162,21 @@ public static class ShaderSource
 		text.Append( $"float3 scale = float3( {ReadFloat( RecordLayout.ScaleX )}, {ReadFloat( RecordLayout.ScaleY )}, {ReadFloat( RecordLayout.ScaleZ )} );\n" );
 		text.Append( $"float3 translate = float3( {ReadFloat( RecordLayout.TranslateX )}, {ReadFloat( RecordLayout.TranslateY )}, {ReadFloat( RecordLayout.TranslateZ )} );\n" );
 		text.Append( "float3 place = ExactMultiplyAdd( position.xyz, scale, ExactMultiply( float3( position.w ), translate ) );\nresult.position = float4( place, position.w );\n" );
-		if ( state.LastBeforePixel.WritesLayer )
-			text.Append( $"if ( layer != Heap[record + {layout.Layer}] ) result.position = {HiddenPosition};\n" );
+		if ( state.IsLayered )
+			AppendLayer( text, state, $"Heap[record + {layout.Layer}]" );
 		if ( state.IsPoint )
 			AppendPoint( text, state, layout );
 		AppendClips( text, state.ClipDistances );
 		text.Append( "return result;\n}\n" );
+	}
+
+	private static void AppendLayer( StringBuilder text, PipelineState state, string target )
+	{
+		string count = $"{target} >> {RecordLayout.LayerBits}";
+		string drawn = $"({target} & {(1 << RecordLayout.LayerBits) - 1}u)";
+		text.Append( $"if ( (layer < ({count}) ? layer : 0u) != {drawn} ) result.position = {HiddenPosition};\n" );
+		if ( HasLayer( state ) )
+			text.Append( "result.layer = layer;\n" );
 	}
 
 	private static void AppendVertexProgram( StringBuilder text, PipelineState state, RecordLayout layout, string index )
@@ -258,6 +269,8 @@ public static class ShaderSource
 				text.Append( $"uint4 o{i} = kept{i};\n" );
 		}
 	}
+
+	private static bool HasLayer( PipelineState state ) => state.IsLayered && state.Pixel is { ReadsLayer: true };
 
 	private static bool HasPointCoordinate( PipelineState state ) => state.IsPoint && state.Pixel is { ReadsPointCoordinate: true };
 
@@ -352,6 +365,8 @@ public static class ShaderSource
 		bool writesDepth = shader is not null && shader.WritesDepth;
 		if ( shader is { Image: not null } )
 			text.Append( $"RWTexture2D<uint> {Image} < Attribute( \"{Image}\" ); >;\n" );
+		if ( state.IsCounted )
+			text.Append( $"RWStructuredBuffer<uint> {SampleCounter.Buffer} < Attribute( \"{SampleCounter.Buffer}\" ); >;\n" );
 		text.Append( "struct Output\n{\n\tfloat4 color : SV_Target0;\n" );
 		if ( writesDepth )
 			text.Append( "\tfloat depth : SV_Depth;\n" );
@@ -363,6 +378,8 @@ public static class ShaderSource
 		text.Append( " if ( index == output ) result.color = LimitColor( float4( asfloat( r ), asfloat( g ), asfloat( b ), asfloat( a ) )," );
 		text.Append( $" options >> index * {RecordLayout.RangeBits}u & 3u );\n" );
 		text.Append( "#define DEPTH( value ) result.depth = value;\n" );
+		if ( state.IsCounted )
+			text.Append( "[earlydepthstencil]\n" );
 		text.Append( "[shader( \"pixel\" )]\nOutput MainPs( Varyings input, bool isHostFront : SV_IsFrontFace )\n{\nOutput result;\nresult.color = 0.0;\n" );
 		if ( writesDepth )
 			text.Append( "result.depth = 0.0;\n" );
@@ -386,13 +403,22 @@ public static class ShaderSource
 			}
 
 			if ( shader.ReadsLayer )
-				text.Append( $"uint layer = Heap[record + {layout.Layer}];\n" );
+				text.Append( state.IsLayered ? "uint layer = input.layer;\n" : "uint layer = 0u;\n" );
 			if ( shader.ReadsPointCoordinate )
 				text.Append( state.IsPoint ? "float2 pointCoordinate = input.pointCoordinate;\n" : "float2 pointCoordinate = 0.0;\n" );
 			text.Append( shader.Declarations ).Append( shader.Body );
 		}
 
+		if ( state.IsCounted )
+			AppendCounter( text, layout );
 		text.Append( "return result;\n}\n" );
+	}
+
+	private static void AppendCounter( StringBuilder text, RecordLayout layout )
+	{
+		text.Append( $"uint counter = Heap[record + {layout.Counter}];\nbool isCounted = IsHelperLane();\n" );
+		text.Append( "while ( !isCounted )\n{\nif ( WaveReadLaneFirst( counter ) != counter ) continue;\nuint passed = WaveActiveCountBits( true );\n" );
+		text.Append( $"if ( WaveIsFirstLane() ) InterlockedAdd( {SampleCounter.Buffer}[counter], passed );\nisCounted = true;\n}}\n" );
 	}
 
 	private static string ReadFloat( int word ) => $"asfloat( Heap[record + {word}] )";

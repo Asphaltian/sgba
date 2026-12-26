@@ -18,11 +18,14 @@ public sealed class GuestMemory
 	private const ulong AddressMask = (1UL << 56) - 1;
 	private const int ChunkPages = 16;
 	private const int NotBacked = 3;
+	private const int WritesBits = 10;
+	private const int WritesMask = (1 << WritesBits) - 1;
 
 	public readonly int[] Map;
 
 	private readonly int[] _writable;
 	private readonly int[] _versions;
+	private readonly PageWrites[][] _writes;
 	private readonly byte[] _low;
 	private readonly int _highSize;
 	private readonly SafePoint[] _safePoints;
@@ -49,6 +52,7 @@ public sealed class GuestMemory
 		Map = new int[1 << (addressBits - PageBits)];
 		_writable = new int[Map.Length];
 		_versions = new int[Map.Length];
+		_writes = new PageWrites[Map.Length >> WritesBits][];
 		Array.Fill( Map, Unmapped );
 		Array.Fill( _writable, Unmapped );
 	}
@@ -113,12 +117,14 @@ public sealed class GuestMemory
 		bool isNew = false;
 		for ( int page = (int)(address >> PageBits); page <= last; page++ )
 		{
-			if ( _writable[page] != Unmapped )
+			if ( _writable[page] != Unmapped || FindWrites( page ) is { IsSeen: false } )
 			{
 				lock ( MapLock )
 				{
 					_writable[page] = Unmapped;
 					_versions[page] = ++_version;
+					if ( FindWrites( page ) is { } writes )
+						writes.IsSeen = true;
 				}
 
 				isNew = true;
@@ -155,18 +161,60 @@ public sealed class GuestMemory
 		while ( !IsSettled( version ) ) { }
 	}
 
-	private int TranslateWrite( ulong address )
+	private PageWrites FindWrites( int page ) => _writes[page >> WritesBits]?[page & WritesMask];
+
+	public void Track( ulong address )
+	{
+		int page = (int)(address >> PageBits);
+		lock ( MapLock )
+		{
+			PageWrites[] table = _writes[page >> WritesBits] ??= new PageWrites[1 << WritesBits];
+			PageWrites writes = table[page & WritesMask] ??= new PageWrites();
+			writes.Users++;
+		}
+	}
+
+	public void Untrack( ulong address )
+	{
+		int page = (int)(address >> PageBits);
+		lock ( MapLock )
+		{
+			if ( --FindWrites( page ).Users > 0 )
+				return;
+
+			_writes[page >> WritesBits][page & WritesMask] = null;
+			_versions[page] = ++_version;
+			Changes++;
+		}
+	}
+
+	public void TakeWrites( ulong address, int size, int index, List<int> words )
+	{
+		lock ( MapLock )
+			FindWrites( (int)(address >> PageBits) )?.Take( (int)address & PageMask, size, index, words );
+	}
+
+	private int TranslateWrite( ulong address, int size )
 	{
 		int offset = Translate( address );
 		int page = (int)((address & AddressMask) >> PageBits);
-		if ( _writable[page] != Unmapped )
+		if ( FindWrites( page ) is null && _writable[page] != Unmapped )
 			return offset;
 
 		lock ( MapLock )
 		{
 			offset = Translate( address );
-			_writable[page] = offset & ~PageMask;
-			Changes++;
+			if ( FindWrites( page ) is not { } writes )
+			{
+				_writable[page] = offset & ~PageMask;
+				Changes++;
+				return offset;
+			}
+
+			writes.Add( offset & PageMask, size );
+			if ( writes.IsSeen )
+				Changes++;
+			writes.IsSeen = false;
 		}
 
 		return offset;
@@ -218,7 +266,7 @@ public sealed class GuestMemory
 		int offset = (int)address & PageMask;
 		if ( page < (uint)map.Length && (ulong)(uint)(offset += map[page]) + 1 <= (ulong)(uint)ram.Length )
 			return ram[offset];
-		return (byte)ReadFar( address, 1 );
+		return ReadFar8( address );
 	}
 
 	[MethodImpl( AggressiveInlining )]
@@ -230,7 +278,7 @@ public sealed class GuestMemory
 		int offset = (int)address & PageMask;
 		if ( page < (uint)map.Length && offset <= PageSize - 2 && (ulong)(uint)(offset += map[page]) + 2 <= (ulong)(uint)ram.Length )
 			return BitConverter.ToUInt16( new ReadOnlySpan<byte>( ram, offset, 2 ) );
-		return (ushort)ReadFar( address, 2 );
+		return ReadFar16( address );
 	}
 
 	[MethodImpl( AggressiveInlining )]
@@ -242,7 +290,7 @@ public sealed class GuestMemory
 		int offset = (int)address & PageMask;
 		if ( page < (uint)map.Length && offset <= PageSize - 4 && (ulong)(uint)(offset += map[page]) + 4 <= (ulong)(uint)ram.Length )
 			return BitConverter.ToUInt32( new ReadOnlySpan<byte>( ram, offset, 4 ) );
-		return (uint)ReadFar( address, 4 );
+		return ReadFar32( address );
 	}
 
 	[MethodImpl( AggressiveInlining )]
@@ -254,7 +302,7 @@ public sealed class GuestMemory
 		int offset = (int)address & PageMask;
 		if ( page < (uint)map.Length && offset <= PageSize - 8 && (ulong)(uint)(offset += map[page]) + 8 <= (ulong)(uint)ram.Length )
 			return BitConverter.ToUInt64( new ReadOnlySpan<byte>( ram, offset, 8 ) );
-		return ReadFar( address, 8 );
+		return ReadFar64( address );
 	}
 
 	[MethodImpl( AggressiveInlining )]
@@ -267,7 +315,7 @@ public sealed class GuestMemory
 		if ( page < (uint)map.Length && (ulong)(uint)(offset += map[page]) + 1 <= (ulong)(uint)ram.Length )
 			ram[offset] = value;
 		else
-			WriteFar( address, value, 1 );
+			WriteFar8( address, value );
 	}
 
 	[MethodImpl( AggressiveInlining )]
@@ -280,7 +328,7 @@ public sealed class GuestMemory
 		if ( page < (uint)map.Length && offset <= PageSize - 2 && (ulong)(uint)(offset += map[page]) + 2 <= (ulong)(uint)ram.Length )
 			BitConverter.TryWriteBytes( new Span<byte>( ram, offset, 2 ), value );
 		else
-			WriteFar( address, value, 2 );
+			WriteFar16( address, value );
 	}
 
 	[MethodImpl( AggressiveInlining )]
@@ -293,7 +341,7 @@ public sealed class GuestMemory
 		if ( page < (uint)map.Length && offset <= PageSize - 4 && (ulong)(uint)(offset += map[page]) + 4 <= (ulong)(uint)ram.Length )
 			BitConverter.TryWriteBytes( new Span<byte>( ram, offset, 4 ), value );
 		else
-			WriteFar( address, value, 4 );
+			WriteFar32( address, value );
 	}
 
 	[MethodImpl( AggressiveInlining )]
@@ -306,7 +354,7 @@ public sealed class GuestMemory
 		if ( page < (uint)map.Length && offset <= PageSize - 8 && (ulong)(uint)(offset += map[page]) + 8 <= (ulong)(uint)ram.Length )
 			BitConverter.TryWriteBytes( new Span<byte>( ram, offset, 8 ), value );
 		else
-			WriteFar( address, value, 8 );
+			WriteFar64( address, value );
 	}
 
 	[MethodImpl( AggressiveInlining )]
@@ -346,8 +394,7 @@ public sealed class GuestMemory
 			return;
 		}
 
-		first = ReadFar( address, 8 );
-		second = ReadFar( address + 8, 8 );
+		(first, second) = ReadPairFar( address );
 	}
 
 	[MethodImpl( AggressiveInlining )]
@@ -373,12 +420,45 @@ public sealed class GuestMemory
 			return;
 		}
 
-		WriteFar( address, first, 8 );
-		WriteFar( address + 8, second, 8 );
+		WritePairFar( address, first, second );
 	}
 
 	[MethodImpl( AggressiveInlining )]
 	public void WritePair64( ulong address, ulong[] source, int indices ) => WritePair64( address, source[indices & 0xFF], source[indices >> 8] );
+
+	[MethodImpl( NoInlining )]
+	private byte ReadFar8( ulong address ) => (byte)ReadFar( address, 1 );
+
+	[MethodImpl( NoInlining )]
+	private void WriteFar8( ulong address, byte value ) => WriteFar( address, value, 1 );
+
+	[MethodImpl( NoInlining )]
+	private ushort ReadFar16( ulong address ) => (ushort)ReadFar( address, 2 );
+
+	[MethodImpl( NoInlining )]
+	private void WriteFar16( ulong address, ushort value ) => WriteFar( address, value, 2 );
+
+	[MethodImpl( NoInlining )]
+	private uint ReadFar32( ulong address ) => (uint)ReadFar( address, 4 );
+
+	[MethodImpl( NoInlining )]
+	private void WriteFar32( ulong address, uint value ) => WriteFar( address, value, 4 );
+
+	[MethodImpl( NoInlining )]
+	private ulong ReadFar64( ulong address ) => ReadFar( address, 8 );
+
+	[MethodImpl( NoInlining )]
+	private void WriteFar64( ulong address, ulong value ) => WriteFar( address, value, 8 );
+
+	[MethodImpl( NoInlining )]
+	private (ulong First, ulong Second) ReadPairFar( ulong address ) => (ReadFar( address, 8 ), ReadFar( address + 8, 8 ));
+
+	[MethodImpl( NoInlining )]
+	private void WritePairFar( ulong address, ulong first, ulong second )
+	{
+		WriteFar( address, first, 8 );
+		WriteFar( address + 8, second, 8 );
+	}
 
 	[MethodImpl( NoInlining )]
 	private ulong ReadFar( ulong address, int size )
@@ -405,7 +485,7 @@ public sealed class GuestMemory
 			return;
 		}
 
-		Span<byte> bytes = GetPages( TranslateWrite( address ), size );
+		Span<byte> bytes = GetPages( TranslateWrite( address, size ), size );
 		if ( size == 1 )
 			bytes[0] = (byte)value;
 		else if ( size == 2 )
@@ -428,9 +508,9 @@ public sealed class GuestMemory
 	[MethodImpl( NoInlining )]
 	private void WriteSplit( ulong address, ulong value, int size )
 	{
-		TranslateWrite( address + (ulong)size - 1 );
+		TranslateWrite( address + (ulong)size - 1, 1 );
 		for ( int i = 0; i < size; i++ )
-			GetPages( TranslateWrite( address + (ulong)i ), 1 )[0] = (byte)(value >> (i * 8));
+			GetPages( TranslateWrite( address + (ulong)i, 1 ), 1 )[0] = (byte)(value >> (i * 8));
 	}
 
 	public bool TryExchange32( ulong address, uint expected, uint value )
@@ -468,8 +548,14 @@ public sealed class GuestMemory
 	public Span<byte> SliceForWriting( ulong address, ulong size )
 	{
 		Span<byte> slice = Slice( address, size );
-		for ( ulong at = address & ~(ulong)PageMask; at < address + (ulong)slice.Length; at += PageSize )
-			TranslateWrite( at );
+		for ( int at = 0; at < slice.Length; )
+		{
+			ulong start = address + (ulong)at;
+			int count = Math.Min( slice.Length - at, PageSize - ((int)start & PageMask) );
+			TranslateWrite( start, count );
+			at += count;
+		}
+
 		return slice;
 	}
 
@@ -489,8 +575,8 @@ public sealed class GuestMemory
 	{
 		while ( source.Length > 0 )
 		{
-			int offset = TranslateWrite( address );
 			int count = Math.Min( source.Length, PageSize - ((int)address & PageMask) );
+			int offset = TranslateWrite( address, count );
 			source.Slice( 0, count ).CopyTo( GetPages( offset, count ) );
 			source = source.Slice( count );
 			address += (ulong)count;
@@ -501,8 +587,8 @@ public sealed class GuestMemory
 	{
 		while ( size > 0 )
 		{
-			int offset = TranslateWrite( address );
 			int count = (int)Math.Min( size, (ulong)(PageSize - ((int)address & PageMask)) );
+			int offset = TranslateWrite( address, count );
 			GetPages( offset, count ).Fill( value );
 			size -= (ulong)count;
 			address += (ulong)count;

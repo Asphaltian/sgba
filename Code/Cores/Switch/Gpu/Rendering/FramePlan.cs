@@ -12,6 +12,8 @@ public enum PlanStepKind : byte
 	BindImage,
 	CopyWords,
 	PatchWords,
+	CountInstances,
+	CopyEach,
 	Dispatch,
 	Present,
 }
@@ -48,6 +50,7 @@ public sealed class FramePlan( int start )
 {
 	public const int Capacity = 4 << 20;
 	public const int ArgumentWords = 5;
+	public const int InstanceCountWord = 1;
 
 	private readonly uint[] _arguments = new uint[ArgumentLimit * ArgumentWords];
 	private PlanStep[] _steps = new PlanStep[StepCount];
@@ -65,6 +68,7 @@ public sealed class FramePlan( int start )
 	public int Count { get; private set; }
 	public int ArgumentCount { get; private set; }
 	public int FirstArgument { get; private set; }
+	public int SampleSlots { get; set; }
 	public long Number { get; set; }
 	public long Frame { get; set; }
 	public ReadOnlySpan<PlanStep> Steps => _steps.AsSpan( 0, _stepCount );
@@ -74,6 +78,7 @@ public sealed class FramePlan( int start )
 	public List<HeapCopy> Copies { get; } = new();
 	public List<HostImage> Retired { get; } = new();
 	public List<SurfaceRead> Reads { get; } = new();
+	public List<SampleTest> Tests { get; } = new();
 
 	public bool IsEmpty => _stepCount == 0 && Copies.Count == 0 && Creations.Count == 0 && Retired.Count == 0;
 
@@ -81,6 +86,7 @@ public sealed class FramePlan( int start )
 	{
 		Count = 0;
 		ArgumentCount = 0;
+		SampleSlots = 0;
 		_stepCount = 0;
 		Images.Clear();
 		Samplers.Clear();
@@ -88,6 +94,7 @@ public sealed class FramePlan( int start )
 		Copies.Clear();
 		Retired.Clear();
 		Reads.Clear();
+		Tests.Clear();
 	}
 
 	public void Create( HostImage image, Action create ) => Creations.Add( new ImageCreation( image, GameTask.RunInThreadAsync( create ) ) );

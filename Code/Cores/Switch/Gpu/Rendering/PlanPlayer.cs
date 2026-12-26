@@ -35,9 +35,11 @@ public sealed partial class PlanPlayer
 		.WithUAVBinding( false )
 		.Create( "switch_view" );
 	private readonly GpuBuffer<uint> _heap;
+	private readonly GpuBuffer<uint> _samples = new( PlanQueue.PlanCount * SampleCounter.Capacity, GpuBuffer.UsageFlags.Structured, "switch_samples" );
 	private readonly GpuBuffer<GpuBuffer.IndirectDispatchArguments> _nothing = new( 1, GpuBuffer.UsageFlags.IndirectDrawArguments, "switch_nothing" );
 	private readonly Scene _scene;
 	private readonly CameraComponent _camera;
+	private readonly uint[] _noSamples = new uint[SampleCounter.Capacity];
 	private int _plays;
 	private int _nextStep;
 	private long _since;
@@ -58,6 +60,7 @@ public sealed partial class PlanPlayer
 		_heap.SetData<uint>( new uint[FramePlan.ArgumentWords * 2], Renderer.EmptyArguments );
 		_heap.SetData<uint>( new uint[1], Renderer.ZeroWord );
 		_attributes.Set( "Heap", _heap );
+		_attributes.Set( SampleCounter.Buffer, _samples );
 		_nothing.SetData( new GpuBuffer.IndirectDispatchArguments[1] );
 		_scene = new Scene();
 		using ( _scene.Push() )
@@ -80,6 +83,7 @@ public sealed partial class PlanPlayer
 
 		_output.Dispose();
 		_heap.Dispose();
+		_samples.Dispose();
 		_nothing.Dispose();
 		_bitmap.Dispose();
 	}
@@ -106,6 +110,7 @@ public sealed partial class PlanPlayer
 
 			foreach ( SurfaceRead read in plan.Reads )
 				read.Run();
+			ReadSamples( plan );
 			foreach ( HostImage image in plan.Retired )
 				_retired.Enqueue( (_plays, image) );
 			Queue.Complete( plan );
@@ -117,6 +122,18 @@ public sealed partial class PlanPlayer
 		ReleaseRetired();
 		return isPlayed;
 	}
+
+	private void ReadSamples( FramePlan plan )
+	{
+		if ( plan.Tests.Count == 0 )
+			return;
+
+		long number = plan.Number;
+		SampleTest[] tests = [.. plan.Tests];
+		_samples.GetDataAsync<uint>( counts => Queue.Samples.Take( number, tests, counts ), GetFirstSample( plan ), plan.SampleSlots );
+	}
+
+	private static int GetFirstSample( FramePlan plan ) => plan.Start / FramePlan.Capacity * SampleCounter.Capacity;
 
 	private void Run()
 	{
@@ -183,6 +200,8 @@ public sealed partial class PlanPlayer
 			plan.Words[patch.At] |= (uint)patch.Sampler.Index;
 		}
 
+		if ( plan.SampleSlots > 0 )
+			_samples.SetData<uint>( _noSamples.AsSpan( 0, plan.SampleSlots ), GetFirstSample( plan ) );
 		_heap.SetData<uint>( plan.Words.AsSpan( 0, plan.Count ), plan.Start );
 		foreach ( HeapCopy copy in plan.Copies )
 			_heap.SetData<uint>( plan.Words.AsSpan( copy.Source, copy.Count ), copy.Target );
@@ -268,7 +287,15 @@ public sealed partial class PlanPlayer
 					break;
 				case PlanStepKind.CopyWords or PlanStepKind.PatchWords:
 					bound = null;
-					CopyWords( step );
+					CopyWords( step, step.Place );
+					break;
+				case PlanStepKind.CountInstances:
+					bound = null;
+					CopyWords( step, plan.FirstArgument * FramePlan.ArgumentWords );
+					break;
+				case PlanStepKind.CopyEach:
+					bound = null;
+					CopyWords( step, 0 );
 					break;
 				case PlanStepKind.Dispatch:
 					bound = null;
@@ -341,12 +368,13 @@ public sealed partial class PlanPlayer
 		_hasCommands = true;
 	}
 
-	private void CopyWords( in PlanStep step )
+	private void CopyWords( in PlanStep step, int target )
 	{
 		_list.Attributes.Set( "uSource", HeapPlace.Split( step.First ) );
-		_list.Attributes.Set( "uTarget", HeapPlace.Split( step.Place ) );
+		_list.Attributes.Set( "uTarget", HeapPlace.Split( target ) );
 		_list.Attributes.Set( "uCount", step.Count );
-		_list.Attributes.Set( "uHasPlaces", step.Kind == PlanStepKind.PatchWords ? 1 : 0 );
+		_list.Attributes.Set( "uHasTargets", step.Kind == PlanStepKind.CopyWords ? 0 : 1 );
+		_list.Attributes.Set( "uHasSources", step.Kind is PlanStepKind.CountInstances or PlanStepKind.CopyEach ? 1 : 0 );
 		Dispatch( _words, new Vector3Int( step.Count, 1, 1 ) );
 	}
 

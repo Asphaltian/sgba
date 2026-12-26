@@ -56,6 +56,7 @@ public sealed class Engine3D : GpuEngine
 	private uint _primitive;
 
 	public BufferRange[] Uniforms { get; } = new BufferRange[StageCount * BuffersPerStage];
+	public ulong CountAddress { get; set; }
 	public uint[] FeedbackOffsets { get; } = new uint[FeedbackLayout.StreamCount];
 	public GpuMemory Memory => _channel.Memory;
 
@@ -245,7 +246,7 @@ public sealed class Engine3D : GpuEngine
 		{
 			Payload => Registers[ReportPayload],
 			FeedbackBytes => FeedbackOffsets[value >> 5 & 3],
-			_ => _channel.Renderer.GetCounter( type ),
+			_ => _channel.Renderer.GetCounter( type, address ),
 		} );
 	}
 
@@ -278,6 +279,7 @@ public sealed class Engine3D : GpuEngine
 			BaseVertex = isIndexed ? (int)Registers[FirstVertex] : 0,
 			FirstInstance = (int)Registers[FirstInstance],
 			InstanceCount = 1,
+			CountAddress = CountAddress,
 			InlineIndices = inline,
 		};
 		if ( _hasPending && _isNextInstance && draw == _pending with { InstanceCount = 1 } )

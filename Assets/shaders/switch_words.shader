@@ -5,7 +5,8 @@ RWStructuredBuffer<uint> Heap;
 int2 uSource;
 int2 uTarget;
 int uCount;
-int uHasPlaces;
+int uHasTargets;
+int uHasSources;
 
 uint Join( int2 place )
 {
@@ -21,8 +22,12 @@ void MainCs( uint3 id : SV_DispatchThreadID )
 
 	uint source = Join( uSource );
 	uint target = Join( uTarget );
-	if ( uHasPlaces != 0 )
-		Heap[target + Heap[source + id.x * 2u]] = Heap[source + id.x * 2u + 1u];
-	else
+	if ( uHasTargets == 0 )
+	{
 		Heap[target + id.x] = Heap[source + id.x];
+		return;
+	}
+
+	uint value = Heap[source + id.x * 2u + 1u];
+	Heap[target + Heap[source + id.x * 2u]] = uHasSources != 0 ? Heap[value] : value;
 }

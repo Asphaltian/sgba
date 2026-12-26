@@ -16,7 +16,9 @@ public interface IGpuRenderer
 
 	bool TryPresent( GuestMemory memory, ulong address, in PictureArea area );
 
-	ulong GetCounter( uint type );
+	bool IsWritten( ulong address, int size );
+
+	ulong GetCounter( uint type, ulong address );
 
 	void ResetCounter( uint type );
 }
@@ -30,5 +32,6 @@ public record struct DrawParameters
 	public int BaseVertex;
 	public int FirstInstance;
 	public int InstanceCount;
+	public ulong CountAddress;
 	public uint[] InlineIndices;
 }

@@ -140,7 +140,7 @@ public sealed class SurfaceCache
 		foreach ( RenderSurface surface in surfaces )
 		{
 			if ( surface.HasContent && surface.Width >= width && surface.Width <= alignedWidth
-				&& surface.Height == height && !surface.Kind.IsDepth && (best is null || surface.LastDraw > best.LastDraw) )
+				&& surface.Height == height && (best is null || surface.LastDraw > best.LastDraw) )
 				best = surface;
 		}
 

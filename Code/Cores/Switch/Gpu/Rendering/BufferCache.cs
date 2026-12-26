@@ -102,9 +102,19 @@ public sealed class BufferCache( HeapAllocator allocator )
 		return entry.Transient;
 	}
 
+	public int Copy( FramePlan plan, GpuMemory memory, ulong address, ulong available, int size )
+	{
+		int words = size + 3 >> 2;
+		int length = (int)Math.Min( available, (ulong)size );
+		int at = plan.Reserve( words );
+		CopyWords( memory, address, length, plan.Words, at );
+		plan.Words.AsSpan( at + (length + 3 >> 2), words - (length + 3 >> 2) ).Clear();
+		return plan.Start + at;
+	}
+
 	public int GetWritten( FramePlan plan, GpuMemory memory, ulong address, int size ) => _written.Get( plan, memory, address, size );
 
-	public int GetOverwritten( FramePlan plan, GpuMemory memory, ulong address, int size ) => _written.Overwrite( plan, memory, address, size );
+	public bool IsWritten( ulong address, int size ) => _written.IsWritten( address, size );
 
 	public IndexRange GetIndices( FramePlan plan, GpuMemory memory, ulong address, int size, int count, Primitive primitive, bool hasRestart, uint restart )
 	{
