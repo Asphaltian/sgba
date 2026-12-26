@@ -38,7 +38,8 @@ public sealed class PipelineState : IEquatable<PipelineState>
 	private const int StrideWord = AttributeWord + AttributeCount;
 	private const int DivisorWord = StrideWord + BufferCount;
 	private const int GeometryWord = DivisorWord + BufferCount;
-	private const int WordCount = GeometryWord + 1;
+	private const int FeedbackWord = GeometryWord + 1;
+	private const int WordCount = FeedbackWord + 1;
 	private const int TestedBit = 3;
 	private const int OldRasterStart = 5;
 	private const int OldRasterLength = 7;
@@ -50,6 +51,8 @@ public sealed class PipelineState : IEquatable<PipelineState>
 	public TranslatedShader Vertex { get; private set; }
 	public TranslatedShader Geometry { get; private set; }
 	public TranslatedShader Pixel { get; private set; }
+	public FeedbackLayout Feedback { get; private set; }
+	public bool IsVertexRun => Vertex.WritesMemory || Feedback is not null;
 	public TranslatedShader LastBeforePixel => Geometry ?? Vertex;
 	public bool IsLayered => LastBeforePixel.WritesLayer || Pixel is { ReadsLayer: true };
 
@@ -61,6 +64,7 @@ public sealed class PipelineState : IEquatable<PipelineState>
 		Vertex = other.Vertex;
 		Geometry = other.Geometry;
 		Pixel = other.Pixel;
+		Feedback = other.Feedback;
 	}
 
 	public PipelineState Copy() => new( this );
@@ -74,12 +78,13 @@ public sealed class PipelineState : IEquatable<PipelineState>
 		return shape;
 	}
 
-	public static PipelineState Read( BinaryReader reader, TranslatedShader vertex, TranslatedShader geometry, TranslatedShader pixel )
+	public static PipelineState Read( BinaryReader reader, TranslatedShader vertex, TranslatedShader geometry, TranslatedShader pixel, FeedbackLayout feedback )
 	{
 		PipelineState state = new();
 		for ( int i = 0; i < GeometryWord; i++ )
 			state._words[i] = reader.ReadUInt32();
 		state.SetShaders( vertex, geometry, pixel );
+		state.SetFeedback( feedback );
 		state.Simplify();
 		return state;
 	}
@@ -152,6 +157,12 @@ public sealed class PipelineState : IEquatable<PipelineState>
 		_words[VertexWord] = (uint)vertex.Id;
 		_words[GeometryWord] = (uint)(geometry?.Id ?? 0);
 		_words[PixelWord] = (uint)(pixel?.Id ?? 0);
+	}
+
+	public void SetFeedback( FeedbackLayout feedback )
+	{
+		Feedback = feedback;
+		_words[FeedbackWord] = (uint)(feedback?.Id ?? 0);
 	}
 
 	public bool Equals( PipelineState other ) => other is not null && _words.AsSpan().SequenceEqual( other._words );

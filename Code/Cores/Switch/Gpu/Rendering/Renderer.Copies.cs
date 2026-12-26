@@ -40,7 +40,29 @@ public sealed partial class Renderer
 			return false;
 
 		AddCopy( memory, source, sourceArea, target, targetArea, order, isEncoded, blit.IsFiltered );
+		if ( blit.Target.IsLinear )
+			ReadBack( memory, target, layout );
 		return true;
+	}
+
+	private void ReadBack( GpuMemory memory, RenderSurface surface, in BlockLayout layout )
+	{
+		if ( surface.Kind.IsReversed || surface.Kind.HostTexelSize != surface.Kind.TexelSize )
+		{
+			Report( $"Reading a picture of format {surface.Format} is not supported" );
+			return;
+		}
+
+		SurfaceRead read = new( surface );
+		_plan.Reads.Add( read );
+		Submit();
+		Queue.Wait( read );
+		int rowSize = surface.Width * surface.Kind.TexelSize;
+		for ( int y = 0; y < surface.Height; y++ )
+			memory.Write( surface.Address + (ulong)layout.GetOffset( 0, y, 0 ), read.Pixels.AsSpan( y * rowSize, rowSize ) );
+
+		Prepare();
+		_surfaces.Touch( _plan, memory, surface );
 	}
 
 	public bool TryCopy( GpuMemory memory, ulong from, in Surface source, ulong to, in Surface target, int rowSize, int rows, bool isIdentity )
@@ -93,17 +115,45 @@ public sealed partial class Renderer
 	private bool TryCopyDepth( GpuMemory memory, RenderSurface source, in CopyArea sourceArea, ulong to, int width, int height, in CopyArea targetArea, in BlockLayout layout )
 	{
 		CopyArea full = CreateArea( 0, 0, source.Width, source.Height );
-		if ( sourceArea != full || targetArea != full || width != source.Width || height != source.Height )
+		bool isWhole = sourceArea == full && targetArea == full && width == source.Width && height == source.Height;
+		if ( !isWhole && source.Samples.Count > 1 )
 			return false;
 		if ( _surfaces.Get( _plan, memory, to, width, height, source.Samples, source.Kind, (ulong)layout.SliceExtent ) is not { } target || target == source )
 			return false;
 
 		LeaveTargets();
+		if ( !isWhole )
+		{
+			ScaleDepth( source, sourceArea, target, targetArea );
+			_surfaces.Touch( _plan, memory, target );
+			return true;
+		}
+
 		ref PlanStep step = ref _plan.AddStep( PlanStepKind.Copy );
 		step.Source = source;
 		step.Target = target;
 		_surfaces.Touch( _plan, memory, target );
 		return true;
+	}
+
+	private void ScaleDepth( RenderSurface source, in CopyArea sourceArea, RenderSurface target, in CopyArea targetArea )
+	{
+		RenderSurface color = GetPlaceholder( target.Width, target.Height, SampleGrid.Single );
+		int record = WriteCopy( Sample( source ), sourceArea, target, targetArea, 0, false, false );
+		AddRectangle( PlanStepKind.Draw, _pipelines.DepthCopy, record, color, target );
+		target.IsWritten = true;
+		if ( !target.Kind.HasStencil )
+			return;
+
+		int empty = WriteFill( [0, 0, 0, 0], 0, ToClipSpace( targetArea, target.Width, target.Height ) );
+		AddRectangle( PlanStepKind.Draw, _pipelines.Get( new FillState( 0, false, FillState.AllStencilBits, 0 ) ), empty, color, target );
+		RenderSurface stencil = GetStencil( source );
+		for ( int bit = 0; bit < FillSource.StencilBits; bit++ )
+		{
+			record = WriteCopy( stencil, sourceArea, target, targetArea, 0, false, false );
+			_plan.Words[record + FillSource.StencilMask] = 1u << bit;
+			AddRectangle( PlanStepKind.Draw, _pipelines.StencilCopies[bit], record, color, target );
+		}
 	}
 
 	private void AddCopy( GpuMemory memory, HostImage source, in CopyArea sourceArea, RenderSurface target, in CopyArea targetArea, uint state, bool isEncoded, bool isFiltered )
@@ -112,13 +162,8 @@ public sealed partial class Renderer
 		if ( source is RenderSurface surface )
 			source = surface == target ? GetSnapshot( surface ) : Sample( surface );
 
-		int record = _plan.Reserve( FillSource.CopyWords );
-		WritePicture( record, source, sourceArea, state, isEncoded, isFiltered );
+		int record = WriteCopy( source, sourceArea, target, targetArea, state, isEncoded, isFiltered );
 		Span<uint> words = _plan.Words.AsSpan( record, FillSource.CopyWords );
-		words[FillSource.TargetLeft] = ToBits( targetArea.Left * 2f / target.Width - 1f );
-		words[FillSource.TargetTop] = ToBits( 1f - targetArea.Top * 2f / target.Height );
-		words[FillSource.TargetRight] = ToBits( targetArea.Right * 2f / target.Width - 1f );
-		words[FillSource.TargetBottom] = ToBits( 1f - targetArea.Bottom * 2f / target.Height );
 		words[FillSource.Minimum] = ToBits( target.Kind.Range switch
 		{
 			OutputRange.Unsigned => 0f,
@@ -130,6 +175,22 @@ public sealed partial class Renderer
 		target.IsWritten = true;
 		_surfaces.Touch( _plan, memory, target );
 	}
+
+	private int WriteCopy( HostImage source, in CopyArea sourceArea, RenderSurface target, in CopyArea targetArea, uint state, bool isEncoded, bool isFiltered )
+	{
+		int record = _plan.Reserve( FillSource.CopyWords );
+		WritePicture( record, source, sourceArea, state, isEncoded, isFiltered );
+		CopyArea place = ToClipSpace( targetArea, target.Width, target.Height );
+		Span<uint> words = _plan.Words.AsSpan( record, FillSource.CopyWords );
+		words[FillSource.TargetLeft] = ToBits( place.Left );
+		words[FillSource.TargetTop] = ToBits( place.Top );
+		words[FillSource.TargetRight] = ToBits( place.Right );
+		words[FillSource.TargetBottom] = ToBits( place.Bottom );
+		return record;
+	}
+
+	private static CopyArea ToClipSpace( in CopyArea area, int width, int height )
+		=> new( area.Left * 2f / width - 1f, 1f - area.Top * 2f / height, area.Right * 2f / width - 1f, 1f - area.Bottom * 2f / height );
 
 	private void WritePicture( int record, HostImage source, in CopyArea area, uint state, bool isEncoded, bool isFiltered )
 	{

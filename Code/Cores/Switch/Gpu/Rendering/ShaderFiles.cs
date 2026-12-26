@@ -10,8 +10,10 @@ public sealed class ShaderFiles
 	private const int Workers = 5;
 	private const int FilesAtOnce = Workers * 4;
 	private const double KnownMilliseconds = 0.1;
+	private const int InterpreterFiles = 4;
 
 	private readonly List<ShaderFile> _files = new();
+	private readonly InterpreterFile[] _interpreters = Enumerable.Range( 0, InterpreterFiles ).Select( place => new InterpreterFile( place ) ).ToArray();
 	private readonly CommandList _list = new( "switch_shaders" );
 	private int _search;
 
@@ -20,6 +22,14 @@ public sealed class ShaderFiles
 	public bool CanWarm { get; private set; } = true;
 
 	public void Add( ShaderFile file ) => _files.Add( file );
+
+	public InterpreterFile FindInterpreter( ShaderProgram program ) => Array.Find( _interpreters, file => file.CanAdd( program.States ) );
+
+	public void PrepareInterpreters( ShaderProgram program )
+	{
+		foreach ( InterpreterFile file in _interpreters.Where( file => file.IsNew ) )
+			_ = file.Compile( program, [] );
+	}
 
 	public void Update()
 	{

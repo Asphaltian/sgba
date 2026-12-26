@@ -104,6 +104,8 @@ public sealed class BufferCache( HeapAllocator allocator )
 
 	public int GetWritten( FramePlan plan, GpuMemory memory, ulong address, int size ) => _written.Get( plan, memory, address, size );
 
+	public int GetOverwritten( FramePlan plan, GpuMemory memory, ulong address, int size ) => _written.Overwrite( plan, memory, address, size );
+
 	public IndexRange GetIndices( FramePlan plan, GpuMemory memory, ulong address, int size, int count, Primitive primitive, bool hasRestart, uint restart )
 	{
 		int kind = (int)primitive + 1 << KindPrimitive | size | (hasRestart ? KindRestart : 0);

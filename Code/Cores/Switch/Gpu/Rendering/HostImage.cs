@@ -85,6 +85,8 @@ public sealed class RenderSurface : HostImage
 	public RenderSurface Words { get; set; }
 	public RenderSurface Snapshot { get; set; }
 	public long SnapshotDraw { get; set; }
+	public RenderSurface Stencil { get; set; }
+	public long StencilDraw { get; set; }
 	public int Version { get; set; }
 	public int EdgeVersion { get; set; } = -1;
 	public ulong EdgeHash { get; set; }

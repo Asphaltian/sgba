@@ -63,6 +63,21 @@ public sealed class PlanQueue
 		}
 	}
 
+	public void Wait( SurfaceRead read )
+	{
+		while ( !read.IsDone )
+		{
+			lock ( _lock )
+			{
+				if ( _isClosed )
+					throw new OperationCanceledException();
+			}
+
+			Blocked();
+			_completed.Wait( 1 );
+		}
+	}
+
 	public void AddMerged() => Interlocked.Increment( ref _merged );
 
 	public int TakeMerged() => Interlocked.Exchange( ref _merged, 0 );

@@ -245,6 +245,7 @@ public sealed partial class ShaderTranslator
 
 	private void EmitSpecialRegister()
 	{
+		const int LaneIndex = 0;
 		const int Invocation = 17;
 		const int VerticalDirection = 18;
 		const int ThreadKill = 19;
@@ -254,11 +255,17 @@ public sealed partial class ShaderTranslator
 		const int PackedThread = 32;
 		const int Thread = 33;
 		const int Group = 37;
+		const int SameLane = 56;
+		const int LowerLanes = 57;
+		const int LowerOrSameLanes = 58;
+		const int HigherLanes = 59;
+		const int HigherOrSameLanes = 60;
 
 		int register = _instruction.Field( 20, 8 );
 		bool isCompute = _shader.Stage == ShaderStage.Compute;
 		string value = register switch
 		{
+			LaneIndex => Lane,
 			Invocation when _shader.Stage == ShaderStage.Geometry => "0u",
 			VerticalDirection => "0x3F800000u",
 			ThreadKill when _shader.Stage == ShaderStage.Fragment => AsMask( "IsHelperLane()" ),
@@ -272,6 +279,11 @@ public sealed partial class ShaderTranslator
 			PackedThread when isCompute => "(thread.x | thread.y << 16 | thread.z << 26)",
 			>= Thread and < Thread + 3 when isCompute => $"thread.{Components[register - Thread]}",
 			>= Group and < Group + 3 when isCompute => $"group.{Components[register - Group]}",
+			SameLane => $"1u << {Lane}",
+			LowerLanes => LanesBefore,
+			LowerOrSameLanes => LanesUpTo,
+			HigherLanes => $"~{LanesUpTo}",
+			HigherOrSameLanes => $"~{LanesBefore}",
 			_ => null,
 		};
 

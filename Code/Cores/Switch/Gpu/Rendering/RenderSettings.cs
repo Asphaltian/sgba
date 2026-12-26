@@ -19,6 +19,7 @@ public readonly record struct RenderSettings
 	private const uint Equal = 2;
 	private const uint LessOrEqual = 3;
 	private const uint AlwaysWithoutWrite = 7 << DepthFunction;
+	private const uint AlwaysKeep = 7 << 12;
 	private const string FloatFormat = "0.0################";
 
 	public uint Raster { get; init; }
@@ -37,6 +38,7 @@ public readonly record struct RenderSettings
 	public RenderSettings Simplify()
 	{
 		bool usesDepth = (Depth & Enabled) != 0 && (Depth & ~Enabled) != AlwaysWithoutWrite;
+		bool usesStencil = (Stencil & Enabled) != 0 && (StencilFront != AlwaysKeep || StencilBack != AlwaysKeep);
 		return this with
 		{
 			Depth = usesDepth ? Depth : 0,
@@ -44,6 +46,9 @@ public readonly record struct RenderSettings
 			SlopeBias = usesDepth ? SlopeBias + 0f : 0f,
 			BiasLimit = usesDepth ? BiasLimit + 0f : 0f,
 			Blend = ColorMask == 0 ? 0 : Blend,
+			Stencil = usesStencil ? Stencil : 0,
+			StencilFront = usesStencil ? StencilFront : 0,
+			StencilBack = usesStencil ? StencilBack : 0,
 		};
 	}
 

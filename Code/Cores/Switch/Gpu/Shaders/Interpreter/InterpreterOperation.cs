@@ -168,25 +168,49 @@ public sealed class InterpreterOperation
 		new( "IsWithin", "u2 u2 u>b" ),
 		new( "SelectSample", "i2 u u>i2" ),
 		new( "Swizzle", "f4 u>f4" ),
+		new( "Insert", "u u u u>u" ),
+		new( "MultiplyHigh", "u u b b>u" ),
+		new( "FunnelLeft", "u u u b b b>u" ),
+		new( "FunnelRight", "u u u b b b>u" ),
+		new( "SmallFloat", "u u>u" ),
+		new( "countbits", "u>u" ),
+		new( "reversebits", "u>u" ),
+		new( "firstbitlow", "u>u" ),
+		new( "firstbithigh", "u>u" ),
+		new( "firstbithigh", "i>u" ),
+		new( "IsHelperLane", ">b" ) { Stage = ShaderStage.Fragment },
+		new( "WaveGetLaneIndex", ">u" ) { Stage = ShaderStage.Fragment },
+		new( "WaveReadLaneAt", "u u>u" ) { Stage = ShaderStage.Fragment },
+		new( "WaveActiveBallot", "b>u4" ) { Stage = ShaderStage.Fragment },
 	];
 
-	private static InterpreterOperation[] DescribeTextures() =>
+	private static IEnumerable<InterpreterOperation> DescribeTextures() =>
 	[
-		new( "SamplePlane", "u3 f2>f4" ) { Stage = ShaderStage.Fragment },
-		new( "SamplePlanes", "u3 f3>f4" ) { Stage = ShaderStage.Fragment },
-		new( "SampleVolume", "u3 f3>f4" ) { Stage = ShaderStage.Fragment },
-		new( "SampleCube", "u3 f3>f4" ) { Stage = ShaderStage.Fragment },
-		new( "SampleBiasPlane", "u3 f2 f>f4" ) { Stage = ShaderStage.Fragment },
-		new( "SampleLevelPlane", "u3 f2 f>f4" ),
-		new( "SampleLevelPlanes", "u3 f3 f>f4" ),
-		new( "SampleLevelVolume", "u3 f3 f>f4" ),
-		new( "SampleLevelCube", "u3 f3 f>f4" ),
-		new( "ComparePlane", "u3 f2 f>f4" ),
-		new( "ComparePlanes", "u3 f3 f>f4" ),
-		new( "GatherPlane", "u3 f2 u>f4" ),
-		new( "FetchPlane", "u3 i2 i>f4" ),
-		new( "ShiftPlane", "u3 f2 i2 f>f2" ),
-		new( "MeasureLevelPlane", "u3 f2>u2" ) { Stage = ShaderStage.Fragment },
-		new( "MeasureSizePlane", "u3 u>u4" ),
+		.. DescribeTexture( "Plane", "f2", "f2" ),
+		.. DescribeTexture( "Planes", "f3", "f2" ),
+		.. DescribeTexture( "Volume", "f3", "f3" ),
+		.. DescribeTexture( "Cube", "f3", "f3" ),
 	];
+
+	private static IEnumerable<InterpreterOperation> DescribeTexture( string shape, string position, string place )
+	{
+		yield return new( $"Sample{shape}", $"u3 {position}>f4" ) { Stage = ShaderStage.Fragment };
+		yield return new( $"SampleBias{shape}", $"u3 {position} f>f4" ) { Stage = ShaderStage.Fragment };
+		yield return new( $"SampleLevel{shape}", $"u3 {position} f>f4" );
+		yield return new( $"SampleGradient{shape}", $"u3 {position} {place} {place}>f4" );
+		yield return new( $"MeasureLevel{shape}", $"u3 {place}>u2" ) { Stage = ShaderStage.Fragment };
+		yield return new( $"MeasureSize{shape}", "u3 u>u4" );
+		if ( shape != "Volume" )
+		{
+			yield return new( $"Compare{shape}", $"u3 {position} f>f4" );
+			yield return new( $"Gather{shape}", $"u3 {position} u>f4" );
+			yield return new( $"GatherDepth{shape}", $"u3 {position} f>f4" );
+		}
+
+		if ( shape == "Cube" )
+			yield break;
+
+		yield return new( $"Fetch{shape}", $"u3 {position.Replace( 'f', 'i' )} i>f4" );
+		yield return new( $"Shift{shape}", $"u3 {place} {place.Replace( 'f', 'i' )} f>{place}" );
+	}
 }

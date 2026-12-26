@@ -37,6 +37,8 @@ public sealed class Engine3D : GpuEngine
 	private const int UniformSize = 0x8E0;
 	private const int UniformAddress = 0x8E1;
 	private const int UniformOffset = 0x8E3;
+	private const int FeedbackOffset = 0xE4;
+	private const int FeedbackStep = 8;
 	private const int UniformData = 0x8E4;
 	private const int UniformBind = 0x904;
 	private const int UniformBindStep = 8;
@@ -54,6 +56,7 @@ public sealed class Engine3D : GpuEngine
 	private uint _primitive;
 
 	public BufferRange[] Uniforms { get; } = new BufferRange[StageCount * BuffersPerStage];
+	public uint[] FeedbackOffsets { get; } = new uint[FeedbackLayout.StreamCount];
 	public GpuMemory Memory => _channel.Memory;
 
 	public Engine3D( GpuChannel channel )
@@ -61,6 +64,7 @@ public sealed class Engine3D : GpuEngine
 		_channel = channel;
 		_transfer = new InlineTransfer( channel );
 		InitialRegisters.Apply( InitialRegisters.Graphics, Registers );
+		InitialRegisters.Apply( InitialRegisters.Graphics, _shadow );
 		Registers[ConditionMode] = AlwaysRender;
 	}
 
@@ -176,6 +180,13 @@ public sealed class Engine3D : GpuEngine
 			case FirmwareCall4:
 				Registers[MacroScratch] = 1;
 				break;
+			case FeedbackOffset:
+			case FeedbackOffset + FeedbackStep:
+			case FeedbackOffset + FeedbackStep * 2:
+			case FeedbackOffset + FeedbackStep * 3:
+				Flush();
+				FeedbackOffsets[(method - FeedbackOffset) / FeedbackStep] = value;
+				break;
 			case UniformBind:
 			case UniformBind + UniformBindStep:
 			case UniformBind + UniformBindStep * 2:
@@ -225,9 +236,17 @@ public sealed class Engine3D : GpuEngine
 		if ( operation != 2 )
 			return;
 
+		const int Payload = 0;
+		const int FeedbackBytes = 0x1A;
+
+		Flush();
 		uint type = value >> 23 & 31;
-		ulong counter = type == 0 ? Registers[ReportPayload] : _channel.Renderer.GetCounter( type );
-		_channel.WriteReport( address, counter );
+		_channel.WriteReport( address, type switch
+		{
+			Payload => Registers[ReportPayload],
+			FeedbackBytes => FeedbackOffsets[value >> 5 & 3],
+			_ => _channel.Renderer.GetCounter( type ),
+		} );
 	}
 
 	private void Begin( uint primitive, bool isNextInstance, bool isNewDraw )

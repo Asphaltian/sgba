@@ -35,6 +35,11 @@ public sealed partial class InterpreterAssembler
 		Value first = ReadExpression();
 		_tokens.Expect( ":" );
 		Value second = ReadExpression();
+		return Choose( condition, first, second );
+	}
+
+	private Value Choose( in Value condition, in Value first, in Value second )
+	{
 		ScalarKind kind = GetSharedKind( [first, second] );
 		Value selected = Call( InterpreterOperation.Select, condition, Reinterpret( Convert( first, kind ), ScalarKind.Uint ), Reinterpret( Convert( second, kind ), ScalarKind.Uint ) );
 		return Reinterpret( selected, kind );
@@ -94,10 +99,21 @@ public sealed partial class InterpreterAssembler
 				value = value.Parts.Length == 1 ? value with { Parts = places.Select( _ => value.Parts[0] ).ToArray() } : Pick( value, places );
 			}
 			else if ( _tokens.Current == "[" )
-				value = Pick( value, [(int)TakeConstant( ReadIndex() )] );
+				value = PickPart( value, ReadIndex() );
 			else
 				return value;
 		}
+	}
+
+	private Value PickPart( in Value value, in Value index )
+	{
+		if ( index.Parts[0].Place == OperandPlace.Constant )
+			return Pick( value, [(int)index.Parts[0].Word] );
+
+		Value picked = Pick( value, [0] );
+		for ( int i = 1; i < value.Parts.Length; i++ )
+			picked = Choose( Call( "==", index, new Value( index.Kind, [Constant( (uint)i )] ) ), Pick( value, [i] ), picked );
+		return picked;
 	}
 
 	private Value ReadPrimary()
@@ -219,6 +235,9 @@ public sealed partial class InterpreterAssembler
 
 	private Value Emit( InterpreterOperation operation, InterpreterOperand[] inputs )
 	{
+		if ( operation.Stage is { } stage && stage != _stage )
+			throw new NotSupportedException( $"{operation.Name} in a {_stage} program" );
+
 		if ( operation.Result is not { } result )
 		{
 			_code.Add( operation, -1, inputs );

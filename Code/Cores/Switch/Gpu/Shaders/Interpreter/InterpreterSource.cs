@@ -220,15 +220,17 @@ public static class InterpreterSource
 	{
 		string[] words = new string[argument.Size];
 		for ( int i = 0; i < words.Length; i++ )
-			words[i] = Describe( argument.Kind, Names[read++] );
+			words[i] = Describe( argument.Kind, DescribeRead( read++ ) );
 		return argument.Size == 1 ? words[0] : $"{argument.Kind.ToString().ToLowerInvariant()}{argument.Size}( {string.Join( ", ", words )} )";
 	}
 
-	private static string Describe( ScalarKind kind, char name ) => kind switch
+	private static string DescribeRead( int index ) => index < Names.Length ? $"{Names[index]}" : $"Read( Heap[at + {index + 1}u] )";
+
+	private static string Describe( ScalarKind kind, string name ) => kind switch
 	{
 		ScalarKind.Bool => $"({name} != 0u)",
 		ScalarKind.Int => $"int( {name} )",
 		ScalarKind.Float => $"asfloat( {name} )",
-		_ => $"{name}",
+		_ => name,
 	};
 }

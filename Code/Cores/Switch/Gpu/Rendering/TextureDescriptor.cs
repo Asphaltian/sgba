@@ -7,6 +7,8 @@ public readonly record struct TextureDescriptor( uint Word0, uint Word1, uint Wo
 	private const uint Green24Red8 = 0x0E;
 	private const uint Red32 = 0x0F;
 	private const uint Depth24Stencil8 = 0x29;
+	private const uint SignedInteger = 3;
+	private const uint UnsignedInteger = 4;
 	private const uint Float = 7;
 	private const int TargetLine = 0;
 	private const int TargetVolume = 2;
@@ -44,6 +46,7 @@ public readonly record struct TextureDescriptor( uint Word0, uint Word1, uint Wo
 	public uint Order => Word0 >> 19 & 0xFFF;
 	public bool HasDepthInGreen => (Format & 0x7F) is Depth24Stencil8 or Green24Red8;
 	public bool IsFloat => (Format >> 7 & 7) == Float;
+	public bool IsInteger => (Format >> 7 & 7) is SignedInteger or UnsignedInteger && !HasDepthInGreen;
 	public ulong Address => Word1 | (ulong)(Word2 & 0xFFFF) << 32;
 	public int Kind => (int)(Word2 >> 21 & 7);
 	public bool IsBlockLinear => Kind is 3 or 4;

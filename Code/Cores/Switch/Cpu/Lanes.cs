@@ -153,11 +153,15 @@ public interface IElement
 {
 	static abstract ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane;
 
-	static virtual bool Whole => false;
-	static virtual ulong ApplyWord<L>( ulong d, ulong a, ulong b ) where L : struct, ILane => 0;
+	static virtual bool IsWhole { [MethodImpl( AggressiveInlining )] get => false; }
+	static virtual bool IsSensitive { [MethodImpl( AggressiveInlining )] get => false; }
+	static virtual ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => throw new NotSupportedException();
 }
 
-public interface IWordElement : IElement { }
+public interface IWordElement : IElement
+{
+	static bool IElement.IsWhole { [MethodImpl( AggressiveInlining )] get => true; }
+}
 
 public interface IFloatElement : IElement
 {
@@ -187,8 +191,8 @@ public struct Each<F, L, Q, D, N, B> : IOp
 	{
 		ulong old = v[D.Of( ref i ) * 2 + word];
 		ulong a = v[N.Of( ref i ) * 2 + word];
-		if ( F.Whole )
-			return F.ApplyWord<L>( old, a, B.Word<L>( v, word, ref i ) );
+		if ( F.IsWhole )
+			return F.ApplyWord<L>( t, old, a, B.Word<L>( v, word, ref i ) );
 
 		if ( typeof( L ) == typeof( LaneD ) )
 			return F.Apply<L>( t, old, a, B.Lane<L>( v, word, ref i ) );
@@ -216,37 +220,34 @@ public struct EachFloat<F, L, Q, D, N, B> : IOp
 	{
 		int d = D.Of( ref i ) * 2;
 		int n = N.Of( ref i ) * 2;
-		ulong low = Word( v[d], v[n], B.Lane<L>( v, 0, ref i ), typeof( L ) == typeof( LaneS ) ? B.Lane<L>( v, 1, ref i ) : 0 );
+		ulong high = 0;
+		bool needsExact = Compute( v[d], v[n], B.Word<L>( v, 0, ref i ), out ulong low );
 		if ( Q.Wide )
+			needsExact |= Compute( v[d + 1], v[n + 1], B.Word<L>( v, 1, ref i ), out high );
+		if ( needsExact )
 		{
-			ulong high = Word( v[d + 1], v[n + 1], B.Lane<L>( v, 64 / L.Bits, ref i ), typeof( L ) == typeof( LaneS ) ? B.Lane<L>( v, 3, ref i ) : 0 );
-			if ( HasNan( low ) || HasNan( high ) )
-			{
-				Repair( t, v, d, n, B.Word<L>( v, 0, ref i ), B.Word<L>( v, 1, ref i ), true );
-				return;
-			}
-
-			v[d] = low;
-			v[d + 1] = high;
-			return;
-		}
-
-		if ( HasNan( low ) )
-		{
-			Repair( t, v, d, n, B.Word<L>( v, 0, ref i ), 0, false );
+			Repair( t, v, d, n, B.Word<L>( v, 0, ref i ), B.Word<L>( v, 1, ref i ), Q.Wide );
 			return;
 		}
 
 		v[d] = low;
-		v[d + 1] = 0;
+		v[d + 1] = high;
 	}
 
 	[MethodImpl( AggressiveInlining )]
-	private static ulong Word( ulong d, ulong a, ulong first, ulong second )
-		=> typeof( L ) == typeof( LaneD ) ? F.Compute<L>( d, a, first ) : (uint)F.Compute<L>( (uint)d, (uint)a, first ) | F.Compute<L>( d >> 32, a >> 32, second ) << 32;
+	private static bool Compute( ulong d, ulong a, ulong b, out ulong result )
+	{
+		if ( typeof( L ) == typeof( LaneD ) )
+		{
+			result = F.Compute<L>( d, a, b );
+			return Fp.NeedsExact<F, L>( result, a, b );
+		}
 
-	[MethodImpl( AggressiveInlining )]
-	private static bool HasNan( ulong word ) => typeof( L ) == typeof( LaneD ) ? Fp.IsNan<L>( word ) : Fp.IsNan<L>( (uint)word ) || Fp.IsNan<L>( word >> 32 );
+		ulong low = F.Compute<L>( (uint)d, (uint)a, (uint)b );
+		ulong high = F.Compute<L>( d >> 32, a >> 32, b >> 32 );
+		result = (uint)low | high << 32;
+		return F.IsSensitive ? Fp.NeedsExact<F, L>( low, a, b ) || Fp.NeedsExact<F, L>( high, a >> 32, b >> 32 ) : float.IsNaN( Fp.F32( low ) + Fp.F32( high ) );
+	}
 
 	[MethodImpl( NoInlining )]
 	private static void Repair( ArmThread t, ulong[] v, int d, int n, ulong low, ulong high, bool wide )
@@ -260,9 +261,10 @@ public struct EachFloat<F, L, Q, D, N, B> : IOp
 		=> typeof( L ) == typeof( LaneD ) ? F.Apply<L>( t, d, a, b ) : (uint)F.Apply<L>( t, (uint)d, (uint)a, (uint)b ) | F.Apply<L>( t, d >> 32, a >> 32, b >> 32 ) << 32;
 }
 
-public struct Pairwise<F, L, Q, D, N, M> : IShared
+public struct Pairwise<F, L, Q, D, N, M> : IOp
 	where F : struct, IElement where L : struct, ILane where Q : struct, IShape where D : struct, IIndex where N : struct, IIndex where M : struct, IIndex
 {
+	[MethodImpl( AggressiveInlining )]
 	public static void Run( ArmThread t, ulong[] x, ulong[] v, ref Frame i )
 	{
 		int d = D.Of( ref i ) * 2;
@@ -288,8 +290,12 @@ public struct Pairwise<F, L, Q, D, N, M> : IShared
 		}
 	}
 
+	[MethodImpl( AggressiveInlining )]
 	private static ulong Join( ArmThread t, ulong low, ulong high )
 	{
+		if ( F.IsWhole )
+			return F.ApplyWord<L>( t, 0, Packed.Narrow<L>( low, high ), Packed.Narrow<L>( low >> L.Bits, high >> L.Bits ) );
+
 		int half = 32 / L.Bits;
 		ulong result = 0;
 		for ( int lane = 0; lane < half; lane++ )
@@ -304,12 +310,44 @@ public struct Pairwise<F, L, Q, D, N, M> : IShared
 	}
 }
 
+public struct PairwiseAdd<Q, D, N, M> : IOp where Q : struct, IShape where D : struct, IIndex where N : struct, IIndex where M : struct, IIndex
+{
+	[MethodImpl( AggressiveInlining )]
+	public static void Run( ArmThread t, ulong[] x, ulong[] v, ref Frame i )
+	{
+		int n = N.Of( ref i ) * 2;
+		int m = M.Of( ref i ) * 2;
+		float first = Add( v[n] );
+		float second = Add( v[Q.Wide ? n + 1 : m] );
+		float third = Q.Wide ? Add( v[m] ) : 0;
+		float fourth = Q.Wide ? Add( v[m + 1] ) : 0;
+		if ( float.IsNaN( first + second + third + fourth ) )
+		{
+			Repair( t, v, D.Of( ref i ) | N.Of( ref i ) << 8 | M.Of( ref i ) << 16 );
+			return;
+		}
+
+		v[D.Of( ref i ) * 2] = Fp.Bits( first ) | Fp.Bits( second ) << 32;
+		v[D.Of( ref i ) * 2 + 1] = Q.Wide ? Fp.Bits( third ) | Fp.Bits( fourth ) << 32 : 0;
+	}
+
+	[MethodImpl( AggressiveInlining )]
+	private static float Add( ulong pair ) => Fp.F32( pair ) + Fp.F32( pair >> 32 );
+
+	[MethodImpl( NoInlining )]
+	private static void Repair( ArmThread t, ulong[] v, int registers )
+	{
+		Frame frame = new() { D = (byte)registers, N = (byte)(registers >> 8), M = (byte)(registers >> 16) };
+		Pairwise<FloatAdd, LaneS, Q, RegD, RegN, RegM>.Run( t, null, v, ref frame );
+	}
+}
+
 public interface IWideElement
 {
 	static abstract ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane;
 }
 
-public struct Lengthen<F, G, L, U, Q, D, N, B> : IShared
+public struct LengthenLanes<F, G, L, U, Q, D, N, B> : IShared
 	where F : struct, IWideElement where G : struct, ISwitch where L : struct, ILane where U : struct, ISwitch where Q : struct, IShape where D : struct, IIndex
 	where N : struct, IIndex where B : struct, ISource
 {
@@ -339,55 +377,103 @@ public struct Lengthen<F, G, L, U, Q, D, N, B> : IShared
 	}
 }
 
-public struct Widen<F, G, L, U, D, N, M> : IShared
-	where F : struct, IWideElement where G : struct, ISwitch where L : struct, ILane where U : struct, ISwitch where D : struct, IIndex where N : struct, IIndex
-	where M : struct, IIndex
+public struct Lengthen<F, G, L, U, D, N, B> : IOp
+	where F : struct, IWordElement where G : struct, ISwitch where L : struct, ILane where U : struct, ISwitch where D : struct, IIndex where N : struct, IIndex
+	where B : struct, ISource
 {
+	[MethodImpl( AggressiveInlining )]
 	public static void Run( ArmThread t, ulong[] x, ulong[] v, ref Frame i )
 	{
-		int d = D.Of( ref i );
-		int wide = L.Bits * 2;
-		int count = 64 / L.Bits;
-		int first = typeof( U ) == typeof( Yes ) ? count : 0;
-		ulong mask = typeof( L ) == typeof( LaneS ) ? ulong.MaxValue : (1UL << wide) - 1;
-		ulong low = 0;
-		ulong high = 0;
-		for ( int lane = 0; lane < count; lane++ )
-		{
-			int bit = lane * wide;
-			int shift = bit & 63;
-			ulong a = v[N.Of( ref i ) * 2 + (bit >> 6)] >> shift & mask;
-			ulong b = Lane.Extend<G, L>( Lane.Get<L>( v, M.Of( ref i ), first + lane ) );
-			ulong value = (F.Apply<L>( t, 0, a, b ) & mask) << shift;
-			if ( bit < 64 ) low |= value;
-			else high |= value;
-		}
+		int d = D.Of( ref i ) * 2;
+		int from = typeof( U ) == typeof( Yes ) ? 1 : 0;
+		ulong a = v[N.Of( ref i ) * 2 + from];
+		ulong b = B.Word<L>( v, from, ref i );
+		ulong low = Word( t, v[d], a, b );
+		v[d + 1] = Word( t, v[d + 1], a >> 32, b >> 32 );
+		v[d] = low;
+	}
 
-		v[d * 2] = low;
-		v[d * 2 + 1] = high;
+	[MethodImpl( AggressiveInlining )]
+	private static ulong Word( ArmThread t, ulong d, ulong a, ulong b )
+	{
+		a = Packed.Widen<G, L>( a );
+		b = Packed.Widen<G, L>( b );
+		if ( typeof( L ) == typeof( LaneB ) )
+			return F.ApplyWord<LaneH>( t, d, a, b );
+		return typeof( L ) == typeof( LaneH ) ? F.ApplyWord<LaneS>( t, d, a, b ) : F.ApplyWord<LaneD>( t, d, a, b );
 	}
 }
 
-public struct NarrowHigh<F, R, L, U, D, N, M> : IShared
-	where F : struct, IWideElement where R : struct, ISwitch where L : struct, ILane where U : struct, ISwitch where D : struct, IIndex where N : struct, IIndex
-	where M : struct, IIndex
+public struct LengthenShift<G, L, U, D, N, K> : IOp
+	where G : struct, ISwitch where L : struct, ILane where U : struct, ISwitch where D : struct, IIndex where N : struct, IIndex where K : struct, INumber
 {
+	[MethodImpl( AggressiveInlining )]
 	public static void Run( ArmThread t, ulong[] x, ulong[] v, ref Frame i )
 	{
-		int wide = L.Bits * 2;
-		int count = 64 / L.Bits;
-		ulong result = 0;
-		for ( int lane = 0; lane < count; lane++ )
-		{
-			int bit = lane * wide;
-			ulong a = v[N.Of( ref i ) * 2 + (bit >> 6)] >> (bit & 63);
-			ulong b = v[M.Of( ref i ) * 2 + (bit >> 6)] >> (bit & 63);
-			ulong value = F.Apply<L>( t, 0, a, b );
-			if ( typeof( R ) == typeof( Yes ) ) value += 1UL << (L.Bits - 1);
-			result |= (value >> L.Bits & L.Mask) << (lane * L.Bits);
-		}
+		ulong a = v[N.Of( ref i ) * 2 + (typeof( U ) == typeof( Yes ) ? 1 : 0)];
+		int shift = (int)K.Of( ref i );
+		Vector.Set( v, D.Of( ref i ), Word( a, shift ), Word( a >> 32, shift ) );
+	}
 
-		Vector.SetPart<U>( v, D.Of( ref i ), result );
+	[MethodImpl( AggressiveInlining )]
+	private static ulong Word( ulong a, int shift )
+	{
+		a = Packed.Widen<G, L>( a );
+		if ( typeof( L ) == typeof( LaneB ) )
+			return (a & Lane.Repeat<LaneH>( LaneH.Mask >> shift )) << shift;
+		return typeof( L ) == typeof( LaneH ) ? (a & Lane.Repeat<LaneS>( LaneS.Mask >> shift )) << shift : a << shift;
+	}
+}
+
+public struct Widen<F, G, L, U, D, N, M> : IOp
+	where F : struct, IWordElement where G : struct, ISwitch where L : struct, ILane where U : struct, ISwitch where D : struct, IIndex where N : struct, IIndex
+	where M : struct, IIndex
+{
+	[MethodImpl( AggressiveInlining )]
+	public static void Run( ArmThread t, ulong[] x, ulong[] v, ref Frame i )
+	{
+		int n = N.Of( ref i ) * 2;
+		ulong b = v[M.Of( ref i ) * 2 + (typeof( U ) == typeof( Yes ) ? 1 : 0)];
+		Vector.Set( v, D.Of( ref i ), Word( t, v[n], b ), Word( t, v[n + 1], b >> 32 ) );
+	}
+
+	[MethodImpl( AggressiveInlining )]
+	private static ulong Word( ArmThread t, ulong a, ulong b )
+	{
+		b = Packed.Widen<G, L>( b );
+		if ( typeof( L ) == typeof( LaneB ) )
+			return F.ApplyWord<LaneH>( t, 0, a, b );
+		return typeof( L ) == typeof( LaneH ) ? F.ApplyWord<LaneS>( t, 0, a, b ) : F.ApplyWord<LaneD>( t, 0, a, b );
+	}
+}
+
+public struct NarrowHigh<F, R, L, U, D, N, M> : IOp
+	where F : struct, IWordElement where R : struct, ISwitch where L : struct, ILane where U : struct, ISwitch where D : struct, IIndex where N : struct, IIndex
+	where M : struct, IIndex
+{
+	[MethodImpl( AggressiveInlining )]
+	public static void Run( ArmThread t, ulong[] x, ulong[] v, ref Frame i )
+	{
+		int n = N.Of( ref i ) * 2;
+		int m = M.Of( ref i ) * 2;
+		Vector.SetPart<U>( v, D.Of( ref i ), Packed.Narrow<L>( Word( t, v[n], v[m] ), Word( t, v[n + 1], v[m + 1] ) ) );
+	}
+
+	[MethodImpl( AggressiveInlining )]
+	private static ulong Word( ArmThread t, ulong a, ulong b )
+	{
+		if ( typeof( L ) == typeof( LaneB ) )
+			return Word<LaneH>( t, a, b );
+		return typeof( L ) == typeof( LaneH ) ? Word<LaneS>( t, a, b ) : Word<LaneD>( t, a, b );
+	}
+
+	[MethodImpl( AggressiveInlining )]
+	private static ulong Word<W>( ArmThread t, ulong a, ulong b ) where W : struct, ILane
+	{
+		ulong sum = F.ApplyWord<W>( t, 0, a, b );
+		if ( typeof( R ) == typeof( Yes ) )
+			sum = Packed.Add<W>( sum, Lane.Repeat<W>( 1UL << (L.Bits - 1) ) );
+		return sum >> L.Bits;
 	}
 }
 
@@ -415,29 +501,35 @@ public static class Vector
 	}
 }
 
-public struct NarrowShift<G, T, R, C, L, U, Q, D, N, K> : IShared
+public struct NarrowShift<G, T, R, C, L, U, Q, D, N, K> : IOp
 	where G : struct, ISwitch where T : struct, ISwitch where R : struct, ISwitch where C : struct, ISwitch where L : struct, ILane where U : struct, ISwitch
 	where Q : struct, IShape where D : struct, IIndex where N : struct, IIndex where K : struct, INumber
 {
+	[MethodImpl( AggressiveInlining )]
 	public static void Run( ArmThread t, ulong[] x, ulong[] v, ref Frame i )
 	{
-		int wide = L.Bits * 2;
-		int count = Q.Single ? 1 : 64 / L.Bits;
+		int n = N.Of( ref i ) * 2;
 		int shift = (int)K.Of( ref i );
-		ulong mask = typeof( L ) == typeof( LaneS ) ? ulong.MaxValue : (1UL << wide) - 1;
-		ulong result = 0;
-		for ( int lane = 0; lane < count; lane++ )
-		{
-			int bit = lane * wide;
-			ulong raw = v[N.Of( ref i ) * 2 + (bit >> 6)] >> (bit & 63) & mask;
-			Int128 value = typeof( G ) == typeof( Yes ) ? (long)(raw << (64 - wide)) >> (64 - wide) : (Int128)raw;
-			if ( typeof( R ) == typeof( Yes ) && shift > 0 ) value += Int128.One << (shift - 1);
-			value >>= shift;
-			ulong narrow = typeof( C ) == typeof( Yes ) ? Lane.Saturate<T, L>( t, value ) : (ulong)value;
-			result |= (narrow & L.Mask) << (lane * L.Bits);
-		}
-
+		ulong result = Q.Single
+			? Packed.Narrow<L>( Word( t, v[n] & (typeof( L ) == typeof( LaneS ) ? ulong.MaxValue : (1UL << L.Bits * 2) - 1), shift ) )
+			: Packed.Narrow<L>( Word( t, v[n], shift ), Word( t, v[n + 1], shift ) );
 		Vector.SetPart<U>( v, D.Of( ref i ), result );
+	}
+
+	[MethodImpl( AggressiveInlining )]
+	private static ulong Word( ArmThread t, ulong a, int shift )
+	{
+		if ( typeof( L ) == typeof( LaneB ) )
+			return Word<LaneH>( t, a, shift );
+		return typeof( L ) == typeof( LaneH ) ? Word<LaneS>( t, a, shift ) : Word<LaneD>( t, a, shift );
+	}
+
+	[MethodImpl( AggressiveInlining )]
+	private static ulong Word<W>( ArmThread t, ulong a, int shift ) where W : struct, ILane
+	{
+		if ( shift > 0 )
+			a = Packed.ShiftRight<G, R, W>( a, shift );
+		return typeof( C ) == typeof( Yes ) ? Packed.Clamp<G, T, L, W>( t, a ) : a;
 	}
 }
 
@@ -476,9 +568,10 @@ public struct AcrossLong<G, L, Q, D, N> : IShared where G : struct, ISwitch wher
 	}
 }
 
-public struct PairLong<G, P, L, Q, D, N> : IShared
+public struct PairLong<G, P, L, Q, D, N> : IOp
 	where G : struct, ISwitch where P : struct, ISwitch where L : struct, ILane where Q : struct, IShape where D : struct, IIndex where N : struct, IIndex
 {
+	[MethodImpl( AggressiveInlining )]
 	public static void Run( ArmThread t, ulong[] x, ulong[] v, ref Frame i )
 	{
 		int d = D.Of( ref i ) * 2;
@@ -488,19 +581,19 @@ public struct PairLong<G, P, L, Q, D, N> : IShared
 		v[d] = low;
 	}
 
+	[MethodImpl( AggressiveInlining )]
 	private static ulong Word( ulong old, ulong value )
 	{
-		int wide = L.Bits * 2;
-		ulong mask = typeof( L ) == typeof( LaneS ) ? ulong.MaxValue : (1UL << wide) - 1;
-		ulong result = 0;
-		for ( int bit = 0; bit < 64; bit += wide )
-		{
-			ulong sum = Lane.Extend<G, L>( value >> bit ) + Lane.Extend<G, L>( value >> (bit + L.Bits) );
-			if ( typeof( P ) == typeof( Yes ) ) sum += old >> bit & mask;
-			result |= (sum & mask) << bit;
-		}
+		if ( typeof( L ) == typeof( LaneB ) )
+			return Word<LaneH>( old, value );
+		return typeof( L ) == typeof( LaneH ) ? Word<LaneS>( old, value ) : Word<LaneD>( old, value );
+	}
 
-		return result;
+	[MethodImpl( AggressiveInlining )]
+	private static ulong Word<W>( ulong old, ulong value ) where W : struct, ILane
+	{
+		ulong sum = Packed.Add<W>( Packed.Extend<G, L>( value ), Packed.Extend<G, L>( value >> L.Bits ) );
+		return typeof( P ) == typeof( Yes ) ? Packed.Add<W>( old, sum ) : sum;
 	}
 }
 
@@ -514,36 +607,54 @@ public enum PermuteKind
 	Trn2,
 }
 
-public struct Permute<P, L, Q, D, N, M> : IShared
+public struct Permute<P, L, Q, D, N, M> : IOp
 	where P : struct, IConst where L : struct, ILane where Q : struct, IShape where D : struct, IIndex where N : struct, IIndex where M : struct, IIndex
 {
+	[MethodImpl( AggressiveInlining )]
 	public static void Run( ArmThread t, ulong[] x, ulong[] v, ref Frame i )
 	{
-		int count = (Q.Wide ? 128 : 64) / L.Bits;
-		int half = count / 2;
-		int n = N.Of( ref i );
-		int m = M.Of( ref i );
-		ulong low = 0;
+		int n = N.Of( ref i ) * 2;
+		int m = M.Of( ref i ) * 2;
+		ulong low;
 		ulong high = 0;
-		for ( int lane = 0; lane < count; lane++ )
+		if ( typeof( L ) == typeof( LaneD ) )
 		{
-			(int register, int index) = (PermuteKind)P.Value switch
-			{
-				PermuteKind.Zip1 => ((lane & 1) == 0 ? n : m, lane >> 1),
-				PermuteKind.Zip2 => ((lane & 1) == 0 ? n : m, half + (lane >> 1)),
-				PermuteKind.Uzp1 => (lane < half ? n : m, lane % half * 2),
-				PermuteKind.Uzp2 => (lane < half ? n : m, lane % half * 2 + 1),
-				PermuteKind.Trn1 => ((lane & 1) == 0 ? n : m, lane & ~1),
-				_ => ((lane & 1) == 0 ? n : m, lane | 1),
-			};
-			ulong value = Lane.Get<L>( v, register, index );
-			int bit = lane * L.Bits;
-			if ( bit < 64 ) low |= value << bit;
-			else high |= value << (bit - 64);
+			int part = P.Value is (ulong)PermuteKind.Zip1 or (ulong)PermuteKind.Uzp1 or (ulong)PermuteKind.Trn1 ? 0 : 1;
+			low = v[n + part];
+			high = v[m + part];
+		}
+		else if ( P.Value is (ulong)PermuteKind.Zip1 or (ulong)PermuteKind.Zip2 )
+		{
+			int part = Q.Wide && P.Value == (ulong)PermuteKind.Zip2 ? 1 : 0;
+			ulong a = v[n + part];
+			ulong b = v[m + part];
+			low = !Q.Wide && P.Value == (ulong)PermuteKind.Zip2 ? Interleave( a >> 32, b >> 32 ) : Interleave( a, b );
+			if ( Q.Wide )
+				high = Interleave( a >> 32, b >> 32 );
+		}
+		else if ( P.Value is (ulong)PermuteKind.Uzp1 or (ulong)PermuteKind.Uzp2 )
+		{
+			int shift = P.Value == (ulong)PermuteKind.Uzp2 ? L.Bits : 0;
+			low = Packed.Narrow<L>( v[n] >> shift, v[Q.Wide ? n + 1 : m] >> shift );
+			if ( Q.Wide )
+				high = Packed.Narrow<L>( v[m] >> shift, v[m + 1] >> shift );
+		}
+		else
+		{
+			int shift = P.Value == (ulong)PermuteKind.Trn2 ? L.Bits : 0;
+			low = Transpose( v[n] >> shift, v[m] >> shift );
+			if ( Q.Wide )
+				high = Transpose( v[n + 1] >> shift, v[m + 1] >> shift );
 		}
 
 		Vector.Set( v, D.Of( ref i ), low, high );
 	}
+
+	[MethodImpl( AggressiveInlining )]
+	private static ulong Interleave( ulong a, ulong b ) => Packed.Widen<No, L>( a ) | Packed.Widen<No, L>( b ) << L.Bits;
+
+	[MethodImpl( AggressiveInlining )]
+	private static ulong Transpose( ulong a, ulong b ) => Packed.Extend<No, L>( a ) | Packed.Extend<No, L>( b ) << L.Bits;
 }
 
 public struct ExtractVector<Q, D, N, M, K> : IOp where Q : struct, IShape where D : struct, IIndex where N : struct, IIndex where M : struct, IIndex where K : struct, INumber

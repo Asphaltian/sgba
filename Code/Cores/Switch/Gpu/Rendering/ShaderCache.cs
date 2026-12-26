@@ -66,6 +66,20 @@ public sealed class ShaderCache
 
 	private readonly Dictionary<ulong, Entry> _entries = new();
 	private readonly Dictionary<(ShaderStage, int, ulong), TranslatedShader> _byCode = new();
+	private readonly List<FeedbackLayout> _feedback = new();
+
+	public FeedbackLayout GetFeedback( ReadOnlySpan<uint> words )
+	{
+		foreach ( FeedbackLayout known in _feedback )
+		{
+			if ( words.SequenceEqual( known.Words ) )
+				return known;
+		}
+
+		FeedbackLayout layout = new( _feedback.Count + 1, words.ToArray() );
+		_feedback.Add( layout );
+		return layout;
+	}
 
 	private static uint ReadConstant( GpuMemory memory, in BufferRange constants, int offset )
 		=> offset < (int)constants.Size ? memory.Read32( constants.Address + (ulong)offset ) : 0;

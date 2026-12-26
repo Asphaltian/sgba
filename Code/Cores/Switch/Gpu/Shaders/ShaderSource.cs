@@ -8,6 +8,7 @@ public static class ShaderSource
 	public const string SharedWords = "groupWords";
 	public const string Image = "Image";
 
+	private const int VerticesPerGroup = 64;
 	private const int ClipCount = 8;
 	private const string Components = "xyzw";
 	private const string DefaultPosition = "float4( 0.0, 0.0, 0.0, 1.0 )";
@@ -17,6 +18,9 @@ public static class ShaderSource
 
 	public static ShaderProgram Build( PipelineState state, RecordLayout layout )
 	{
+		if ( state.IsVertexRun )
+			return BuildVertexRun( state, layout );
+
 		StringBuilder vertex = new();
 		AppendVaryings( vertex, state );
 		AppendVertex( vertex, state, layout );
@@ -31,13 +35,62 @@ public static class ShaderSource
 		StringBuilder text = new();
 		if ( shader.UsesSharedMemory )
 			text.Append( $"groupshared uint {SharedWords}[{Math.Max( shader.Memory.Shared / 4, 1 )}];\n" );
+		AppendCompute( text, size );
+		AppendResources( text, shader, layout );
+		text.Append( shader.Declarations ).Append( shader.Body ).Append( "}\n" );
+		return new ShaderProgram( text.ToString() ) { Source = shader, Size = size };
+	}
+
+	private static ShaderProgram BuildVertexRun( PipelineState state, RecordLayout layout )
+	{
+		StringBuilder text = new();
+		Vector3Int size = new( VerticesPerGroup, 1, 1 );
+		AppendCompute( text, size );
+		text.Append( $"uint entry = group.x * {VerticesPerGroup}u + thread.x;\nuint instance = group.y;\nif ( entry < Heap[record + {layout.Count}] )\n{{\n" );
+		AppendVertexProgram( text, state, layout, $"Heap[Heap[record + {layout.Indices}] + entry]" );
+		for ( int i = 0; i < FeedbackLayout.StreamCount && state.Feedback is not null; i++ )
+			AppendFeedback( text, state, layout, i );
+		text.Append( "}\n}\n" );
+		return new ShaderProgram( text.ToString() ) { Size = size };
+	}
+
+	private static void AppendFeedback( StringBuilder text, PipelineState state, RecordLayout layout, int stream )
+	{
+		int stride = state.Feedback.GetStride( stream );
+		if ( stride == 0 )
+			return;
+
+		int place = layout.Feedback + stream * StageLayout.StorageSize;
+		text.Append( $"uint at{stream} = (instance * Heap[record + {layout.Count}] + entry) * {stride}u;\n" );
+		text.Append( $"if ( at{stream} + {stride}u <= Heap[record + {place + 1}] )\n{{\nat{stream} = at{stream} + Heap[record + {place}];\n" );
+		foreach ( (int word, int attribute) in state.Feedback.GetOutputs( stream ) )
+			text.Append( $"Heap[at{stream} + {word}] = {ReadOutput( state.Vertex, attribute )};\n" );
+		text.Append( "}\n" );
+	}
+
+	private static string ReadOutput( TranslatedShader shader, int offset )
+	{
+		const int PointSize = 0x6C;
+		const int Position = 0x70;
+		const int UserAttributes = 0x80;
+
+		int index = offset - UserAttributes >> 4;
+		char component = Components[offset >> 2 & 3];
+		return offset switch
+		{
+			PointSize when shader.WritesPointSize => "asuint( pointSize )",
+			>= Position and < UserAttributes => $"asuint( position.{component} )",
+			>= UserAttributes when index < TranslatedShader.UserAttributes && shader.Outputs[index] != 0 => $"o{index}.{component}",
+			_ => component == 'w' ? "0x3F800000u" : "0u",
+		};
+	}
+
+	private static void AppendCompute( StringBuilder text, Vector3Int size )
+	{
 		text.Append( "int2 uRecord < Attribute( \"uRecord\" ); >;\n" );
 		text.Append( $"[numthreads( {size.x}, {size.y}, {size.z} )]\n[shader( \"compute\" )]\n" );
 		text.Append( "void MainCs( uint3 thread : SV_GroupThreadID, uint3 group : SV_GroupID )\n{\n" );
 		text.Append( $"uint record = {HeapPlace.Join( "uRecord" )};\n" );
-		AppendResources( text, shader, layout );
-		text.Append( shader.Declarations ).Append( shader.Body ).Append( "}\n" );
-		return new ShaderProgram( text.ToString() ) { Source = shader, Size = size };
 	}
 
 	private static void AppendVaryings( StringBuilder text, PipelineState state )

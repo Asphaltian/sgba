@@ -21,15 +21,28 @@ public sealed class PipelineCache
 	private readonly ulong _interpreter;
 
 	public Pipeline Copy { get; }
+	public Pipeline DepthCopy { get; }
 	public Pipeline Picture { get; }
+	public Pipeline Words { get; }
+	public Pipeline[] StencilTests { get; } = new Pipeline[FillSource.StencilBits];
+	public Pipeline[] StencilCopies { get; } = new Pipeline[FillSource.StencilBits];
 	public Pipeline ComputeInterpreter { get; }
 
 	public PipelineCache( PipelineArchive archive, ShaderCache shaders )
 	{
 		_archive = archive;
 		Copy = Find( Add( FillSource.BuildCopy() ), FillSource.PictureSettings, FillSource.BuildCopy );
+		DepthCopy = Find( Add( FillSource.BuildDepthCopy() ), new FillState( 0, true, 0, 0 ).Settings, FillSource.BuildDepthCopy );
 		Picture = Find( Add( FillSource.BuildPicture() ), FillSource.PictureSettings, FillSource.BuildPicture );
+		Words = Find( Add( FillSource.BuildWords() ), FillSource.PictureSettings, FillSource.BuildWords );
 		_fill = Add( FillSource.BuildFill() );
+		ulong stencil = Add( FillSource.BuildStencilCopy() );
+		for ( int i = 0; i < FillSource.StencilBits; i++ )
+		{
+			StencilTests[i] = Find( _fill, FillSource.GetStencilTest( i ), FillSource.BuildFill );
+			StencilCopies[i] = Find( stencil, FillSource.GetStencilWrite( i ), FillSource.BuildStencilCopy );
+		}
+
 		foreach ( FillState fill in FillSource.CommonFills )
 			Get( fill );
 		_interpreter = Add( InterpreterSource.Build() );
@@ -107,6 +120,8 @@ public sealed class PipelineCache
 
 		PipelineState copy = state.Copy();
 		Pipeline pipeline = Find( known.Program, copy.Settings, known.Build, copy );
+		if ( pipeline.Program.IsCompute )
+			_newVariants.Add( new PipelineVariant( pipeline, default ) );
 		return _pipelines[copy] = new DrawPipeline( pipeline, known );
 	}
 

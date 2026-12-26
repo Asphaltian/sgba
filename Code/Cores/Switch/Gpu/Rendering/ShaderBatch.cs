@@ -4,21 +4,24 @@ namespace Emulotl.Switch;
 
 public sealed class ShaderBatch
 {
-	public const int Limit = 8;
+	public const int Limit = 2;
 	public const int MergeLimit = 32;
 
-	private const string Folder = "switch";
+	public const string Folder = "switch";
 
 	private readonly ProgramBatch _batch;
 	private readonly ShaderFiles _files;
-	private StageList _stages;
+	private readonly InterpreterFile _interpreter;
 	private readonly Task<Shader> _compilation;
+	private StageList _stages;
 
 	public ShaderBatch( ProgramBatch batch, ShaderFiles files )
 	{
 		_batch = batch;
 		_files = files;
-		_compilation = Compile();
+		if ( batch.Programs[0] is { IsInterpreter: true, IsCompute: false } program )
+			_interpreter = files.FindInterpreter( program );
+		_compilation = _interpreter?.Compile( batch.Programs[0], batch.Programs[0].States ) ?? Compile();
 	}
 
 	public PipelineVariant[] Variants => _batch.Variants;
@@ -28,6 +31,13 @@ public sealed class ShaderBatch
 	public void Finish( List<ShaderBatch> retries )
 	{
 		ShaderProgram[] programs = _batch.Programs;
+		if ( IsCompiled && _interpreter is not null )
+		{
+			_interpreter.Finish( programs[0], _files );
+			_files.PrepareInterpreters( programs[0] );
+			return;
+		}
+
 		if ( IsCompiled )
 		{
 			ShaderFile file = new( _compilation.Result );

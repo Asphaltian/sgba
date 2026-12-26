@@ -4,70 +4,59 @@ using static System.Runtime.CompilerServices.MethodImplOptions;
 
 namespace Emulotl.Switch;
 
-public static class Packed
+public struct AddLane : IWordElement
 {
 	[MethodImpl( AggressiveInlining )]
-	public static ulong Tops<L>() where L : struct, ILane => Lane.Repeat<L>( 1UL << (L.Bits - 1) );
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> a + b;
 
 	[MethodImpl( AggressiveInlining )]
-	public static ulong Add<L>( ulong a, ulong b ) where L : struct, ILane
-	{
-		if ( typeof( L ) == typeof( LaneD ) ) return a + b;
-		ulong tops = Tops<L>();
-		return (a & ~tops) + (b & ~tops) ^ (a ^ b) & tops;
-	}
-
-	[MethodImpl( AggressiveInlining )]
-	public static ulong Subtract<L>( ulong a, ulong b ) where L : struct, ILane
-	{
-		if ( typeof( L ) == typeof( LaneD ) ) return a - b;
-		ulong tops = Tops<L>();
-		return (a | tops) - (b & ~tops) ^ (a ^ ~b) & tops;
-	}
-
-	[MethodImpl( AggressiveInlining )]
-	public static ulong IsZero<L>( ulong a ) where L : struct, ILane
-	{
-		if ( typeof( L ) == typeof( LaneD ) ) return a == 0 ? ulong.MaxValue : 0;
-		ulong tops = Tops<L>();
-		ulong zero = ~((a & ~tops) + ~tops | a) & tops;
-		return (zero >> (L.Bits - 1)) * L.Mask;
-	}
-
-	[MethodImpl( AggressiveInlining )]
-	public static ulong All( bool condition ) => condition ? ulong.MaxValue : 0;
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.Add<L>( a, b );
 }
 
-public struct AddLane : IWordElement, IWideElement
-{
-	[MethodImpl( AggressiveInlining )] public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => a + b;
-	public static bool Whole { [MethodImpl( AggressiveInlining )] get => true; }
-	[MethodImpl( AggressiveInlining )] public static ulong ApplyWord<L>( ulong d, ulong a, ulong b ) where L : struct, ILane => Packed.Add<L>( a, b );
-}
-
-public struct SubLane : IWordElement, IWideElement
-{
-	[MethodImpl( AggressiveInlining )] public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => a - b;
-	public static bool Whole { [MethodImpl( AggressiveInlining )] get => true; }
-	[MethodImpl( AggressiveInlining )] public static ulong ApplyWord<L>( ulong d, ulong a, ulong b ) where L : struct, ILane => Packed.Subtract<L>( a, b );
-}
-
-public struct MulLane : IElement, IWideElement
+public struct SubLane : IWordElement
 {
 	[MethodImpl( AggressiveInlining )]
-	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => a * b;
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> a - b;
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.Subtract<L>( a, b );
 }
 
-public struct MulAddLane : IElement, IWideElement
+public struct MulLane : IWordElement
 {
 	[MethodImpl( AggressiveInlining )]
-	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => d + a * b;
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> a * b;
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.Multiply<L>( a, b );
 }
 
-public struct MulSubLane : IElement, IWideElement
+public struct MulAddLane : IWordElement
 {
 	[MethodImpl( AggressiveInlining )]
-	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => d - a * b;
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> d + a * b;
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.Add<L>( d, Packed.Multiply<L>( a, b ) );
+}
+
+public struct MulSubLane : IWordElement
+{
+	[MethodImpl( AggressiveInlining )]
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> d - a * b;
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.Subtract<L>( d, Packed.Multiply<L>( a, b ) );
 }
 
 public interface IBits
@@ -89,60 +78,93 @@ public struct BicKeepBits : IBits { [MethodImpl( AggressiveInlining )] public st
 
 public struct Bitwise<F> : IWordElement where F : struct, IBits
 {
-	[MethodImpl( AggressiveInlining )] public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => F.Apply( d, a, b );
-	public static bool Whole { [MethodImpl( AggressiveInlining )] get => true; }
-	[MethodImpl( AggressiveInlining )] public static ulong ApplyWord<L>( ulong d, ulong a, ulong b ) where L : struct, ILane => F.Apply( d, a, b );
+	[MethodImpl( AggressiveInlining )]
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> F.Apply( d, a, b );
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> F.Apply( d, a, b );
 }
 
 public struct EqualLane : IWordElement
 {
-	[MethodImpl( AggressiveInlining )] public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => Packed.All( a == b );
-	public static bool Whole { [MethodImpl( AggressiveInlining )] get => true; }
-	[MethodImpl( AggressiveInlining )] public static ulong ApplyWord<L>( ulong d, ulong a, ulong b ) where L : struct, ILane => Packed.IsZero<L>( a ^ b );
+	[MethodImpl( AggressiveInlining )]
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.All( a == b );
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.IsZero<L>( a ^ b );
 }
 
 public struct TestLane : IWordElement
 {
-	[MethodImpl( AggressiveInlining )] public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => Packed.All( (a & b) != 0 );
-	public static bool Whole { [MethodImpl( AggressiveInlining )] get => true; }
-	[MethodImpl( AggressiveInlining )] public static ulong ApplyWord<L>( ulong d, ulong a, ulong b ) where L : struct, ILane => ~Packed.IsZero<L>( a & b );
+	[MethodImpl( AggressiveInlining )]
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.All( (a & b) != 0 );
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> ~Packed.IsZero<L>( a & b );
 }
 
-public struct GreaterLane<G> : IElement where G : struct, ISwitch
+public struct GreaterLane<G> : IWordElement where G : struct, ISwitch
 {
 	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
 		=> Packed.All( Lane.Less<G>( Lane.Extend<G, L>( b ), Lane.Extend<G, L>( a ) ) );
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> ~Packed.AtLeast<G, L>( b, a );
 }
 
-public struct AtLeastLane<G> : IElement where G : struct, ISwitch
+public struct AtLeastLane<G> : IWordElement where G : struct, ISwitch
 {
 	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
 		=> Packed.All( !Lane.Less<G>( Lane.Extend<G, L>( a ), Lane.Extend<G, L>( b ) ) );
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.AtLeast<G, L>( a, b );
 }
 
-public struct Swapped<F> : IElement where F : struct, IElement
+public struct Swapped<F> : IWordElement where F : struct, IWordElement
 {
 	[MethodImpl( AggressiveInlining )]
-	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => F.Apply<L>( t, d, b, a );
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> F.Apply<L>( t, d, b, a );
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> F.ApplyWord<L>( t, d, b, a );
 }
 
-public struct MaxLane<G> : IElement where G : struct, ISwitch
+public struct MaxLane<G> : IWordElement where G : struct, ISwitch
 {
 	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
 		=> Lane.Less<G>( Lane.Extend<G, L>( a ), Lane.Extend<G, L>( b ) ) ? b : a;
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.Select( Packed.AtLeast<G, L>( a, b ), a, b );
 }
 
-public struct MinLane<G> : IElement where G : struct, ISwitch
+public struct MinLane<G> : IWordElement where G : struct, ISwitch
 {
 	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
 		=> Lane.Less<G>( Lane.Extend<G, L>( a ), Lane.Extend<G, L>( b ) ) ? a : b;
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.Select( Packed.AtLeast<G, L>( a, b ), b, a );
 }
 
-public struct DifferenceLane<G, P> : IElement where G : struct, ISwitch where P : struct, ISwitch
+public struct DifferenceLane<G, P> : IWordElement where G : struct, ISwitch where P : struct, ISwitch
 {
 	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
@@ -152,19 +174,16 @@ public struct DifferenceLane<G, P> : IElement where G : struct, ISwitch where P 
 		ulong difference = Lane.Less<G>( a, b ) ? b - a : a - b;
 		return typeof( P ) == typeof( Yes ) ? d + difference : difference;
 	}
-}
 
-public struct WideDifference<G, P> : IWideElement where G : struct, ISwitch where P : struct, ISwitch
-{
 	[MethodImpl( AggressiveInlining )]
-	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
 	{
-		ulong difference = Lane.Less<G>( a, b ) ? b - a : a - b;
-		return typeof( P ) == typeof( Yes ) ? d + difference : difference;
+		ulong difference = Packed.Difference<G, L>( a, b );
+		return typeof( P ) == typeof( Yes ) ? Packed.Add<L>( d, difference ) : difference;
 	}
 }
 
-public struct HalvingAddLane<G, R> : IElement where G : struct, ISwitch where R : struct, ISwitch
+public struct HalvingAddLane<G, R> : IWordElement where G : struct, ISwitch where R : struct, ISwitch
 {
 	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
@@ -172,25 +191,43 @@ public struct HalvingAddLane<G, R> : IElement where G : struct, ISwitch where R 
 		ulong sum = Lane.Extend<G, L>( a ) + Lane.Extend<G, L>( b ) + (typeof( R ) == typeof( Yes ) ? 1UL : 0);
 		return typeof( G ) == typeof( Yes ) ? (ulong)((long)sum >> 1) : sum >> 1;
 	}
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.Halve<G, R, L>( a, b );
 }
 
-public struct HalvingSubLane<G> : IElement where G : struct, ISwitch
+public struct HalvingSubLane<G> : IWordElement where G : struct, ISwitch
 {
 	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
 		=> (ulong)((long)(Lane.Extend<G, L>( a ) - Lane.Extend<G, L>( b )) >> 1);
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.HalveDifference<G, L>( a, b );
 }
 
-public struct SaturatingAddLane<G> : IElement where G : struct, ISwitch
+public struct SaturatingAddLane<G> : IWordElement where G : struct, ISwitch
 {
+	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
 		=> Lane.Saturate<G, L>( t, Lanes.Exact<G, L>( a ) + Lanes.Exact<G, L>( b ) );
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.AddSaturated<G, L>( t, a, b );
 }
 
-public struct SaturatingSubLane<G> : IElement where G : struct, ISwitch
+public struct SaturatingSubLane<G> : IWordElement where G : struct, ISwitch
 {
+	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
 		=> Lane.Saturate<G, L>( t, Lanes.Exact<G, L>( a ) - Lanes.Exact<G, L>( b ) );
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.SubtractSaturated<G, L>( t, a, b );
 }
 
 public struct SaturatingMixLane<G> : IElement where G : struct, ISwitch
@@ -214,10 +251,11 @@ public static class Lanes
 			if ( typeof( C ) != typeof( Yes ) )
 				return shift >= L.Bits ? 0 : value << shift;
 
-			if ( value == 0 )
+			Int128 exact = Exact<G, L>( value );
+			if ( exact == 0 )
 				return 0;
 
-			return Lane.Saturate<G, L>( t, Exact<G, L>( value ) << Math.Min( shift, L.Bits ) );
+			return Lane.Saturate<G, L>( t, shift < L.Bits ? exact << shift : exact < 0 ? Int128.MinValue : Int128.MaxValue );
 		}
 
 		int down = -shift;
@@ -241,7 +279,7 @@ public struct ShiftLeftUnsigned : IElement
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => Lane.Saturate<No, L>( t, Lanes.Exact<Yes, L>( a ) << (int)b );
 }
 
-public struct ShiftRightLane<G, R, P> : IElement where G : struct, ISwitch where R : struct, ISwitch where P : struct, ISwitch
+public struct ShiftRightLane<G, R, P> : IWordElement where G : struct, ISwitch where R : struct, ISwitch where P : struct, ISwitch
 {
 	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
@@ -252,22 +290,38 @@ public struct ShiftRightLane<G, R, P> : IElement where G : struct, ISwitch where
 		if ( typeof( R ) == typeof( Yes ) ) result += value >> (shift - 1) & 1;
 		return typeof( P ) == typeof( Yes ) ? d + result : result;
 	}
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+	{
+		ulong shifted = Packed.ShiftRight<G, R, L>( a, (int)b );
+		return typeof( P ) == typeof( Yes ) ? Packed.Add<L>( d, shifted ) : shifted;
+	}
 }
 
 public struct ShiftLeftLane : IWordElement
 {
-	[MethodImpl( AggressiveInlining )] public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => a << (int)b;
-	public static bool Whole { [MethodImpl( AggressiveInlining )] get => true; }
-	[MethodImpl( AggressiveInlining )] public static ulong ApplyWord<L>( ulong d, ulong a, ulong b ) where L : struct, ILane => (a & Lane.Repeat<L>( L.Mask >> (int)b )) << (int)b;
+	[MethodImpl( AggressiveInlining )]
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> a << (int)b;
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> (a & Lane.Repeat<L>( L.Mask >> (int)b )) << (int)b;
 }
 
-public struct ShiftLeftInsert : IElement
+public struct ShiftLeftInsert : IWordElement
 {
 	[MethodImpl( AggressiveInlining )]
-	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => a << (int)b | d & (1UL << (int)b) - 1;
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> a << (int)b | d & (1UL << (int)b) - 1;
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.Select( Lane.Repeat<L>( L.Mask << (int)b ), a << (int)b, d );
 }
 
-public struct ShiftRightInsert : IElement
+public struct ShiftRightInsert : IWordElement
 {
 	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
@@ -277,12 +331,24 @@ public struct ShiftRightInsert : IElement
 		ulong mask = L.Mask >> shift;
 		return d & ~mask | a >> shift;
 	}
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> (int)b == L.Bits ? d : Packed.Select( Lane.Repeat<L>( L.Mask >> (int)b ), a >> (int)b, d );
 }
 
 public struct DoublingHigh<R> : IElement where R : struct, ISwitch
 {
+	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
-		=> Lane.Saturate<Yes, L>( t, 2 * Lanes.Exact<Yes, L>( a ) * Lanes.Exact<Yes, L>( b ) + (typeof( R ) == typeof( Yes ) ? Int128.One << (L.Bits - 1) : 0) >> L.Bits );
+	{
+		long product = Lane.Signed<L>( a ) * Lane.Signed<L>( b ) + (typeof( R ) == typeof( Yes ) ? 1L << (L.Bits - 2) : 0) >> (L.Bits - 1);
+		if ( product <= (long)(L.Mask >> 1) )
+			return (ulong)product;
+
+		t.Fpsr |= Lane.Saturated;
+		return L.Mask >> 1;
+	}
 }
 
 public struct DoublingLong<P, M> : IWideElement where P : struct, ISwitch where M : struct, ISwitch
@@ -316,12 +382,7 @@ public struct PolynomialMul : IElement, IWideElement
 	}
 }
 
-public struct ShiftFirst : IWideElement
-{
-	[MethodImpl( AggressiveInlining )] public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => a << (int)b;
-}
-
-public struct AbsLane : IElement
+public struct AbsLane : IWordElement
 {
 	[MethodImpl( AggressiveInlining )]
 	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
@@ -329,11 +390,24 @@ public struct AbsLane : IElement
 		long value = Lane.Signed<L>( a );
 		return (ulong)(value < 0 ? -value : value);
 	}
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+	{
+		ulong negative = Packed.Fill<L>( a & Packed.Tops<L>() );
+		return Packed.Subtract<L>( a ^ negative, negative );
+	}
 }
 
-public struct NegLane : IElement
+public struct NegLane : IWordElement
 {
-	[MethodImpl( AggressiveInlining )] public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane => 0 - a;
+	[MethodImpl( AggressiveInlining )]
+	public static ulong Apply<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> 0 - a;
+
+	[MethodImpl( AggressiveInlining )]
+	public static ulong ApplyWord<L>( ArmThread t, ulong d, ulong a, ulong b ) where L : struct, ILane
+		=> Packed.Subtract<L>( 0, a );
 }
 
 public struct SaturatingAbs : IElement

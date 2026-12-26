@@ -14,8 +14,11 @@ public sealed class WrittenBuffers( HeapAllocator allocator )
 		public int Version { get; set; }
 		public int Changes { get; set; }
 		public long Plan { get; set; }
+
+		public int IndexOf( ulong address ) => (int)(address - Start >> 2);
 	}
 
+	private const uint Overwritten = 0x5A5A5A;
 	private const long PlansToLive = 600;
 	private const int WordsToKeep = 16 << 20;
 
@@ -45,6 +48,21 @@ public sealed class WrittenBuffers( HeapAllocator allocator )
 
 	public int Get( FramePlan plan, GpuMemory memory, ulong address, int size )
 	{
+		Region region = Find( plan, memory, address, size );
+		return region.Place + region.IndexOf( address );
+	}
+
+	public int Overwrite( FramePlan plan, GpuMemory memory, ulong address, int size )
+	{
+		Region region = Find( plan, memory, address, size );
+		int index = region.IndexOf( address );
+		region.Guest.AsSpan( index, size >> 2 ).Fill( Overwritten );
+		memory.FillUnseen( address, size >> 2, Overwritten );
+		return region.Place + index;
+	}
+
+	private Region Find( FramePlan plan, GpuMemory memory, ulong address, int size )
+	{
 		ulong start = address & ~3ul;
 		ulong end = address + (ulong)size + 3 & ~3ul;
 		_overlaps.Clear();
@@ -60,7 +78,7 @@ public sealed class WrittenBuffers( HeapAllocator allocator )
 		if ( _overlaps.Count == 0 || found != _overlaps[0] )
 			Replace( found );
 		found.Plan = plan.Number;
-		return found.Place + (int)(start - found.Start >> 2);
+		return found;
 	}
 
 	private Region Merge( FramePlan plan, GpuMemory memory, ulong start, ulong end )

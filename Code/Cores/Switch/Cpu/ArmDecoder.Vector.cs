@@ -235,7 +235,7 @@ public sealed partial class ArmDecoder
 				break;
 			case 20 when !scalar:
 				_inst.Imm = (ulong)left;
-				Emit( typeof( Lengthen<,,,,,,,> ), typeof( ShiftFirst ), Signs( unsigned ), lane, Flag( wide ), typeof( Shape64 ), D, N, Constants );
+				Emit( typeof( LengthenShift<,,,,,> ), Signs( unsigned ), lane, Flag( wide ), D, N, K );
 				break;
 			case 28 when scale >= 2:
 				EmitEach( Of( typeof( IntegerToFloat<> ), Signs( unsigned ) ), lane, shape, Constants );
@@ -348,7 +348,12 @@ public sealed partial class ArmDecoder
 		};
 		if ( pairwise != null )
 		{
-			if ( !scalar ) Emit( typeof( Pairwise<,,,,,> ), pairwise, lane, shape, D, N, M );
+			if ( scalar )
+				return;
+			if ( pairwise == typeof( FloatAdd ) && !is64 )
+				Emit( typeof( PairwiseAdd<,,,> ), shape, D, N, M );
+			else
+				Emit( typeof( Pairwise<,,,,,> ), pairwise, lane, shape, D, N, M );
 			return;
 		}
 
@@ -390,7 +395,7 @@ public sealed partial class ArmDecoder
 		if ( operation == 14 && !unsigned && !scalar )
 		{
 			if ( size == 3 ) Emit( typeof( PolynomialLong<,,,> ), upper, D, N, M );
-			else if ( size == 0 ) Emit( typeof( Lengthen<,,,,,,,> ), typeof( PolynomialMul ), Off, typeof( LaneB ), upper, shape, D, N, Lanes );
+			else if ( size == 0 ) Emit( typeof( LengthenLanes<,,,,,,,> ), typeof( PolynomialMul ), Off, typeof( LaneB ), upper, shape, D, N, Lanes );
 			return;
 		}
 
@@ -414,8 +419,8 @@ public sealed partial class ArmDecoder
 		{
 			0 => typeof( AddLane ),
 			2 => typeof( SubLane ),
-			5 => Of( typeof( WideDifference<,> ), sign, On ),
-			7 => Of( typeof( WideDifference<,> ), sign, Off ),
+			5 => Of( typeof( DifferenceLane<,> ), sign, On ),
+			7 => Of( typeof( DifferenceLane<,> ), sign, Off ),
 			8 => typeof( MulAddLane ),
 			9 => Of( typeof( DoublingLong<,> ), On, Off ),
 			10 => typeof( MulSubLane ),
@@ -423,7 +428,10 @@ public sealed partial class ArmDecoder
 			12 => typeof( MulLane ),
 			_ => Of( typeof( DoublingLong<,> ), Off, Off ),
 		};
-		Emit( typeof( Lengthen<,,,,,,,> ), element, sign, lane, upper, shape, D, N, Lanes );
+		if ( doubling )
+			Emit( typeof( LengthenLanes<,,,,,,,> ), element, sign, lane, upper, shape, D, N, Lanes );
+		else
+			Emit( typeof( Lengthen<,,,,,,> ), element, sign, lane, upper, D, N, Lanes );
 	}
 
 	private void DecodeByElement( bool wide, bool scalar )
@@ -476,11 +484,11 @@ public sealed partial class ArmDecoder
 			case 2:
 			case 6:
 			case 10:
-				Emit( typeof( Lengthen<,,,,,,,> ), operation == 2 ? typeof( MulAddLane ) : operation == 6 ? typeof( MulSubLane ) : typeof( MulLane ),
-					Signs( unsigned ), lane, Flag( wide ), typeof( Shape64 ), D, N, source );
+				Emit( typeof( Lengthen<,,,,,,> ), operation == 2 ? typeof( MulAddLane ) : operation == 6 ? typeof( MulSubLane ) : typeof( MulLane ),
+					Signs( unsigned ), lane, Flag( wide ), D, N, source );
 				break;
 			case 3 or 7 or 11 when !unsigned:
-				Emit( typeof( Lengthen<,,,,,,,> ), Of( typeof( DoublingLong<,> ), Flag( operation == 3 ), Flag( operation == 7 ) ),
+				Emit( typeof( LengthenLanes<,,,,,,,> ), Of( typeof( DoublingLong<,> ), Flag( operation == 3 ), Flag( operation == 7 ) ),
 					On, lane, Flag( wide && !scalar ), scalar ? typeof( Scalar ) : typeof( Shape64 ), D, N, source );
 				break;
 		}
@@ -521,7 +529,7 @@ public sealed partial class ArmDecoder
 		{
 			if ( !unsigned || size == 3 || scalar ) return;
 			_inst.Imm = 8UL << (int)size;
-			Emit( typeof( Lengthen<,,,,,,,> ), typeof( ShiftFirst ), Off, lane, Flag( wide ), typeof( Shape64 ), D, N, Constants );
+			Emit( typeof( LengthenShift<,,,,,> ), Off, lane, Flag( wide ), D, N, K );
 			return;
 		}
 

@@ -2,6 +2,8 @@ namespace Emulotl.Switch;
 
 public readonly record struct FillState( uint ColorMask, bool HasDepth, uint StencilMask, uint StencilValue )
 {
+	public const uint AllStencilBits = 0xFF;
+
 	private const uint DepthWrite = 0x73;
 	private const uint ReplaceAlways = 0x7222;
 	private const uint FullReadMask = 0xFF << 16;
@@ -42,8 +44,15 @@ public static class FillSource
 	public const int Minimum = 10;
 	public const int Maximum = 11;
 	public const int CopyWords = 12;
+	public const int StencilMask = Minimum;
 
 	public const uint EncodeFlag = 1 << 28;
+	public const int StencilBits = 8;
+
+	private const string WholeTarget = "unit.x * 2.0 - 1.0, 1.0 - unit.y * 2.0";
+
+	private static readonly string _targetArea =
+		$"lerp( asfloat( uint2( Heap[record + {TargetLeft}], Heap[record + {TargetTop}] ) ), asfloat( uint2( Heap[record + {TargetRight}], Heap[record + {TargetBottom}] ) ), unit )";
 
 	private const string FillVaryings = """
 		struct Varyings
@@ -108,6 +117,28 @@ public static class FillSource
 
 		""";
 
+	private static readonly string _depthPixel = $$"""
+		[shader( "pixel" )]
+		float4 MainPs( Varyings input, out float depth : SV_Depth ) : SV_Target0
+		{
+			depth = Bindless::GetTexture2D( Heap[input.record + {{Image}}] ).SampleLevel( Bindless::GetSampler( Heap[input.record + {{Sampler}}] & 0xFFFu ), input.at, 0.0 ).x;
+			return 0.0;
+		}
+
+		""";
+
+	private static readonly string _stencilPixel = $$"""
+		[shader( "pixel" )]
+		float4 MainPs( Varyings input ) : SV_Target0
+		{
+			Texture2D image = Bindless::GetTexture2D( Heap[input.record + {{Image}}] );
+			uint value = asuint( image.SampleLevel( Bindless::GetSampler( Heap[input.record + {{Sampler}}] & 0xFFFu ), input.at, 0.0 ).x );
+			if ( (value & Heap[input.record + {{StencilMask}}]) == 0u ) discard;
+			return 0.0;
+		}
+
+		""";
+
 	private const string FillPixel = """
 		[shader( "pixel" )]
 		float4 MainPs( Varyings input ) : SV_Target0
@@ -129,12 +160,36 @@ public static class FillSource
 
 	public static RenderSettings PictureSettings { get; } = new() { ColorMask = RenderSettings.AllChannels };
 
+	public static RenderSettings GetStencilWrite( int bit ) => new FillState( 0, false, 1u << bit, FillState.AllStencilBits ).Settings;
+
+	public static RenderSettings GetStencilTest( int bit )
+	{
+		const uint Add = 0x110111;
+		const uint KeepIfEqual = 0x2000;
+
+		uint value = 1u << bit;
+		return new RenderSettings
+		{
+			Raster = RenderSettings.DepthClampBit,
+			ColorMask = RenderSettings.AllChannels,
+			Blend = Add,
+			Stencil = 1u | value << 8 | value << 16,
+			StencilFront = KeepIfEqual,
+			StencilBack = KeepIfEqual,
+		};
+	}
+
 	public static ShaderProgram BuildFill() => new( FillVaryings + _fillVertex, FillVaryings + FillPixel );
 
-	public static ShaderProgram BuildPicture() => BuildPicture( "unit.x * 2.0 - 1.0, 1.0 - unit.y * 2.0", "float4( color.xyz, 1.0 )" );
+	public static ShaderProgram BuildPicture() => BuildPicture( WholeTarget, "float4( color.xyz, 1.0 )" );
 
-	public static ShaderProgram BuildCopy() => BuildPicture(
-		$"lerp( asfloat( uint2( Heap[record + {TargetLeft}], Heap[record + {TargetTop}] ) ), asfloat( uint2( Heap[record + {TargetRight}], Heap[record + {TargetBottom}] ) ), unit )",
+	public static ShaderProgram BuildWords() => BuildPicture( WholeTarget, "float4( asfloat( uint( color.x * 255.0 + 0.5 ) ) )" );
+
+	public static ShaderProgram BuildDepthCopy() => new( PictureVaryings + BuildPictureVertex( _targetArea ), PictureVaryings + _depthPixel );
+
+	public static ShaderProgram BuildStencilCopy() => new( PictureVaryings + BuildPictureVertex( _targetArea ), PictureVaryings + _stencilPixel );
+
+	public static ShaderProgram BuildCopy() => BuildPicture( _targetArea,
 		$"clamp( color, asfloat( Heap[input.record + {Minimum}] ), asfloat( Heap[input.record + {Maximum}] ) )" );
 
 	private static ShaderProgram BuildPicture( string position, string result )

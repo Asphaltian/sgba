@@ -214,9 +214,9 @@ public sealed class GuestMemory
 	{
 		int[] map = Map;
 		byte[] ram = _low;
-		ulong page = address >> PageBits;
+		uint page = (uint)(address >> PageBits);
 		int offset = (int)address & PageMask;
-		if ( page < (ulong)map.Length && (ulong)(uint)(offset += map[(int)page]) + 1 <= (ulong)(uint)ram.Length )
+		if ( page < (uint)map.Length && (ulong)(uint)(offset += map[page]) + 1 <= (ulong)(uint)ram.Length )
 			return ram[offset];
 		return (byte)ReadFar( address, 1 );
 	}
@@ -226,9 +226,9 @@ public sealed class GuestMemory
 	{
 		int[] map = Map;
 		byte[] ram = _low;
-		ulong page = address >> PageBits;
+		uint page = (uint)(address >> PageBits);
 		int offset = (int)address & PageMask;
-		if ( page < (ulong)map.Length && offset <= PageSize - 2 && (ulong)(uint)(offset += map[(int)page]) + 2 <= (ulong)(uint)ram.Length )
+		if ( page < (uint)map.Length && offset <= PageSize - 2 && (ulong)(uint)(offset += map[page]) + 2 <= (ulong)(uint)ram.Length )
 			return BitConverter.ToUInt16( new ReadOnlySpan<byte>( ram, offset, 2 ) );
 		return (ushort)ReadFar( address, 2 );
 	}
@@ -238,9 +238,9 @@ public sealed class GuestMemory
 	{
 		int[] map = Map;
 		byte[] ram = _low;
-		ulong page = address >> PageBits;
+		uint page = (uint)(address >> PageBits);
 		int offset = (int)address & PageMask;
-		if ( page < (ulong)map.Length && offset <= PageSize - 4 && (ulong)(uint)(offset += map[(int)page]) + 4 <= (ulong)(uint)ram.Length )
+		if ( page < (uint)map.Length && offset <= PageSize - 4 && (ulong)(uint)(offset += map[page]) + 4 <= (ulong)(uint)ram.Length )
 			return BitConverter.ToUInt32( new ReadOnlySpan<byte>( ram, offset, 4 ) );
 		return (uint)ReadFar( address, 4 );
 	}
@@ -250,9 +250,9 @@ public sealed class GuestMemory
 	{
 		int[] map = Map;
 		byte[] ram = _low;
-		ulong page = address >> PageBits;
+		uint page = (uint)(address >> PageBits);
 		int offset = (int)address & PageMask;
-		if ( page < (ulong)map.Length && offset <= PageSize - 8 && (ulong)(uint)(offset += map[(int)page]) + 8 <= (ulong)(uint)ram.Length )
+		if ( page < (uint)map.Length && offset <= PageSize - 8 && (ulong)(uint)(offset += map[page]) + 8 <= (ulong)(uint)ram.Length )
 			return BitConverter.ToUInt64( new ReadOnlySpan<byte>( ram, offset, 8 ) );
 		return ReadFar( address, 8 );
 	}
@@ -262,9 +262,9 @@ public sealed class GuestMemory
 	{
 		int[] map = _writable;
 		byte[] ram = _low;
-		ulong page = address >> PageBits;
+		uint page = (uint)(address >> PageBits);
 		int offset = (int)address & PageMask;
-		if ( page < (ulong)map.Length && (ulong)(uint)(offset += map[(int)page]) + 1 <= (ulong)(uint)ram.Length )
+		if ( page < (uint)map.Length && (ulong)(uint)(offset += map[page]) + 1 <= (ulong)(uint)ram.Length )
 			ram[offset] = value;
 		else
 			WriteFar( address, value, 1 );
@@ -275,9 +275,9 @@ public sealed class GuestMemory
 	{
 		int[] map = _writable;
 		byte[] ram = _low;
-		ulong page = address >> PageBits;
+		uint page = (uint)(address >> PageBits);
 		int offset = (int)address & PageMask;
-		if ( page < (ulong)map.Length && offset <= PageSize - 2 && (ulong)(uint)(offset += map[(int)page]) + 2 <= (ulong)(uint)ram.Length )
+		if ( page < (uint)map.Length && offset <= PageSize - 2 && (ulong)(uint)(offset += map[page]) + 2 <= (ulong)(uint)ram.Length )
 			BitConverter.TryWriteBytes( new Span<byte>( ram, offset, 2 ), value );
 		else
 			WriteFar( address, value, 2 );
@@ -288,9 +288,9 @@ public sealed class GuestMemory
 	{
 		int[] map = _writable;
 		byte[] ram = _low;
-		ulong page = address >> PageBits;
+		uint page = (uint)(address >> PageBits);
 		int offset = (int)address & PageMask;
-		if ( page < (ulong)map.Length && offset <= PageSize - 4 && (ulong)(uint)(offset += map[(int)page]) + 4 <= (ulong)(uint)ram.Length )
+		if ( page < (uint)map.Length && offset <= PageSize - 4 && (ulong)(uint)(offset += map[page]) + 4 <= (ulong)(uint)ram.Length )
 			BitConverter.TryWriteBytes( new Span<byte>( ram, offset, 4 ), value );
 		else
 			WriteFar( address, value, 4 );
@@ -301,9 +301,9 @@ public sealed class GuestMemory
 	{
 		int[] map = _writable;
 		byte[] ram = _low;
-		ulong page = address >> PageBits;
+		uint page = (uint)(address >> PageBits);
 		int offset = (int)address & PageMask;
-		if ( page < (ulong)map.Length && offset <= PageSize - 8 && (ulong)(uint)(offset += map[(int)page]) + 8 <= (ulong)(uint)ram.Length )
+		if ( page < (uint)map.Length && offset <= PageSize - 8 && (ulong)(uint)(offset += map[page]) + 8 <= (ulong)(uint)ram.Length )
 			BitConverter.TryWriteBytes( new Span<byte>( ram, offset, 8 ), value );
 		else
 			WriteFar( address, value, 8 );
@@ -336,9 +336,9 @@ public sealed class GuestMemory
 	{
 		int[] map = Map;
 		byte[] ram = _low;
-		ulong page = address >> PageBits;
+		uint page = (uint)(address >> PageBits);
 		int offset = (int)address & PageMask;
-		if ( page < (ulong)map.Length && offset <= PageSize - 16 && (ulong)(uint)(offset += map[(int)page]) + 16 <= (ulong)(uint)ram.Length )
+		if ( page < (uint)map.Length && offset <= PageSize - 16 && (ulong)(uint)(offset += map[page]) + 16 <= (ulong)(uint)ram.Length )
 		{
 			ReadOnlySpan<byte> bytes = new( ram, offset, 16 );
 			first = BitConverter.ToUInt64( bytes );
@@ -363,9 +363,9 @@ public sealed class GuestMemory
 	{
 		int[] map = _writable;
 		byte[] ram = _low;
-		ulong page = address >> PageBits;
+		uint page = (uint)(address >> PageBits);
 		int offset = (int)address & PageMask;
-		if ( page < (ulong)map.Length && offset <= PageSize - 16 && (ulong)(uint)(offset += map[(int)page]) + 16 <= (ulong)(uint)ram.Length )
+		if ( page < (uint)map.Length && offset <= PageSize - 16 && (ulong)(uint)(offset += map[page]) + 16 <= (ulong)(uint)ram.Length )
 		{
 			Span<byte> bytes = new( ram, offset, 16 );
 			BitConverter.TryWriteBytes( bytes, first );

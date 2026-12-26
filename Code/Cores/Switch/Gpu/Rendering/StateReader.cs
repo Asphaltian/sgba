@@ -14,6 +14,7 @@ public static class StateReader
 {
 	public const int TargetCount = 8;
 
+	private const int FeedbackBuffers = 0xE1;
 	private const int ColorTarget = 0x200;
 	private const int ColorTargetStep = 0x10;
 	private const int ViewportExtents = 0x300;
@@ -197,6 +198,12 @@ public static class StateReader
 		}
 	}
 
+	public static (ulong Address, uint Size) GetFeedbackBuffer( Engine3D engine, int index )
+	{
+		int first = FeedbackBuffers + index * 8;
+		return ((ulong)engine.Registers[first] << 32 | engine.Registers[first + 1], engine.Registers[first + 2]);
+	}
+
 	public static ulong GetVertexBuffer( Engine3D engine, int index )
 		=> (ulong)engine.Registers[VertexBuffers + index * 4 + 1] << 32 | engine.Registers[VertexBuffers + index * 4 + 2];
 
@@ -294,7 +301,7 @@ public static class StateReader
 		state.ColorMask = mask & 1 | mask >> 3 & 2 | mask >> 6 & 4 | mask >> 9 & 8;
 
 		bool isIndependent = registers[BlendIndependent] != 0;
-		if ( registers[BlendEnable + (isIndependent ? target : 0)] == 0 )
+		if ( binding.Kind.IsInteger || registers[BlendEnable + (isIndependent ? target : 0)] == 0 )
 		{
 			state.Blend = 0;
 			return;

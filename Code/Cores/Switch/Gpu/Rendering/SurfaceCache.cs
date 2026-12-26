@@ -220,6 +220,8 @@ public sealed class SurfaceCache
 			Count--;
 			if ( surface.Snapshot is not null )
 				plan.Retired.Add( surface.Snapshot );
+			if ( surface.Stencil is not null )
+				plan.Retired.Add( surface.Stencil );
 			if ( surface.Words is not null )
 				plan.Retired.Add( surface.Words );
 		}

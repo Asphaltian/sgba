@@ -104,6 +104,8 @@ public sealed partial class PlanPlayer
 			if ( !TryFinish( plan, output, scope == PlanScope.All ) )
 				break;
 
+			foreach ( SurfaceRead read in plan.Reads )
+				read.Run();
 			foreach ( HostImage image in plan.Retired )
 				_retired.Enqueue( (_plays, image) );
 			Queue.Complete( plan );

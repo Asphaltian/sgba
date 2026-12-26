@@ -14,6 +14,12 @@ public static class TexelConverter
 			return;
 		}
 
+		if ( format.Conversion == TexelConversion.SignedWideBlock )
+		{
+			ConvertWideBlocks( source, width, height, target );
+			return;
+		}
+
 		if ( format.Conversion == TexelConversion.Astc )
 		{
 			ConvertAstc( format, source, width, height, target );
@@ -85,6 +91,46 @@ public static class TexelConverter
 			case TexelConversion.DepthPair:
 				source[..4].CopyTo( target );
 				break;
+			case TexelConversion.Integers:
+				for ( int i = 0; i < format.Components; i++ )
+					BinaryPrimitives.WriteInt32LittleEndian( target[(i * sizeof( int ))..], ReadInteger( format, source, i ) );
+				break;
+			case TexelConversion.PackedIntegers:
+			{
+				uint value = BinaryPrimitives.ReadUInt32LittleEndian( source );
+				for ( int i = 0; i < 4; i++ )
+					BinaryPrimitives.WriteUInt32LittleEndian( target[(i * sizeof( uint ))..], value >> i * 10 & 0x3FF );
+				break;
+			}
+		}
+	}
+
+	private static int ReadInteger( in TextureFormat format, ReadOnlySpan<byte> source, int component )
+	{
+		if ( format.BlockSize == format.Components )
+			return format.IsSigned ? (sbyte)source[component] : source[component];
+
+		ushort value = BinaryPrimitives.ReadUInt16LittleEndian( source[(component * sizeof( ushort ))..] );
+		return format.IsSigned ? (short)value : value;
+	}
+
+	private static void ConvertWideBlocks( ReadOnlySpan<byte> source, int width, int height, Span<byte> target )
+	{
+		Span<ulong> texels = stackalloc ulong[Bc6Decoder.TexelCount];
+		for ( int top = 0; top < height; top += Bc6Decoder.BlockWidth )
+		{
+			for ( int left = 0; left < width; left += Bc6Decoder.BlockWidth )
+			{
+				Bc6Decoder.DecodeSigned( source, texels );
+				source = source[Bc6Decoder.BlockSize..];
+				for ( int i = 0; i < texels.Length; i++ )
+				{
+					int x = left + i % Bc6Decoder.BlockWidth;
+					int y = top + i / Bc6Decoder.BlockWidth;
+					if ( x < width && y < height )
+						BinaryPrimitives.WriteUInt64LittleEndian( target[((y * width + x) * sizeof( ulong ))..], texels[i] );
+				}
+			}
 		}
 	}
 

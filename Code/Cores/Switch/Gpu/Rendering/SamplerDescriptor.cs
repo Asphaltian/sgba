@@ -26,6 +26,7 @@ public readonly record struct SamplerDescriptor( uint Address, uint Filter, uint
 	private bool HasBorder => (BorderRed | BorderGreen | BorderBlue | BorderAlpha) != 0;
 	public Color Border => new( ToFloat( BorderRed ), ToFloat( BorderGreen ), ToFloat( BorderBlue ), ToFloat( BorderAlpha ) );
 	public bool IsLinear => (Filter & 3) == 2;
+	public SamplerDescriptor Nearest => this with { Filter = Filter & ~0x33u | 0x11 };
 
 	private int Anisotropy => _anisotropies[Address >> 20 & 7];
 	private bool HasLevels => LevelFilter >= 2;

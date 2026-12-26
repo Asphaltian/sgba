@@ -18,6 +18,7 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 		Jumps,
 		SharedMemory,
 		Merge,
+		Feedback,
 	}
 
 	private readonly Dictionary<TranslatedShader, int> _shaders = new();
@@ -34,6 +35,7 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 
 		List<TranslatedShader> shaders = new();
 		List<Pipeline> known = new();
+		FeedbackLayout feedback = null;
 		uint[] jumps = [];
 		int sharedMemory = 0;
 		try
@@ -57,6 +59,15 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 					jumps = new uint[reader.ReadInt32()];
 					for ( int i = 0; i < jumps.Length; i++ )
 						jumps[i] = reader.ReadUInt32();
+					continue;
+				}
+
+				if ( kind == RecordKind.Feedback )
+				{
+					uint[] words = new uint[FeedbackLayout.WordCount];
+					for ( int i = 0; i < words.Length; i++ )
+						words[i] = reader.ReadUInt32();
+					feedback = cache.GetFeedback( words );
 					continue;
 				}
 
@@ -108,9 +119,10 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 					TranslatedShader vertex = shaders[reader.ReadInt32()];
 					TranslatedShader geometry = kind == RecordKind.GeometryBatch ? ReadOptional( reader, shaders ) : null;
 					TranslatedShader pixel = ReadOptional( reader, shaders );
-					known.Add( pipelines.Get( PipelineState.Read( reader, vertex, geometry, pixel ) ).Pipeline );
+					known.Add( pipelines.Get( PipelineState.Read( reader, vertex, geometry, pixel, feedback ) ).Pipeline );
 				}
 
+				feedback = null;
 				pipelines.KeepBatch();
 			}
 		}
@@ -179,10 +191,12 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 				AddFill( writer, pipeline, fill );
 		}
 
-		pipelines = pipelines.Where( pipeline => pipeline.State is not null ).ToArray();
-		if ( pipelines.Length == 0 )
-			return;
+		foreach ( IGrouping<FeedbackLayout, Pipeline> group in pipelines.Where( pipeline => pipeline.State is not null ).GroupBy( pipeline => pipeline.State.Feedback ) )
+			AddBatch( writer, group.Key, group.ToArray() );
+	}
 
+	private void AddBatch( BinaryWriter writer, FeedbackLayout feedback, Pipeline[] pipelines )
+	{
 		foreach ( Pipeline pipeline in pipelines )
 		{
 			AddShader( writer, pipeline.State.Vertex );
@@ -190,6 +204,13 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 				AddShader( writer, pipeline.State.Geometry );
 			if ( pipeline.State.Pixel is not null )
 				AddShader( writer, pipeline.State.Pixel );
+		}
+
+		if ( feedback is not null )
+		{
+			writer.Write( (byte)RecordKind.Feedback );
+			foreach ( uint word in feedback.Words )
+				writer.Write( word );
 		}
 
 		bool hasGeometry = pipelines.Any( pipeline => pipeline.State.Geometry is not null );
@@ -229,7 +250,7 @@ public sealed class PipelineArchive( BaseFileSystem files, string path )
 		Add( writer, variants.Select( variant => variant.Pipeline ).Where( pipeline => pipeline.Fill is not null && !_pipelines.ContainsKey( pipeline ) ).Distinct().ToArray() );
 		foreach ( (Pipeline pipeline, PipelineTarget target) in variants )
 		{
-			if ( pipeline.IsStored )
+			if ( pipeline.IsStored && !pipeline.Program.IsCompute )
 				Add( writer, pipeline, target );
 		}
 	}

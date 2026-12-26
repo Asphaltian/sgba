@@ -13,17 +13,25 @@ public sealed class InputService( SwitchConsole console ) : Service
 		{
 			case 0:
 				return Open( call, new InputResource( console.Input ) );
+			case 1:
+				console.Input.ActivateDebugPad();
+				return 0;
 			case 11:
 				console.Input.ActivateTouch();
+				return 0;
+			case 21:
+				console.Input.ActivateMouse();
+				return 0;
+			case 26:
+				console.Input.ActivateDebugMouse();
+				return 0;
+			case 31:
+				console.Input.ActivateKeyboard();
 				return 0;
 			case 103:
 			case 109:
 				console.Input.ActivatePads();
 				return 0;
-			case 1:
-			case 21:
-			case 26:
-			case 31:
 			case 32:
 			case >= 40 and <= 67:
 			case 69:

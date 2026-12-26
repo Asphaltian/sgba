@@ -159,9 +159,14 @@ public sealed partial class Kernel
 			if ( _clocks[core] >= until )
 				break;
 			if ( IsParallel( thread, core ) )
+			{
 				StartLane( thread, core, until );
+			}
 			else
+			{
+				_isOwnBusy = true;
 				Execute( thread, core, until );
+			}
 		}
 
 		_core = -1;

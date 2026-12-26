@@ -14,6 +14,7 @@ public sealed partial class Renderer
 	private const uint RedChannel = 2;
 	private const uint GreenChannel = 3;
 	private const uint BlueChannel = 4;
+	private const uint ChannelMask = 7;
 	private const int ComparisonShift = 24;
 	private const int SamplesShift = 29;
 	private const uint LinearFlag = 1 << 27;
@@ -78,6 +79,8 @@ public sealed partial class Renderer
 		SamplerDescriptor sampler = SamplerDescriptor.Read( words );
 		if ( !texture.IsNormalized && texture.Kind != 0 )
 			Report( "Texture coordinates in texels are not supported" );
+		if ( texture.IsInteger )
+			sampler = sampler.Nearest;
 
 		TextureDescriptor limited = texture.Limit( sampler );
 		if ( !hasFixedLevels )
@@ -86,13 +89,20 @@ public sealed partial class Renderer
 			Report( "Sampler level limits are ignored for a texture that is also read by texel" );
 
 		HostImage image = _textures.Get( _plan, memory, texture, binding.Shape, _targetCount > 0 ? _targets[0] : null );
-		uint order = texture.Order;
+		uint order = texture.HasDepthInGreen ? Exchange( texture.Order, RedChannel, GreenChannel ) : texture.Order;
+		bool isStencil = image is RenderSurface { Kind.HasStencil: true } && (order & ChannelMask) == GreenChannel;
+		if ( isStencil )
+		{
+			order = Exchange( order, RedChannel, GreenChannel );
+			sampler = sampler.Nearest;
+		}
+
 		uint state = (uint)sampler.Comparison << ComparisonShift | (sampler.IsLinear ? LinearFlag : 0) | (texture.IsFloat ? 0 : FixedFlag);
 		bool isEncoded = texture.IsEncoded;
 		if ( _textures.Copies.Count > 0 )
 			AddSteps( _textures.Copies );
 		if ( image is RenderSurface surface )
-			image = Sample( surface );
+			image = isStencil ? GetStencil( surface ) : Sample( surface );
 		Color border = sampler.Border;
 		if ( image.Kind.IsReversed )
 		{
@@ -100,8 +110,6 @@ public sealed partial class Renderer
 			border = new Color( border.b, border.g, border.r, border.a );
 		}
 
-		if ( texture.HasDepthInGreen )
-			order = Exchange( order, RedChannel, GreenChannel );
 		if ( image.Kind.IsLinearized && !isEncoded )
 		{
 			state |= FillSource.EncodeFlag;
@@ -204,6 +212,45 @@ public sealed partial class Renderer
 		return surface.Snapshot;
 	}
 
+	private RenderSurface GetStencil( RenderSurface surface )
+	{
+		if ( surface.Samples.Count > 1 )
+		{
+			Report( "Reading the stencil of a multisampled surface is not supported" );
+			return Sample( surface );
+		}
+
+		if ( surface.Stencil is null )
+		{
+			SurfaceFormat kind = new( ImageFormat.R32F, 4 );
+			surface.Stencil = new RenderSurface { Width = surface.Width, Height = surface.Height, Format = kind.Host, Kind = kind };
+			_plan.Create( surface.Stencil, surface.Stencil.CreateHost );
+		}
+
+		if ( surface.StencilDraw == surface.LastDraw )
+			return surface.Stencil;
+
+		FlushGroup();
+		surface.StencilDraw = surface.LastDraw;
+		RenderSurface sum = GetPlaceholder( surface.Width, surface.Height, SampleGrid.Single );
+		_plan.AddStep( PlanStepKind.ClearColor ).Color = sum;
+		for ( int bit = 0; bit < FillSource.StencilBits; bit++ )
+		{
+			int record = WriteFill( [ToBits( (1 << bit) / 255f ), 0, 0, 0], 0, new CopyArea( -1f, 1f, 1f, -1f ) );
+			AddRectangle( PlanStepKind.Draw, _pipelines.StencilTests[bit], record, sum, surface );
+		}
+
+		sum.IsWritten = true;
+		int picture = _plan.Reserve( FillSource.PictureWords );
+		WritePicture( picture, Sample( sum ), CreateArea( 0, 0, sum.Width, sum.Height ), IdentityOrder << OrderShift, false, false );
+		AddRectangle( PlanStepKind.Draw, _pipelines.Words, picture, surface.Stencil, null );
+		surface.Stencil.IsWritten = true;
+		surface.IsWritten = true;
+		if ( surface != _depth )
+			Sample( surface );
+		return Sample( surface.Stencil );
+	}
+
 	private RenderSurface Sample( RenderSurface surface )
 	{
 		if ( surface.Samples.Count > 1 || surface == _depth || Array.IndexOf( _targets, surface, 0, _targetCount ) >= 0 )
@@ -295,15 +342,21 @@ public sealed partial class Renderer
 
 		uint stencilMask = depth is null || !depth.Kind.HasStencil || (value & StencilBit) == 0 ? 0 : (registers[ClearFlags] & 1) != 0 ? registers[StencilWriteMask] & 0xFF : 0xFF;
 		FillState fill = new( color is null ? 0 : channels, depth is not null && (value & DepthBit) != 0, stencilMask, registers[ClearStencilValue] & 0xFF );
+		int record = WriteFill( tint, registers[ClearDepthValue], ToClipSpace( new CopyArea( area.Left, area.Top, area.Right, area.Bottom ), main.PixelWidth, main.PixelHeight ) );
+		AddRectangle( PlanStepKind.Draw, _pipelines.Get( fill ), record, color ?? GetPlaceholder( depth.Width, depth.Height, depth.Samples ), depth );
+	}
+
+	private int WriteFill( ReadOnlySpan<uint> color, uint depth, in CopyArea place )
+	{
 		int record = _plan.Reserve( FillSource.FillWords );
 		Span<uint> words = _plan.Words.AsSpan( record, FillSource.FillWords );
-		tint.CopyTo( words );
-		words[FillSource.Depth] = registers[ClearDepthValue];
-		words[FillSource.Left] = ToBits( area.Left * 2f / main.PixelWidth - 1f );
-		words[FillSource.Right] = ToBits( area.Right * 2f / main.PixelWidth - 1f );
-		words[FillSource.Top] = ToBits( 1f - area.Top * 2f / main.PixelHeight );
-		words[FillSource.Bottom] = ToBits( 1f - area.Bottom * 2f / main.PixelHeight );
-		AddRectangle( PlanStepKind.Draw, _pipelines.Get( fill ), record, color ?? GetPlaceholder( depth.Width, depth.Height, depth.Samples ), depth );
+		color.CopyTo( words );
+		words[FillSource.Depth] = depth;
+		words[FillSource.Left] = ToBits( place.Left );
+		words[FillSource.Top] = ToBits( place.Top );
+		words[FillSource.Right] = ToBits( place.Right );
+		words[FillSource.Bottom] = ToBits( place.Bottom );
+		return record;
 	}
 
 	private void AddRectangle( PlanStepKind kind, Pipeline pipeline, int record, RenderSurface color, RenderSurface depth )

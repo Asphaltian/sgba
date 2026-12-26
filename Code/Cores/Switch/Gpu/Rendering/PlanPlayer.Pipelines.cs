@@ -42,6 +42,7 @@ public sealed partial class PlanPlayer
 	private RealTimeSince _proof;
 	private float _secondsToWarm = ShortestWarming;
 	private int _proofsAtOnce = 1;
+	private long _countedPlan;
 
 	private void FinishShaders()
 	{
@@ -92,7 +93,9 @@ public sealed partial class PlanPlayer
 		while ( Queue.NewBatches.TryDequeue( out ProgramBatch batch ) )
 		{
 			_new.AddRange( batch.Variants );
-			if ( batch.Programs.Length > 0 )
+			if ( batch.Programs is [{ IsInterpreter: true }] )
+				_batches.Add( new ShaderBatch( batch, _files ) );
+			else if ( batch.Programs.Length > 0 )
 				_waiting.Insert( place++, batch );
 		}
 
@@ -128,6 +131,8 @@ public sealed partial class PlanPlayer
 			return;
 
 		Queue.PlayedFrame = plan.Frame;
+		bool isNew = _countedPlan != plan.Number;
+		_countedPlan = plan.Number;
 		foreach ( ref readonly PlanStep step in plan.Steps )
 		{
 			if ( step.Kind == PlanStepKind.Draw )
@@ -140,9 +145,9 @@ public sealed partial class PlanPlayer
 				continue;
 
 			Pipeline chosen = Choose( step );
-			if ( chosen != step.Pipeline )
+			if ( isNew && chosen != step.Pipeline )
 				program.AddCost( plan.Frame, EstimateCost( step ) );
-			if ( !chosen.Program.IsReady && _needed.Add( chosen.Program ) )
+			if ( !chosen.Program.IsReady && _needed.Add( chosen.Program ) && isNew )
 				chosen.Program.AddCost( plan.Frame, HeldCost );
 		}
 	}

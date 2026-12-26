@@ -22,6 +22,7 @@ public sealed class TranslatedShader
 	public TextureBinding? Image { get; set; }
 	public List<int> Storages { get; } = new();
 	public HashSet<int> WrittenStorages { get; } = new();
+	public bool WritesMemory => WrittenStorages.Count > 0;
 	public bool UsesSharedMemory { get; set; }
 	public int StripTriangles { get; set; }
 	public byte ClipDistances { get; set; }

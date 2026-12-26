@@ -73,6 +73,7 @@ public sealed class FramePlan( int start )
 	public List<ImageCreation> Creations { get; } = new();
 	public List<HeapCopy> Copies { get; } = new();
 	public List<HostImage> Retired { get; } = new();
+	public List<SurfaceRead> Reads { get; } = new();
 
 	public bool IsEmpty => _stepCount == 0 && Copies.Count == 0 && Creations.Count == 0 && Retired.Count == 0;
 
@@ -86,6 +87,7 @@ public sealed class FramePlan( int start )
 		Creations.Clear();
 		Copies.Clear();
 		Retired.Clear();
+		Reads.Clear();
 	}
 
 	public void Create( HostImage image, Action create ) => Creations.Add( new ImageCreation( image, GameTask.RunInThreadAsync( create ) ) );

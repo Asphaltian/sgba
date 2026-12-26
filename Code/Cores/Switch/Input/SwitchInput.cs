@@ -7,7 +7,11 @@ public sealed class SwitchInput
 	private const int SharedSize = 0x40000;
 	private const int EntryCount = 17;
 	private const int HeaderSize = 32;
+	private const int DebugPadOffset = 0;
 	private const int TouchOffset = 0x400;
+	private const int MouseOffset = 0x3400;
+	private const int KeyboardOffset = 0x3800;
+	private const int DebugMouseOffset = 0x3DC00;
 	private const int PadOffset = 0x9A00;
 	private const int PadSize = 0x5000;
 	private const int PadCount = 10;
@@ -19,8 +23,13 @@ public sealed class SwitchInput
 	private const int StateSize = 40;
 	private const int MotionStates = 5976;
 	private const int MotionStride = 1800;
+	private const int MotionCount = 6;
+	private const int RightPairMotion = 3;
 	private const int MotionSize = 96;
 	private const int TouchSize = 656;
+	private const int DebugPadSize = 32;
+	private const int MouseSize = 40;
+	private const int KeyboardSize = 48;
 	private const int FirstTouch = 16;
 	private const int StickRange = 0x7FFF;
 	private const float StickThreshold = 0.5f;
@@ -41,11 +50,10 @@ public sealed class SwitchInput
 	private const float OtherShare = 0.15f;
 
 	[SkipHotload]
-	private static int[] _stateLists = [ProStates, HandheldStates, PairStates, 2584, 3432, 4280, SystemStates];
+	private static int[] _stateLists = [ProStates, HandheldStates, PairStates, 2584, 3432, 4280];
 
 	private readonly Kernel _kernel;
 	private uint _supportedStyles = 0x1F;
-	private long _touchSample;
 	private int _pad;
 	private bool _isPadActive;
 	private bool _isTouchActive;
@@ -82,15 +90,18 @@ public sealed class SwitchInput
 		StyleChanged = new KernelEvent( kernel );
 		foreach ( int offset in _stateLists )
 			PreparePads( offset );
-		for ( int i = 0; i < 6; i++ )
+		PreparePads( SystemStates );
+		for ( int i = 0; i < MotionCount; i++ )
 			PreparePads( MotionStates + i * MotionStride );
-		foreach ( int offset in (ReadOnlySpan<int>)[0, TouchOffset, 0x3400, 0x3800, 0x4C00, 0x4E00, 0x5000, 0x3BA00] )
+		foreach ( int offset in (ReadOnlySpan<int>)[DebugPadOffset, TouchOffset, MouseOffset, KeyboardOffset, 0x4C00, 0x4E00, 0x5000, 0x3BA00] )
 			WriteLong( Memory[offset..], 8, EntryCount );
 	}
 
 	private Span<byte> Memory => _kernel.Memory.GetPages( Shared.Offset, SharedSize );
 
-	private Span<byte> Pad => Memory.Slice( PadOffset + _pad * PadSize, PadSize );
+	private Span<byte> Pad => GetPad( _pad );
+
+	private Span<byte> GetPad( int index ) => Memory.Slice( PadOffset + index * PadSize, PadSize );
 
 	public VibrationValue GetVibration( uint device ) => _vibrations[GetSide( device )];
 
@@ -114,7 +125,25 @@ public sealed class SwitchInput
 		Connect();
 	}
 
-	public void ActivateTouch() => _isTouchActive = true;
+	public void ActivateTouch()
+	{
+		_isTouchActive = true;
+		Fill( TouchOffset, TouchSize );
+	}
+
+	public void ActivateDebugPad() => Fill( DebugPadOffset, DebugPadSize );
+
+	public void ActivateMouse() => Fill( MouseOffset, MouseSize );
+
+	public void ActivateDebugMouse() => Fill( DebugMouseOffset, MouseSize );
+
+	public void ActivateKeyboard() => Fill( KeyboardOffset, KeyboardSize );
+
+	private void Fill( int offset, int size )
+	{
+		for ( int i = 0; i < EntryCount; i++ )
+			AppendEmpty( Memory[offset..], size );
+	}
 
 	private void Connect()
 	{
@@ -154,33 +183,59 @@ public sealed class SwitchInput
 
 	public void Update()
 	{
-		Span<byte> pad = Pad;
+		for ( int i = 0; i < PadCount; i++ )
+			UpdatePad( GetPad( i ) );
+		AppendEmpty( Memory[DebugPadOffset..], DebugPadSize );
+		AppendEmpty( Memory[MouseOffset..], MouseSize );
+		UpdateTouch();
+	}
+
+	private void UpdatePad( Span<byte> pad )
+	{
 		uint style = BinaryPrimitives.ReadUInt32LittleEndian( pad );
-		if ( style != 0 )
+		int active = style switch { ProController => ProStates, Handheld => HandheldStates, JoyConPair => PairStates, _ => 0 };
+		foreach ( int states in _stateLists )
 		{
-			bool isPair = style == JoyConPair;
-			Span<byte> state = stackalloc byte[StateSize];
-			state.Clear();
-			WriteLong( state, 8, Buttons | Directions( Left, 16 ) | Directions( Right, 20 ) );
-			Write( state, 16, (uint)(int)(Left.X * StickRange) );
-			Write( state, 20, (uint)(int)(Left.Y * StickRange) );
-			Write( state, 24, (uint)(int)(Right.X * StickRange) );
-			Write( state, 28, (uint)(int)(Right.Y * StickRange) );
-			Write( state, 32, IsConnected | (isPair ? ArePairSidesConnected : IsWired) );
-			int states = style switch { JoyConPair => PairStates, Handheld => HandheldStates, _ => ProStates };
-			Append( pad[states..], state );
-			Append( pad[SystemStates..], state );
-			UpdateMotion( pad, style );
+			if ( states != active )
+				AppendEmpty( pad[states..], StateSize );
 		}
 
-		if ( _isTouchActive )
-			UpdateTouch();
+		if ( active != 0 )
+			UpdateState( pad, active );
+		UpdateMotion( pad, style );
+	}
+
+	private void UpdateState( Span<byte> pad, int states )
+	{
+		Span<byte> state = stackalloc byte[StateSize];
+		state.Clear();
+		WriteLong( state, 8, Buttons | Directions( Left, 16 ) | Directions( Right, 20 ) );
+		Write( state, 16, (uint)(int)(Left.X * StickRange) );
+		Write( state, 20, (uint)(int)(Left.Y * StickRange) );
+		Write( state, 24, (uint)(int)(Right.X * StickRange) );
+		Write( state, 28, (uint)(int)(Right.Y * StickRange) );
+		Write( state, 32, IsConnected | (states == PairStates ? ArePairSidesConnected : IsWired) );
+		Append( pad[states..], state );
+		Append( pad[SystemStates..], state );
 	}
 
 	private void UpdateMotion( Span<byte> pad, uint style )
 	{
 		Span<byte> state = stackalloc byte[MotionSize];
-		state.Clear();
+		for ( int i = 0; i < MotionCount; i++ )
+		{
+			state.Clear();
+			bool isActive = style switch { ProController => i == 0, Handheld => i == 1, JoyConPair => i is 2 or RightPairMotion, _ => false };
+			if ( isActive )
+				WriteMotion( state );
+			if ( isActive || style == 0 || i == RightPairMotion )
+				Write( state, 88, IsConnected );
+			Append( pad[(MotionStates + i * MotionStride)..], state );
+		}
+	}
+
+	private void WriteMotion( Span<byte> state )
+	{
 		Write( state, 16, Motion.Acceleration );
 		Write( state, 28, Motion.AngularVelocity );
 		Write( state, 40, Motion.Angle );
@@ -188,39 +243,25 @@ public sealed class SwitchInput
 		Write( state, 52, x );
 		Write( state, 64, y );
 		Write( state, 76, z );
-		Write( state, 88, IsConnected );
-		switch ( style )
-		{
-			case JoyConPair:
-				Append( pad[(MotionStates + 2 * MotionStride)..], state );
-				Append( pad[(MotionStates + 3 * MotionStride)..], state );
-				break;
-			case Handheld:
-				Append( pad[(MotionStates + MotionStride)..], state );
-				break;
-			default:
-				Append( pad[MotionStates..], state );
-				break;
-		}
 	}
 
 	private void UpdateTouch()
 	{
 		Span<byte> state = stackalloc byte[TouchSize];
 		state.Clear();
-		_touchSample++;
-		if ( IsTouched )
+		Span<byte> list = Memory[TouchOffset..];
+		if ( _isTouchActive && IsTouched )
 		{
 			Write( state, 8, 1 );
 			Span<byte> touch = state[FirstTouch..];
-			WriteLong( touch, 0, (ulong)_touchSample );
+			WriteLong( touch, 0, GetNextSample( list, TouchSize ) );
 			Write( touch, 16, (uint)TouchX );
 			Write( touch, 20, (uint)TouchY );
 			Write( touch, 24, TouchDiameter );
 			Write( touch, 28, TouchDiameter );
 		}
 
-		Append( Memory[TouchOffset..], state );
+		Append( list, state );
 	}
 
 	private static ulong Directions( StickState stick, int shift )
@@ -237,20 +278,34 @@ public sealed class SwitchInput
 		return mask << shift;
 	}
 
+	private static void AppendEmpty( Span<byte> list, int size )
+	{
+		Span<byte> state = stackalloc byte[size];
+		state.Clear();
+		Append( list, state );
+	}
+
 	private static void Append( Span<byte> list, Span<byte> state )
 	{
-		ulong tail = BinaryPrimitives.ReadUInt64LittleEndian( list[16..] );
 		ulong count = BinaryPrimitives.ReadUInt64LittleEndian( list[24..] );
+		ulong next = count == 0 ? 0 : (BinaryPrimitives.ReadUInt64LittleEndian( list[16..] ) + 1) % EntryCount;
 		int stride = state.Length + 8;
-		int sampling = state.Length == MotionSize ? 8 : 0;
-		ulong sample = count == 0 ? 1 : BinaryPrimitives.ReadUInt64LittleEndian( list[(HeaderSize + (int)tail * stride)..] ) / 2 + 1;
-		ulong next = count == 0 ? 0 : (tail + 1) % EntryCount;
-		WriteLong( state, sampling, sample );
+		ulong sample = GetNextSample( list, state.Length );
+		WriteLong( state, state.Length == MotionSize ? 8 : 0, sample );
 		Span<byte> entry = list.Slice( HeaderSize + (int)next * stride, stride );
 		WriteLong( entry, 0, sample * 2 );
 		state.CopyTo( entry[8..] );
 		WriteLong( list, 16, next );
 		WriteLong( list, 24, Math.Min( count + 1, EntryCount - 1 ) );
+	}
+
+	private static ulong GetNextSample( Span<byte> list, int size )
+	{
+		if ( BinaryPrimitives.ReadUInt64LittleEndian( list[24..] ) == 0 )
+			return 1;
+
+		int tail = (int)BinaryPrimitives.ReadUInt64LittleEndian( list[16..] );
+		return BinaryPrimitives.ReadUInt64LittleEndian( list[(HeaderSize + tail * (size + 8))..] ) / 2 + 1;
 	}
 
 	private static void Write( Span<byte> target, int offset, uint value ) => BinaryPrimitives.WriteUInt32LittleEndian( target[offset..], value );

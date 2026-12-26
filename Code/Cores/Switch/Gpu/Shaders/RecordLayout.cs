@@ -31,11 +31,14 @@ public sealed class RecordLayout
 	public const uint PlaceMask = (1u << OutputShift) - 1;
 
 	private const int PointWords = 3;
+	private const int RunWords = 2;
 
 	public int[] Buffers { get; } = new int[PipelineState.BufferCount];
 	public int Point { get; }
 	public int Layer { get; }
 	public int Indices { get; }
+	public int Count => Indices + 1;
+	public int Feedback => Indices + RunWords;
 	public StageLayout Vertex { get; }
 	public StageLayout Geometry { get; }
 	public StageLayout Pixel { get; }
@@ -69,5 +72,10 @@ public sealed class RecordLayout
 		if ( state.Pixel is not null )
 			last = Pixel = new StageLayout( state.Pixel, last.End );
 		Size = last.End;
+		if ( state.IsVertexRun )
+		{
+			Indices = Size;
+			Size = state.Feedback is null ? Feedback : Feedback + FeedbackLayout.StreamCount * StageLayout.StorageSize;
+		}
 	}
 }

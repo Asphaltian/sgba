@@ -3,6 +3,8 @@ namespace Emulotl.Switch;
 public sealed partial class ShaderTranslator
 {
 	private const string Lane = "(WaveGetLaneIndex() & 31u)";
+	private const string LanesBefore = $"((1u << {Lane}) - 1u)";
+	private const string LanesUpTo = $"((2u << {Lane}) - 1u)";
 
 	private bool EmitLane()
 	{

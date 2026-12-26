@@ -33,6 +33,15 @@ public abstract class Operation
 		[typeof( StoreVector<,,> )] = 2,
 		[typeof( LoadOneLane<,,,,> )] = 2,
 		[typeof( FloatMulAdd4<,,,,,,> )] = 2,
+		[typeof( Lengthen<,,,,,,> )] = 6,
+		[typeof( LengthenShift<,,,,,> )] = 3,
+		[typeof( Widen<,,,,,,> )] = 4,
+		[typeof( NarrowHigh<,,,,,,> )] = 4,
+		[typeof( NarrowShift<,,,,,,,,,> )] = 4,
+		[typeof( PairLong<,,,,,> )] = 4,
+		[typeof( Permute<,,,,,> )] = 3,
+		[typeof( Pairwise<,,,,,> )] = 4,
+		[typeof( PairwiseAdd<,,,> )] = 6,
 	};
 
 	public static Operation Get( Type type )
@@ -60,7 +69,7 @@ public abstract class Operation
 		if ( definition == typeof( EachFloat<,,,,,> ) )
 			return node.Arguments[2] == typeof( Shape128 ) ? 6 : 3;
 		if ( definition == typeof( Each<,,,,,> ) )
-			return node.Arguments[2] == typeof( Scalar ) || node.Arguments[0].IsAssignableTo( typeof( IWordElement ) ) ? 2 : 6;
+			return node.Arguments[2] == typeof( Scalar ) || node.Arguments[0].IsAssignableTo( typeof( IWordElement ) ) ? 3 : 6;
 		return _weights.GetValueOrDefault( definition, 1 );
 	}
 
@@ -69,11 +78,11 @@ public abstract class Operation
 		if ( type.IsAssignableTo( typeof( IShared ) ) )
 			return true;
 
-		return TypeTree.TryGet( type, out TypeTree.Node node )
-			&& node.Definition == typeof( Each<,,,,,> )
-			&& (node.Arguments[1] == typeof( LaneB ) || node.Arguments[1] == typeof( LaneH ))
-			&& node.Arguments[2] != typeof( Scalar )
-			&& !node.Arguments[0].IsAssignableTo( typeof( IWordElement ) );
+		if ( !TypeTree.TryGet( type, out TypeTree.Node node ) || node.Arguments.Length == 0 || node.Arguments[0].IsAssignableTo( typeof( IWordElement ) ) )
+			return false;
+
+		return node.Definition == typeof( Pairwise<,,,,,> )
+			|| node.Definition == typeof( Each<,,,,,> ) && node.Arguments[2] != typeof( Scalar ) && (node.Arguments[1] == typeof( LaneB ) || node.Arguments[1] == typeof( LaneH ));
 	}
 }
 

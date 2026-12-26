@@ -10,6 +10,7 @@ public sealed partial class InterpreterAssembler
 
 	private readonly record struct Scope( string Name, InterpreterLabel Next, InterpreterLabel End );
 
+	private readonly ShaderStage _stage;
 	private readonly InterpreterTokens _tokens;
 	private readonly InterpreterInterface _interface;
 	private readonly InterpreterCode _code = new();
@@ -18,8 +19,9 @@ public sealed partial class InterpreterAssembler
 	private readonly List<string> _outputs = new();
 	private readonly List<Scope> _scopes = new();
 
-	private InterpreterAssembler( string text, string entry, InterpreterInterface ports = null )
+	private InterpreterAssembler( ShaderStage stage, string text, string entry, InterpreterInterface ports = null )
 	{
+		_stage = stage;
 		int start = text.IndexOf( entry, StringComparison.Ordinal );
 		_tokens = new InterpreterTokens( text, text.IndexOf( '{', start ) );
 		_interface = ports;
@@ -28,13 +30,13 @@ public sealed partial class InterpreterAssembler
 	public static uint[] AssembleVertex( string text, PipelineState state )
 	{
 		InterpreterInterface ports = new( state );
-		return new InterpreterAssembler( text, "MainVs(", ports ).Read( ports.VertexInputs ).Assemble();
+		return new InterpreterAssembler( ShaderStage.Vertex, text, "MainVs(", ports ).Read( ports.VertexInputs ).Assemble();
 	}
 
 	public static uint[] AssemblePixel( string text, PipelineState state )
 	{
 		InterpreterInterface ports = new( state );
-		InterpreterCode code = new InterpreterAssembler( text, "MainPs(", ports ).Read( ports.PixelInputs );
+		InterpreterCode code = new InterpreterAssembler( ShaderStage.Fragment, text, "MainPs(", ports ).Read( ports.PixelInputs );
 		List<uint> words = [.. new uint[RecordLayout.OutputCount]];
 		uint unwritten = 0;
 		for ( int i = 0; i < RecordLayout.OutputCount; i++ )
@@ -55,7 +57,7 @@ public sealed partial class InterpreterAssembler
 		return [.. words];
 	}
 
-	public static uint[] AssembleCompute( string text ) => new InterpreterAssembler( text, "MainCs(" ).Read( InterpreterInterface.ComputeInputs ).Assemble();
+	public static uint[] AssembleCompute( string text ) => new InterpreterAssembler( ShaderStage.Compute, text, "MainCs(" ).Read( InterpreterInterface.ComputeInputs ).Assemble();
 
 	private InterpreterCode Read( IEnumerable<InterpreterPort> inputs )
 	{

@@ -8,6 +8,7 @@ public sealed partial class Kernel
 {
 	private const double FollowMilliseconds = 14.5;
 	private const long LateCycles = 4 * SliceCycles;
+	private const long LagCycles = 10 * SliceCycles;
 	private const long LongestOverrun = 4;
 
 	private static readonly long _frameTicks = Stopwatch.Frequency * CyclesPerFrame / CyclesPerSecond;
@@ -20,6 +21,7 @@ public sealed partial class Kernel
 	private long _overrun;
 	private long _cyclesPerInstruction = 1;
 	private int _ownCore;
+	private bool _isOwnBusy;
 
 	public long Now => Interlocked.Read( ref _now );
 	public double Lead => Code.Recompiler.Immediate ? double.PositiveInfinity : GetLead( Time );
@@ -43,6 +45,8 @@ public sealed partial class Kernel
 
 	private bool IsLate( long time ) => GetLead( time ) < 0;
 
+	private bool MustFollow( CodeLane lane, long until ) => IsBackground( lane.Thread ) ? !IsLate( until ) : !_isOwnBusy || until - lane.Until > LagCycles;
+
 	private void StartLane( GuestThread thread, int core, long until )
 	{
 		bool isBackground = IsBackground( thread );
@@ -52,6 +56,7 @@ public sealed partial class Kernel
 
 	private void StartLanes( long until )
 	{
+		_isOwnBusy = false;
 		_ownCore = 0;
 		while ( _ownCore < CoreCount && (_readyMask[_ownCore] == 0 || BitOperations.TrailingZeroCount( _readyMask[_ownCore] ) > _mainPriority) )
 			_ownCore++;
@@ -78,7 +83,7 @@ public sealed partial class Kernel
 				isBusy = true;
 				if ( lane.IsRunning )
 				{
-					isFollowing |= !IsBackground( lane.Thread ) || !IsLate( until );
+					isFollowing |= MustFollow( lane, until );
 				}
 				else if ( lane.HasReached( until ) )
 				{

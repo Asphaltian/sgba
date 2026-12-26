@@ -22,6 +22,8 @@ public sealed partial class Renderer : IGpuRenderer
 	private const int AlphaReference = 0x4C4;
 	private const int ViewportTransform = 0x280;
 	private const int ViewportTransformEnable = 0x64B;
+	private const int RasterizeEnable = 0xDF;
+	private const int FeedbackEnable = 0x1D1;
 	private const int ClearColorValue = 0x360;
 	private const int ClearDepthValue = 0x364;
 	private const int ClearStencilValue = 0x368;
@@ -47,6 +49,7 @@ public sealed partial class Renderer : IGpuRenderer
 	private readonly ShaderCache _shaders = new();
 	private readonly PipelineCache _pipelines;
 	private readonly PipelineState _state = new();
+	private readonly PipelineState _run = new();
 	private readonly Dictionary<(int, int, SampleGrid), RenderSurface> _placeholders = new();
 	private readonly HashSet<string> _reported = new();
 	private readonly Dictionary<DrawShape, List<int>> _assemblies = new();
@@ -150,12 +153,90 @@ public sealed partial class Renderer : IGpuRenderer
 		}
 
 		Prepare();
-		if ( !ReadShaders( engine, memory, primitive ) || !StateReader.ReadRaster( engine, _state, primitive == Primitive.Points && _state.Geometry is null ) )
+		if ( !ReadShaders( engine, memory, primitive ) )
+			return;
+
+		bool hasFeedback = registers[FeedbackEnable] != 0;
+		if ( _state.Vertex.WritesMemory || hasFeedback )
+			RunVertices( engine, memory, draw, primitive, hasFeedback );
+		if ( registers[RasterizeEnable] == 0 )
+			return;
+
+		if ( _state.Vertex.WritesMemory )
+		{
+			if ( _state.Vertex.WritesPosition )
+				Report( "A vertex program that writes memory is not drawn" );
+			return;
+		}
+
+		if ( !StateReader.ReadRaster( engine, _state, primitive == Primitive.Points && _state.Geometry is null ) )
 			return;
 
 		int layers = _state.LastBeforePixel.WritesLayer ? StateReader.CountLayers( engine ) : 1;
 		for ( int layer = 0; layer < layers; layer++ )
 			DrawLayer( engine, memory, draw, primitive, layer );
+	}
+
+	private void RunVertices( Engine3D engine, GpuMemory memory, in DrawParameters draw, Primitive primitive, bool hasFeedback )
+	{
+		if ( hasFeedback && _state.Geometry is not null )
+			Report( "Transform feedback of a geometry program is not supported" );
+
+		uint[] registers = engine.Registers;
+		TranslatedShader vertex = _state.Vertex;
+		_run.SetShaders( vertex, null, null );
+		_run.SetFeedback( hasFeedback ? ReadFeedback( registers ) : null );
+		StateReader.ReadVertices( engine, _run );
+		Prepare( CountStorageWords( engine, vertex, 0 ) );
+		IndexRange indices = ReadIndices( engine, memory, draw, hasFeedback && primitive != Primitive.Points ? primitive : Primitive.PointList );
+		if ( indices.Count == 0 || !_plan.HasSpace( 0 ) )
+			return;
+
+		(Pipeline pipeline, DrawShape shape) = _pipelines.Get( _run );
+		RecordLayout layout = shape.Layout;
+		LeaveTargets();
+		int record = _plan.Reserve( layout.Size );
+		int baseVertex = draw.IsIndexed ? draw.BaseVertex : draw.First;
+		if ( !WriteBuffers( engine, memory, _run, layout, record, indices, baseVertex, draw ) )
+			return;
+
+		uint[] words = _plan.Words;
+		words[record + RecordLayout.BaseVertex] = (uint)baseVertex;
+		words[record + RecordLayout.FirstInstance] = (uint)draw.FirstInstance;
+		words[record + layout.Indices] = (uint)indices.First;
+		words[record + layout.Count] = (uint)indices.Count;
+		WriteStage( registers, memory, vertex, GetUniforms( engine, 0 ), layout.Vertex, record, registers[SamplerSelection] != 0 );
+		if ( hasFeedback )
+			WriteFeedback( engine, memory, _run.Feedback, record + layout.Feedback, indices.Count * draw.InstanceCount );
+		AddSteps( _buffers.Steps );
+		ref PlanStep step = ref AddDispatch( pipeline, record, new Vector3Int( indices.Count, draw.InstanceCount, 1 ) );
+		if ( !CanInterpret( pipeline ) )
+			return;
+
+		shape.Assemble();
+		if ( shape.Interpreted is { } interpreted )
+			Interpret( ref step, interpreted );
+	}
+
+	private FeedbackLayout ReadFeedback( uint[] registers )
+	{
+		Span<uint> words = stackalloc uint[FeedbackLayout.WordCount];
+		FeedbackLayout.Read( registers, words );
+		return _shaders.GetFeedback( words );
+	}
+
+	private void WriteFeedback( Engine3D engine, GpuMemory memory, FeedbackLayout feedback, int at, int vertices )
+	{
+		for ( int i = 0; i < FeedbackLayout.StreamCount; i++, at += StageLayout.StorageSize )
+		{
+			uint offset = engine.FeedbackOffsets[i];
+			uint length = (uint)(vertices * feedback.GetStride( i ) * sizeof( uint ));
+			(ulong address, uint size) = StateReader.GetFeedbackBuffer( engine, i );
+			uint space = size > offset ? Math.Min( size - offset, length ) : 0;
+			_plan.Words[at] = space == 0 ? 0 : (uint)_buffers.GetOverwritten( _plan, memory, address + offset, (int)space );
+			_plan.Words[at + 1] = space >> 2;
+			engine.FeedbackOffsets[i] += space;
+		}
 	}
 
 	private void DrawLayer( Engine3D engine, GpuMemory memory, in DrawParameters draw, Primitive primitive, int layer )
@@ -195,7 +276,7 @@ public sealed partial class Renderer : IGpuRenderer
 		RecordLayout layout = _shape.Layout;
 		int record = _plan.Reserve( layout.Size );
 		int baseVertex = draw.IsIndexed ? draw.BaseVertex : draw.First;
-		if ( !WriteBuffers( engine, memory, layout, record, indices, baseVertex, draw ) )
+		if ( !WriteBuffers( engine, memory, _state, layout, record, indices, baseVertex, draw ) )
 			return;
 
 		WriteHeader( engine, record, main, area, baseVertex, draw.FirstInstance );
@@ -484,12 +565,13 @@ public sealed partial class Renderer : IGpuRenderer
 		return _buffers.GetIndices( _plan, memory, address, size, draw.Count, primitive, hasRestart, restart );
 	}
 
-	private bool WriteBuffers( Engine3D engine, GpuMemory memory, RecordLayout layout, int record, in IndexRange indices, int baseVertex, in DrawParameters draw )
+	private bool WriteBuffers( Engine3D engine, GpuMemory memory, PipelineState state, RecordLayout layout, int record,
+		in IndexRange indices, int baseVertex, in DrawParameters draw )
 	{
 		Array.Clear( _extents );
 		for ( int i = 0; i < PipelineState.AttributeCount; i++ )
 		{
-			if ( VertexFormat.TryDecode( _state.Attributes[i], out VertexFormat format ) )
+			if ( VertexFormat.TryDecode( state.Attributes[i], out VertexFormat format ) )
 				_extents[format.Buffer] = Math.Max( _extents[format.Buffer], format.Offset + (format.Components * format.Bits + 7 >> 3) );
 		}
 
@@ -498,8 +580,8 @@ public sealed partial class Renderer : IGpuRenderer
 			if ( layout.Buffers[i] < 0 )
 				continue;
 
-			long stride = _state.Strides[i];
-			long divisor = _state.Divisors[i];
+			long stride = state.Strides[i];
+			long divisor = state.Divisors[i];
 			long first = divisor == 0 ? (long)indices.Minimum + baseVertex : draw.FirstInstance;
 			long last = divisor == 0 ? (long)indices.Maximum + baseVertex : draw.FirstInstance + (draw.InstanceCount - 1) / divisor;
 			if ( stride == 0 )
@@ -672,13 +754,24 @@ public sealed partial class Renderer : IGpuRenderer
 		int record = _plan.Reserve( compute.Layout.End );
 		WriteStage( engine.Registers, engine.Memory, shader, ranges, compute.Layout, record, descriptor.HasSharedIndices );
 		AddSteps( _buffers.Steps );
-		ref PlanStep step = ref _plan.AddStep( PlanStepKind.Dispatch );
-		step.Pipeline = compute.Pipeline;
-		step.First = _plan.Start + record;
-		step.Threads = groups * size;
-		if ( compute.Pipeline.IsProven || compute.Pipeline.IsScreenLoop || compute.GetInterpreted() is not { } interpreted )
-			return;
+		ref PlanStep step = ref AddDispatch( compute.Pipeline, record, groups * size );
+		if ( CanInterpret( compute.Pipeline ) && compute.GetInterpreted() is { } interpreted )
+			Interpret( ref step, interpreted );
+	}
 
+	private static bool CanInterpret( Pipeline pipeline ) => !pipeline.IsProven && !pipeline.IsScreenLoop;
+
+	private ref PlanStep AddDispatch( Pipeline pipeline, int record, Vector3Int threads )
+	{
+		ref PlanStep step = ref _plan.AddStep( PlanStepKind.Dispatch );
+		step.Pipeline = pipeline;
+		step.First = _plan.Start + record;
+		step.Threads = threads;
+		return ref step;
+	}
+
+	private void Interpret( ref PlanStep step, InterpretedProgram interpreted )
+	{
 		step.Interpreter = _pipelines.ComputeInterpreter;
 		step.Place = interpreted.Write( _plan );
 	}

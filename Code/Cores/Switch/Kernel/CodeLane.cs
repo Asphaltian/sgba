@@ -22,6 +22,7 @@ public sealed class CodeLane( Kernel kernel, int core, CodeRunner runner, SafePo
 	public int Core => core;
 	public GuestThread Thread { get; private set; }
 	public long Used { get; private set; }
+	public long Until { get; private set; }
 	public long Time => Thread.Cpu.Time;
 	public bool IsRunning => Interlocked.CompareExchange( ref _isRunning, 0, 0 ) != 0;
 
@@ -35,6 +36,7 @@ public sealed class CodeLane( Kernel kernel, int core, CodeRunner runner, SafePo
 		thread.Cpu.Left = 0;
 		thread.Cpu.PendingCall = -1;
 		_budget = budget;
+		Until = time + budget;
 		_cyclesPerInstruction = cyclesPerInstruction;
 		Interlocked.Exchange( ref _isParked, 0 );
 		Interlocked.Exchange( ref _isRunning, 1 );

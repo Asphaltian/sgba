@@ -245,7 +245,7 @@ public sealed partial class ShaderTranslator
 	private bool TryFindGlobal( int offset, bool isWide, bool isWritten, out GlobalWord word )
 	{
 		word = default;
-		if ( isWritten && _shader.Stage != ShaderStage.Compute )
+		if ( isWritten && _shader.Stage is not (ShaderStage.Compute or ShaderStage.Vertex) )
 		{
 			Miss( "Global memory store in a draw" );
 			return false;
