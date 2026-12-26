@@ -1,0 +1,55 @@
+@import "/UI/Styles/Page.scss";
+
+.list-body
+{
+	align-items: center;
+	justify-content: center;
+}
+
+.list-status
+{
+	font-size: 32px;
+	color: $text-secondary;
+}
+
+.list-rows
+{
+	align-self: stretch;
+	width: 1200px;
+	margin-top: 32px;
+
+	.cell { width: 100%; }
+
+	.list-row
+	{
+		width: 100%;
+		height: 100%;
+		margin-top: 0;
+		border-top: none;
+	}
+
+	.list-row-value { text-overflow: initial; }
+}
+
+.list-heading
+{
+	position: relative;
+	width: 100%;
+	height: 88px;
+	align-items: flex-end;
+	padding: 0 0 16px 25px;
+	font-size: 26px;
+	line-height: 28px;
+	font-weight: 600;
+	color: $text;
+
+	&::before
+	{
+		position: absolute;
+		left: 0;
+		bottom: 16px;
+		width: 5px;
+		height: 28px;
+		background-color: $text;
+	}
+}

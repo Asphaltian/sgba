@@ -1,0 +1,99 @@
+@using Sandbox.UI
+
+@namespace Emulotl
+
+@inherits Panel
+
+<root class="@(IsOpen ? "dialog-root visible" : "dialog-root")">
+	<div class="dialog-shade" onclick=@CloseWithMouse />
+
+	<div class="dialog">
+		<div class="dialog-title">@_title</div>
+		<div class="dialog-list" @ref=List>
+			@for ( int i = 0; i < _labels.Count; i++ )
+			{
+				int index = i;
+				<ListRow Label=@_labels[index] On=@(index == _chosen) Focused=@(index == _selected) Hovered=@(() => Hover( index )) Clicked=@(() => Choose( index )) />
+			}
+		</div>
+		<ScrollFade />
+	</div>
+</root>
+
+@code
+{
+	public bool IsOpen { get; private set; }
+
+	private Panel List { get; set; }
+
+	private string _title;
+	private IReadOnlyList<string> _labels = [];
+	private int _chosen;
+	private int _selected;
+	private Action<int> _choose;
+	private bool _isScrollPending;
+
+	public void Open( string title, IReadOnlyList<string> labels, int chosen, Action<int> choose )
+	{
+		_title = title;
+		_labels = labels;
+		_chosen = chosen;
+		_selected = chosen;
+		_choose = choose;
+		_isScrollPending = true;
+		IsOpen = true;
+		Sound.Play( UiSound.Open );
+	}
+
+	public void Close()
+	{
+		IsOpen = false;
+		Sound.Play( UiSound.Close );
+	}
+
+	public void Move( int step )
+	{
+		int next = (_selected + step).Clamp( 0, _labels.Count - 1 );
+		if ( next == _selected )
+			return;
+
+		_selected = next;
+		Sound.Play( UiSound.Move );
+		ScrollFade.ShowRow( List, _selected, _labels.Count );
+	}
+
+	public void Accept() => Choose( _selected );
+
+	private void Choose( int index )
+	{
+		_chosen = index;
+		_choose( index );
+		IsOpen = false;
+		Sound.Play( UiSound.Press );
+	}
+
+	private void Hover( int index )
+	{
+		FocusInput.SetMouse();
+		_selected = index;
+	}
+
+	private void CloseWithMouse()
+	{
+		FocusInput.SetMouse();
+		Close();
+	}
+
+	public override void Tick()
+	{
+		base.Tick();
+
+		if ( !_isScrollPending || !List.IsValid() || List.ChildrenCount != _labels.Count || List.GetChild( _labels.Count - 1 ).Box.Rect.Height <= 0f )
+			return;
+
+		_isScrollPending = false;
+		ScrollFade.ShowRow( List, _selected, _labels.Count );
+	}
+
+	protected override int BuildHash() => HashCode.Combine( IsOpen, _title, _labels, _chosen, _selected );
+}

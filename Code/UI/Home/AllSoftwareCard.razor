@@ -107,5 +107,6 @@
 		}
 	}
 
-	protected override int BuildHash() => HashCode.Combine( Game?.Path, HashCode.Combine( Selected, Launching ), ShowTitleOnTop, CardLeft, CardWidth, GridWidth, (int)(Scale * 1000f) );
+	protected override int BuildHash()
+		=> HashCode.Combine( Game?.Path, HashCode.Combine( Selected, Launching ), ShowTitleOnTop, CardLeft, CardWidth, GridWidth, (int)(Scale * 1000f) );
 }

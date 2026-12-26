@@ -23,6 +23,7 @@ public sealed class RecordLayout
 	public const int PointScaleX = 1;
 	public const int PointScaleY = 2;
 	public const int OutputShift = 29;
+	public const int OutputCount = 8;
 	public const int RangeBits = 2;
 	public const int AlphaTestShift = 16;
 	public const int FlipShift = 19;
@@ -33,6 +34,7 @@ public sealed class RecordLayout
 
 	public int[] Buffers { get; } = new int[PipelineState.BufferCount];
 	public int Point { get; }
+	public int Layer { get; }
 	public int Indices { get; }
 	public StageLayout Vertex { get; }
 	public StageLayout Geometry { get; }
@@ -54,6 +56,9 @@ public sealed class RecordLayout
 		Point = size;
 		if ( state.IsPoint )
 			size += PointWords;
+		Layer = size;
+		if ( state.IsLayered )
+			size++;
 		StageLayout last = Vertex = new StageLayout( state.Vertex, size );
 		if ( state.Geometry is not null )
 		{

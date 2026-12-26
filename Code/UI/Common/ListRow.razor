@@ -7,7 +7,7 @@
 <root class="@RootClass" onmouseenter=@(() => Hovered?.Invoke()) onclick=@(() => Clicked?.Invoke())>
 	<SelectionRing Active=@ShowFocus />
 	<div class="list-row-text">
-		<div class="list-row-label">@Label</div>
+		<Label Tokenize=@(!IsLiteral) Text=@Label class="list-row-label" />
 		@if ( !string.IsNullOrEmpty( Detail ) )
 		{
 			<div class="list-row-detail">@Detail</div>
@@ -17,7 +17,16 @@
 	{
 		<div class="list-row-value">@Value</div>
 	}
-	@if ( IsToggle )
+	@if ( Level is { } level )
+	{
+		<div class="list-row-slider" onmousedown=@Slide onmousemove=@Drag>
+			<div class="list-row-track">
+				<div class="list-row-fill" style="width: @(level * 100 / LevelCount)%" />
+			</div>
+			<div class="list-row-grip" style="left: @(level * 100 / LevelCount)%" />
+		</div>
+	}
+	else if ( IsToggle )
 	{
 		<div class="@(On ? "list-row-switch on" : "list-row-switch")">
 			<div class="list-row-knob" />
@@ -35,7 +44,11 @@
 	[Parameter] public string Detail { get; set; }
 	[Parameter] public string Value { get; set; }
 	[Parameter] public bool IsToggle { get; set; }
+	[Parameter] public bool IsLiteral { get; set; }
 	[Parameter] public bool On { get; set; }
+	[Parameter] public int? Level { get; set; }
+	[Parameter] public int LevelCount { get; set; }
+	[Parameter] public Action<int> LevelChanged { get; set; }
 	[Parameter] public bool Focused { get; set; }
 	[Parameter] public bool Pressed { get; set; }
 	[Parameter] public Action Hovered { get; set; }
@@ -44,7 +57,23 @@
 	private bool ShowFocus => Focused && !Pressed && FocusInput.UseGamepad;
 	private string RootClass => "list-row" + (ShowFocus ? " focused" : "") + (Pressed ? " pressed" : "");
 
+	private void Slide( PanelEvent e )
+	{
+		if ( e is not MousePanelEvent { This: { } slider } mouse )
+			return;
+
+		int level = (int)MathF.Round( mouse.LocalPosition.x / slider.Box.Rect.Width * LevelCount );
+		if ( level.Clamp( 0, LevelCount ) != Level )
+			LevelChanged?.Invoke( level.Clamp( 0, LevelCount ) );
+	}
+
+	private void Drag( PanelEvent e )
+	{
+		if ( e.This.HasActive )
+			Slide( e );
+	}
+
 	protected override int BuildHash() => HashCode.Combine(
-		HashCode.Combine( Label, Detail, Value, IsToggle, On ),
+		HashCode.Combine( Label, Detail, Value, IsToggle, On, Level ),
 		HashCode.Combine( Focused, Pressed, FocusInput.UseGamepad ) );
 }

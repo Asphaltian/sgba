@@ -16,6 +16,8 @@ public interface IEmulatorCore
 	}
 
 	void SetPlayerName( string name ) { }
+	void SetLanguage( string language ) { }
+	void SetHandheld( bool isHandheld ) { }
 
 	void SetFileName( string name ) { }
 
@@ -47,11 +49,22 @@ public interface IEmulatorCore
 
 	ISaveData SaveData { get; }
 
+	ICheatDevice Cheats => null;
+
+	IMemoryBus Memory => null;
+
 	MicrophoneInput Microphone => null;
 
 	MainThreadQueue MainThread => null;
 
-	byte[] SaveState( byte[] screenshot );
+	void SaveState( Stream target, byte[] screenshot );
+
+	byte[] SaveState( byte[] screenshot )
+	{
+		using MemoryStream state = new();
+		SaveState( state, screenshot );
+		return state.ToArray();
+	}
 
 	void LoadState( byte[] data );
 }

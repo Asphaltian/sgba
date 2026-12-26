@@ -27,6 +27,22 @@ GameScreen
 		overflow: hidden;
 
 		&.touchable { pointer-events: all; }
+
+		&.side-by-side
+		{
+			flex-direction: row;
+
+			.screen
+			{
+				width: auto;
+				height: 100%;
+			}
+		}
+
+		&.large-upper .screen:first-child,
+		&.large-touch .screen:last-child { flex-grow: 3; }
+
+		&.large-touch { flex-direction: row-reverse; }
 	}
 
 	.screen
@@ -36,42 +52,8 @@ GameScreen
 		width: 100%;
 	}
 
-	.microphone-hint
-	{
-		position: absolute;
-		right: 38px;
-		bottom: 30px;
-		opacity: 0;
-		transition: opacity 0.2s ease-out;
-		z-index: 2;
-
-		&.visible { opacity: 1; }
-	}
-
-	.menu-hint
-	{
-		position: absolute;
-		right: 38px;
-		bottom: 30px;
-		flex-direction: row;
-		align-items: center;
-		gap: 12px;
-		font-family: $font;
-		opacity: 0;
-		transition: opacity 0.2s ease-out;
-		z-index: 2;
-
-		&.visible { opacity: 1; }
-
-		.menu-label
-		{
-			margin-left: 6px;
-			font-size: 28px;
-			font-weight: 600;
-			color: #ffffff;
-		}
-	}
-
+	.microphone-hint,
+	.menu-hint,
 	.wait-hint
 	{
 		position: absolute;
@@ -89,20 +71,20 @@ GameScreen
 		z-index: 2;
 
 		&.visible { opacity: 1; }
+	}
 
-		WaitSpinner
-		{
-			width: 32px;
-			height: 32px;
-			flex-shrink: 0;
-		}
+	.hint-label
+	{
+		font-size: 28px;
+		font-weight: 600;
+		color: #ffffff;
+	}
 
-		.wait-label
-		{
-			font-size: 28px;
-			font-weight: 600;
-			color: #ffffff;
-		}
+	WaitSpinner
+	{
+		width: 32px;
+		height: 32px;
+		flex-shrink: 0;
 	}
 
 	&.small-screen

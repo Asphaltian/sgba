@@ -86,7 +86,8 @@ public static class InterpreterSource
 				color = 0.0;
 				imports[0] = uint4( input.record, asuint( input.w ), uint( isHostFront ), 0u );
 				imports[1] = asuint( input.position );
-				uint code = Heap[record + {{RecordLayout.PixelCode}}];
+				uint outputs = Heap[record + {{RecordLayout.PixelCode}}];
+				uint code = outputs + Heap[outputs + target];
 				uint used = Heap[code + {{InterpreterCode.UsedInputs}}];
 				imports[{{InterpreterInterface.FirstFlat}}] = input.flat;
 				[ForceUnroll]

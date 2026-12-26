@@ -1,0 +1,88 @@
+@using System.Threading.Tasks
+@using Sandbox.UI
+
+@namespace Emulotl
+
+@inherits ListPage
+
+<root class="@RootClass">
+	<div class="page-title">@Title</div>
+	<div class="page-rule top" />
+	<div class="page-rule bottom" />
+
+	<div class="page-body list-body">
+		@if ( !HasItems )
+		{
+			<div class="list-status">@Status</div>
+		}
+		else
+		{
+			<VirtualList @ref=Rows Items=@Items ItemHeight=@RowHeight class="list-rows">
+				<Item Context="item">
+					@if ( item is ToggleItem { IsHeading: true } heading )
+					{
+						<div class="list-heading"><Label Tokenize=@false Text=@heading.Name /></div>
+					}
+					else if ( item is ToggleItem row )
+					{
+						int index = IndexOf( row );
+						<ListRow IsToggle=@(row.Problem == null)
+							IsLiteral=@true
+							Label=@row.Name
+							Value=@row.Problem
+							On=@row.IsOn
+							Focused=@(index == SelectedRow)
+							Hovered=@(() => Hover( index ))
+							Clicked=@(() => Click( index )) />
+					}
+				</Item>
+			</VirtualList>
+			<ScrollFade />
+		}
+	</div>
+</root>
+
+@code
+{
+	[Parameter] public Func<Task<IToggleList>> Load { get; set; }
+
+	private IToggleList _list;
+	private int _version;
+
+	private IReadOnlyList<ToggleItem> Items => _list?.Items ?? [];
+
+	protected override int Count => Items.Count;
+	protected override bool HasLoaded => _list != null;
+
+	protected override bool IsHeading( int row ) => Items[row].IsHeading;
+
+	protected override async Task LoadAsync() => _list = await Load();
+
+	private int IndexOf( ToggleItem item )
+	{
+		int index = Items.Count - 1;
+		while ( index >= 0 && Items[index] != item )
+			index--;
+		return index;
+	}
+
+	public override void Activate()
+	{
+		if ( !HasItems )
+			return;
+
+		ToggleItem item = Items[SelectedRow];
+		if ( item.Problem != null )
+		{
+			Sound.Play( UiSound.Denied );
+			return;
+		}
+
+		item.IsOn = !item.IsOn;
+		_version++;
+		Sound.Play( item.IsOn ? UiSound.ToggleOn : UiSound.ToggleOff );
+		_list.Apply( EmulatorComponent.Current );
+	}
+
+	protected override int BuildHash() => HashCode.Combine( base.BuildHash(), _list, _version );
+}

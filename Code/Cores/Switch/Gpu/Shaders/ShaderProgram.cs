@@ -6,8 +6,11 @@ public sealed class ShaderProgram
 	private const ulong HashPrime = 0x100000001B3;
 
 	private const string LoopStart = "for ( ;; )";
+	private const int RecentFrames = 2;
 
 	private int _vertex;
+	private long _drawnFrame;
+	private long _cost;
 	private Dictionary<RenderSettings, int> _pixels;
 
 	public string Vertex { get; }
@@ -57,6 +60,14 @@ public sealed class ShaderProgram
 
 		return hash;
 	}
+
+	public void AddCost( long frame, long cost )
+	{
+		_cost = _drawnFrame == frame ? _cost + cost : cost;
+		_drawnFrame = frame;
+	}
+
+	public long GetCost( long frame ) => _drawnFrame + RecentFrames >= frame ? _cost : 0;
 
 	public void Close() => States ??= Pipelines.SelectMany( pipeline => pipeline.Settings.GetFamily() ).Distinct().ToArray();
 

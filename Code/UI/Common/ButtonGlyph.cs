@@ -153,7 +153,16 @@ public sealed class ButtonGlyph : Panel
 		face.DrawArc( At( face, new Rect( -15.25f, -9.25f, 30.5f, 21.5f ) ), 0f, 360f );
 		face.DrawText( TextFor( name, StickLetterSize ), At( face, new Rect( -18f, -5.5f, 36f, 18f ) ), TextFlag.Center | TextFlag.DontClip );
 
-		Vector2[] arrow = [At( face, -2.5f, -18f ), At( face, 2.5f, -18f ), At( face, 2.5f, -13.5f ), At( face, 7f, -13.5f ), At( face, 0f, -6.5f ), At( face, -7f, -13.5f ), At( face, -2.5f, -13.5f )];
+		Vector2[] arrow =
+		[
+			At( face, -2.5f, -18f ),
+			At( face, 2.5f, -18f ),
+			At( face, 2.5f, -13.5f ),
+			At( face, 7f, -13.5f ),
+			At( face, 0f, -6.5f ),
+			At( face, -7f, -13.5f ),
+			At( face, -2.5f, -13.5f ),
+		];
 		face.SetPen( Color.Black, 3f * _scale );
 		face.DrawPolygon( arrow );
 		face.SetFill( Color.White );

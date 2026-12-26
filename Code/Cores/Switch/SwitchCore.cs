@@ -14,6 +14,8 @@ public sealed class SwitchCore : IEmulatorCore
 	private Stream _update;
 	private string _fileName = DefaultFileName;
 	private string _playerName;
+	private SystemLanguage _language = SystemLanguage.English;
+	private bool _isHandheld;
 	private Renderer _renderer;
 	private SwitchConsole _console;
 	private readonly GpuJob[] _frameEnds = new GpuJob[GpuQueue.FramesAhead];
@@ -45,6 +47,10 @@ public sealed class SwitchCore : IEmulatorCore
 
 	public void SetFileName( string name ) => _fileName = name;
 
+	public void SetLanguage( string language ) => _language = SystemLanguage.Find( language );
+
+	public void SetHandheld( bool isHandheld ) => _isHandheld = isHandheld;
+
 	public void Reset()
 	{
 		Stop();
@@ -54,7 +60,7 @@ public sealed class SwitchCore : IEmulatorCore
 		_renderer = new Renderer( new PipelineArchive( FileSystem.Data, $"{ShaderRoot}/{program.SaveName}.bin" ) );
 		_renderer.Queue.Blocked = RequestPlay;
 		_screen.Plans = _renderer.Queue;
-		_console = new SwitchConsole( FileSystem.Data, FileSystem.Mounted.ReadAllBytes( FontPath ).ToArray(), program, _renderer );
+		_console = new SwitchConsole( FileSystem.Data, FileSystem.Mounted.ReadAllBytes( FontPath ).ToArray(), program, _renderer ) { Language = _language, IsHandheld = _isHandheld };
 		if ( !string.IsNullOrEmpty( _playerName ) )
 			_console.PlayerName = _playerName;
 	}
@@ -130,13 +136,13 @@ public sealed class SwitchCore : IEmulatorCore
 	public void SetTouch( bool down, int x, int y )
 	{
 		_console.Input.IsTouched = down;
-		_console.Input.TouchX = x;
-		_console.Input.TouchY = y;
+		_console.Input.TouchX = x * Display.PanelWidth / Display.Width;
+		_console.Input.TouchY = y * Display.PanelHeight / Display.Height;
 	}
 
 	public void SetMotion( MotionState motion ) => _console.Input.Motion.Update( motion.Acceleration, motion.AngularVelocity );
 
-	public byte[] SaveState( byte[] screenshot ) => throw new NotSupportedException();
+	public void SaveState( Stream target, byte[] screenshot ) => throw new NotSupportedException();
 
 	public void LoadState( byte[] data ) => throw new NotSupportedException();
 }

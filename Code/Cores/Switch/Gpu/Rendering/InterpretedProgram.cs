@@ -7,6 +7,8 @@ public sealed class InterpretedProgram
 	private long _planNumber;
 	private int _place;
 
+	public int Size => _code.Length;
+
 	private InterpretedProgram( uint[] first, uint[] second )
 	{
 		_code = [.. first, .. second];

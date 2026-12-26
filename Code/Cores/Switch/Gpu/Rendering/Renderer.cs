@@ -9,6 +9,7 @@ public sealed partial class Renderer : IGpuRenderer
 	private const int EmptyWords = 16;
 	private const int ZeroWords = 16;
 	private const int SplitWords = 1 << 20;
+	private const int AssemblyLimit = 64;
 	private const int FirstVertexStage = 0x800;
 	private const int SecondVertexStage = 0x810;
 	private const int GeometryStage = 0x840;
@@ -48,6 +49,7 @@ public sealed partial class Renderer : IGpuRenderer
 	private readonly PipelineState _state = new();
 	private readonly Dictionary<(int, int, SampleGrid), RenderSurface> _placeholders = new();
 	private readonly HashSet<string> _reported = new();
+	private readonly Dictionary<DrawShape, List<int>> _assemblies = new();
 	private readonly List<GroupedDraw> _group = new();
 	private readonly List<PassPipeline> _groupPipelines = new();
 	private readonly PassPipeline[] _drawPipelines = new PassPipeline[StateReader.TargetCount];
@@ -58,8 +60,10 @@ public sealed partial class Renderer : IGpuRenderer
 	private readonly int[] _nextOutputs = new int[StateReader.TargetCount];
 	private readonly int[] _extents = new int[PipelineState.BufferCount];
 	private RenderSurface _depth;
+	private RenderSurface _placeholder;
 	private DrawShape _shape;
 	private int _targetCount;
+	private bool _hasLayers;
 	private FramePlan _plan;
 
 	public PlanQueue Queue { get; } = new();
@@ -72,7 +76,6 @@ public sealed partial class Renderer : IGpuRenderer
 		_textures = new TextureCache( _surfaces );
 	}
 
-
 	private void Report( string message )
 	{
 		if ( _reported.Add( message ) )
@@ -81,6 +84,8 @@ public sealed partial class Renderer : IGpuRenderer
 
 	private void Prepare( int storageWords = 0 )
 	{
+		if ( _assemblies.Count >= AssemblyLimit )
+			PlaceInterpreted();
 		if ( _plan is not null && _plan.HasSpace( SplitWords + storageWords, (_group.Count + 1) * (StateReader.TargetCount + 1) ) )
 			return;
 
@@ -96,7 +101,7 @@ public sealed partial class Renderer : IGpuRenderer
 		if ( _plan is null )
 			return;
 
-		FlushGroup();
+		PlaceInterpreted();
 		AddSteps( _buffers.Steps );
 		_targetCount = 0;
 		_depth = null;
@@ -107,6 +112,24 @@ public sealed partial class Renderer : IGpuRenderer
 
 		Queue.Submit( _plan );
 		_plan = null;
+	}
+
+	private void PlaceInterpreted()
+	{
+		FlushGroup();
+		foreach ( (DrawShape shape, List<int> records) in _assemblies )
+		{
+			if ( shape.Interpreted is not { } interpreted || !_plan.HasSpace( interpreted.Size ) )
+			{
+				_plan.WithdrawInterpreter( shape.Program );
+				continue;
+			}
+
+			foreach ( int record in records )
+				interpreted.WritePlaces( _plan, _plan.Words.AsSpan( record, RecordLayout.HeaderSize ) );
+		}
+
+		_assemblies.Clear();
 	}
 
 	public void Draw( Engine3D engine, in DrawParameters draw )
@@ -130,14 +153,24 @@ public sealed partial class Renderer : IGpuRenderer
 		if ( !ReadShaders( engine, memory, primitive ) || !StateReader.ReadRaster( engine, _state, primitive == Primitive.Points && _state.Geometry is null ) )
 			return;
 
+		int layers = _state.LastBeforePixel.WritesLayer ? StateReader.CountLayers( engine ) : 1;
+		for ( int layer = 0; layer < layers; layer++ )
+			DrawLayer( engine, memory, draw, primitive, layer );
+	}
+
+	private void DrawLayer( Engine3D engine, GpuMemory memory, in DrawParameters draw, Primitive primitive, int layer )
+	{
+		uint[] registers = engine.Registers;
 		Prepare( CountStorageWords( engine, _state.Vertex, 0 )
 			+ CountStorageWords( engine, _state.Geometry, GeometryStageIndex )
 			+ CountStorageWords( engine, _state.Pixel, PixelStageIndex ) );
-		int count = ReadTargets( engine, memory, out RenderSurface depth );
-		if ( count == 0 && depth is null )
+		int count = ReadTargets( engine, memory, layer, out RenderSurface depth );
+		RenderSurface image = _state.Pixel is { Image: { } binding } ? GetImage( engine, binding ) : null;
+		if ( count == 0 && depth is null && image is null )
 			return;
 
-		RenderSurface main = count > 0 ? _nextTargets[0] : depth;
+		PixelRectangle screen = StateReader.GetScreen( engine );
+		RenderSurface main = count > 0 ? _nextTargets[0] : depth ?? GetPlaceholder( screen.Right, screen.Bottom, SampleGrid.Single );
 		PixelRectangle area = GetArea( engine, main );
 		if ( area.IsEmpty )
 			return;
@@ -156,7 +189,8 @@ public sealed partial class Renderer : IGpuRenderer
 		if ( indices.Count == 0 || !_plan.HasSpace( 0 ) )
 			return;
 
-		SetTargets( count, depth );
+		SetTargets( count, depth, count > 0 ? null : GetPlaceholder( main.Width, main.Height, main.Samples ) );
+		bool writesDepth = depth is not null && WritesDepth();
 		FindPipelines( engine, count );
 		RecordLayout layout = _shape.Layout;
 		int record = _plan.Reserve( layout.Size );
@@ -174,6 +208,9 @@ public sealed partial class Renderer : IGpuRenderer
 			_plan.Words[record + layout.Point + RecordLayout.PointScaleY] = ToBits( -2f / main.PixelHeight );
 		}
 
+		if ( _state.IsLayered )
+			_plan.Words[record + layout.Layer] = (uint)layer;
+
 		IndexRange corners = indices;
 		if ( _state.Geometry is not null )
 		{
@@ -190,14 +227,38 @@ public sealed partial class Renderer : IGpuRenderer
 		if ( _buffers.Steps.Count > 0 )
 			AddSteps( _buffers.Steps );
 
+		if ( _hasLayers && writesDepth && !CoversLayers( count ) )
+			FlushGroup();
+		if ( image is not null )
+			BindImage( image );
+
 		int argument = _plan.AddArguments( (uint)corners.Count, (uint)draw.InstanceCount, (uint)corners.First, (uint)(_plan.Start + record) );
 		_group.Add( new GroupedDraw( argument, _groupPipelines.Count, _state.Geometry is null && IndexConverter.IsLine( primitive ) ) );
 		for ( int i = 0; i < Math.Max( count, 1 ); i++ )
 			_groupPipelines.Add( _drawPipelines[i] );
+		for ( int i = 1; i < count; i++ )
+			_hasLayers |= _drawPipelines[i].Pipeline is not null;
 		for ( int i = 0; i < count; i++ )
 			_surfaces.Touch( _plan, memory, _targets[i] );
-		if ( depth is not null && WritesDepth() )
+		if ( writesDepth )
 			_surfaces.Touch( _plan, memory, depth );
+		if ( image is not null )
+			KeepImage( memory, image );
+	}
+
+	private void BindImage( RenderSurface image )
+	{
+		FlushGroup();
+		_plan.AddStep( PlanStepKind.BindImage ).Target = image.Words;
+	}
+
+	private void KeepImage( GpuMemory memory, RenderSurface image )
+	{
+		FlushGroup();
+		ref PlanStep step = ref _plan.AddStep( PlanStepKind.CopySlice );
+		step.Source = image.Words;
+		step.Target = image;
+		_surfaces.Touch( _plan, memory, image );
 	}
 
 	private static ReadOnlySpan<BufferRange> GetUniforms( Engine3D engine, int stage ) => engine.Uniforms.AsSpan( stage * Engine3D.BuffersPerStage, Engine3D.BuffersPerStage );
@@ -208,6 +269,17 @@ public sealed partial class Renderer : IGpuRenderer
 		const int WriteMaskShift = 24;
 
 		return (_state.Depth & WriteBit) != 0 || _state.Stencil >> WriteMaskShift != 0;
+	}
+
+	private bool CoversLayers( int count )
+	{
+		for ( int i = 1; i < count; i++ )
+		{
+			if ( _drawPipelines[i].Pipeline is not { Settings: { ColorMask: AllChannels, Blend: 0 } } )
+				return false;
+		}
+
+		return true;
 	}
 
 	private bool ReadShaders( Engine3D engine, GpuMemory memory, Primitive primitive )
@@ -248,13 +320,13 @@ public sealed partial class Renderer : IGpuRenderer
 			Report( $"Shader feature missing: {missing}" );
 	}
 
-	private int ReadTargets( Engine3D engine, GpuMemory memory, out RenderSurface depth )
+	private int ReadTargets( Engine3D engine, GpuMemory memory, int layer, out RenderSurface depth )
 	{
 		int count = 0;
 		int limit = _state.Pixel is null ? 0 : StateReader.CountTargets( engine );
 		for ( int i = 0; i < limit; i++ )
 		{
-			if ( !StateReader.TryGetColor( engine, StateReader.MapTarget( engine, i ), out SurfaceBinding binding ) )
+			if ( !StateReader.TryGetColor( engine, StateReader.MapTarget( engine, i ), layer, out SurfaceBinding binding ) )
 			{
 				ReportTarget( engine, StateReader.MapTarget( engine, i ) );
 				continue;
@@ -269,7 +341,7 @@ public sealed partial class Renderer : IGpuRenderer
 			count++;
 		}
 
-		depth = StateReader.TryGetDepth( engine, out SurfaceBinding depthBinding )
+		depth = StateReader.TryGetDepth( engine, layer, out SurfaceBinding depthBinding )
 			? _surfaces.Get( _plan, memory, depthBinding )
 			: null;
 		return count;
@@ -288,9 +360,9 @@ public sealed partial class Renderer : IGpuRenderer
 		return engine.Registers[ViewportTransformEnable] != 0 ? area.Intersect( StateReader.GetViewport( engine ) ) : area;
 	}
 
-	private void SetTargets( int count, RenderSurface depth )
+	private void SetTargets( int count, RenderSurface depth, RenderSurface placeholder )
 	{
-		bool isSame = count == _targetCount && depth == _depth;
+		bool isSame = count == _targetCount && depth == _depth && placeholder == _placeholder;
 		for ( int i = 0; i < count && isSame; i++ )
 			isSame = _targets[i] == _nextTargets[i] && _outputs[i] == _nextOutputs[i];
 		if ( isSame )
@@ -302,6 +374,7 @@ public sealed partial class Renderer : IGpuRenderer
 		FlushGroup();
 		_targetCount = count;
 		_depth = depth;
+		_placeholder = placeholder;
 		Array.Copy( _nextTargets, _targets, count );
 		Array.Copy( _nextOutputs, _outputs, count );
 		MarkWritten();
@@ -328,7 +401,7 @@ public sealed partial class Renderer : IGpuRenderer
 		for ( int i = 0; i < count; i++ )
 		{
 			StateReader.ReadTarget( engine, _state, _bindings[i], _outputs[i] );
-			_drawPipelines[i] = FindPipeline();
+			_drawPipelines[i] = i == 0 || _state.ColorMask != 0 ? FindPipeline() : default;
 			if ( i == 0 && count > 1 )
 				RepeatDepth();
 		}
@@ -342,24 +415,35 @@ public sealed partial class Renderer : IGpuRenderer
 
 	private void FindInterpreters( int count, int record )
 	{
+		bool isInterpreted = false;
 		for ( int i = 0; i < Math.Max( count, 1 ); i++ )
 		{
 			Pipeline pipeline = _drawPipelines[i].Pipeline;
-			if ( pipeline.IsProven )
+			if ( pipeline is null or { IsProven: true } )
 				continue;
 
-			if ( pipeline.IsScreenLoop || _shape.GetInterpreted() is not { } interpreted )
+			if ( pipeline.IsScreenLoop || _shape.IsRefused )
 			{
 				pipeline.Program.IsAwaited = true;
 				continue;
 			}
 
 			Pipeline interpreter = _pipelines.GetInterpreter( pipeline.Settings );
-			Span<uint> header = _plan.Words.AsSpan( record, RecordLayout.HeaderSize );
-			interpreted.WritePlaces( _plan, header );
-			header[RecordLayout.DepthBias] = (uint)(pipeline.Settings.DepthBias - interpreter.Settings.DepthBias);
+			_plan.Words[record + RecordLayout.DepthBias] = (uint)(pipeline.Settings.DepthBias - interpreter.Settings.DepthBias);
 			_drawPipelines[i] = new PassPipeline( pipeline, interpreter );
+			isInterpreted = true;
 		}
+
+		if ( isInterpreted )
+			AssembleShape( record );
+	}
+
+	private void AssembleShape( int record )
+	{
+		_shape.Assemble();
+		if ( !_assemblies.TryGetValue( _shape, out List<int> records ) )
+			_assemblies[_shape] = records = new();
+		records.Add( record );
 	}
 
 	private void RepeatDepth()
@@ -497,7 +581,7 @@ public sealed partial class Renderer : IGpuRenderer
 		int passes = Math.Max( _targetCount, 1 );
 		for ( int pass = 0; pass < passes; pass++ )
 		{
-			RenderSurface color = _targetCount > 0 ? _targets[pass] : GetPlaceholder( _depth );
+			RenderSurface color = _targetCount > 0 ? _targets[pass] : _placeholder;
 			int repeated = _targetCount > 0 && _outputs[pass] > 0 ? RepeatArguments( _outputs[pass] ) : -1;
 			for ( int i = 0; i < _group.Count; )
 			{
@@ -507,13 +591,15 @@ public sealed partial class Renderer : IGpuRenderer
 				while ( end < _group.Count && _groupPipelines[_group[end].FirstPipeline + pass] == pipeline
 					&& _group[end].AreLines == draw.AreLines && _group[end].Argument == draw.Argument + end - i )
 					end++;
-				AddDraw( PlanStepKind.Draw, pipeline, color, _depth, repeated < 0 ? draw.Argument : repeated + i, end - i, draw.AreLines );
+				if ( pipeline.Pipeline is not null )
+					AddDraw( PlanStepKind.Draw, pipeline, color, _depth, repeated < 0 ? draw.Argument : repeated + i, end - i, draw.AreLines );
 				i = end;
 			}
 		}
 
 		_group.Clear();
 		_groupPipelines.Clear();
+		_hasLayers = false;
 	}
 
 	private int RepeatArguments( int output )
@@ -544,16 +630,16 @@ public sealed partial class Renderer : IGpuRenderer
 		step.AreLines = areLines;
 	}
 
-	private RenderSurface GetPlaceholder( RenderSurface depth )
+	private RenderSurface GetPlaceholder( int width, int height, SampleGrid samples )
 	{
-		(int, int, SampleGrid) key = (depth.Width, depth.Height, depth.Samples);
+		(int, int, SampleGrid) key = (width, height, samples);
 		if ( !_placeholders.TryGetValue( key, out RenderSurface surface ) )
 		{
 			_placeholders[key] = surface = new RenderSurface
 			{
-				Width = depth.Width,
-				Height = depth.Height,
-				Samples = depth.Samples,
+				Width = width,
+				Height = height,
+				Samples = samples,
 				Format = ImageFormat.A8,
 				Kind = new SurfaceFormat( ImageFormat.A8, 1 ),
 			};

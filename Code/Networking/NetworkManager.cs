@@ -92,6 +92,7 @@ public sealed class NetworkManager : Component, IWirelessNetwork, Component.INet
 
 	private void EnterSession()
 	{
+		EmulatorComponent.Current?.StopEnhancements();
 		if ( Networking.IsHost )
 		{
 			State = SessionState.Hosting;

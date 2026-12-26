@@ -4,8 +4,6 @@ namespace Emulotl.Switch;
 
 public sealed class InterpreterTokens
 {
-	private static readonly string[] _pairs = ["<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "|=", "+="];
-
 	private readonly List<string> _tokens = new();
 	private int _position;
 
@@ -38,8 +36,11 @@ public sealed class InterpreterTokens
 			return end;
 		}
 
-		return end < text.Length && _pairs.Contains( text[start..(end + 1)] ) ? end + 1 : end;
+		return end < text.Length && IsPair( text[start], text[end] ) ? end + 1 : end;
 	}
+
+	private static bool IsPair( char first, char second )
+		=> second == '=' ? first is '<' or '>' or '=' or '!' or '|' or '+' : first == second && (first is '<' or '>' or '&' or '|');
 
 	public string Take() => _tokens[_position++];
 

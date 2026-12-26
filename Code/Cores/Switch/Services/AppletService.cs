@@ -54,10 +54,13 @@ public sealed class AppletStateService( SwitchConsole console ) : Service
 			case 1:
 				return console.Messages.TryReceive( out uint message ) ? Reply( call, message ) : NoMessage;
 			case 5:
+				call.Write( (byte)console.PerformanceMode );
+				return 0;
+			case 6:
+				return Reply( call, console.PerformanceMode );
 			case 8:
 				call.Write( (byte)0 );
 				return 0;
-			case 6:
 			case 62:
 				return Reply( call, 0u );
 			case 9:
@@ -79,13 +82,13 @@ public sealed class AppletStateService( SwitchConsole console ) : Service
 			case 55:
 				return Reply( call, false );
 			case 60:
-				call.Write( Display.Width );
-				call.Write( Display.Height );
+				call.Write( console.OutputWidth );
+				call.Write( console.OutputHeight );
 				return 0;
 			case 61:
 				return Give( call, _resolutionChanged );
 			case 91:
-				return Reply( call, console.PerformanceConfigurations[0] );
+				return Reply( call, console.PerformanceConfigurations[console.PerformanceMode] );
 			case 300:
 				call.Write( GlobalPlatform );
 				return 0;

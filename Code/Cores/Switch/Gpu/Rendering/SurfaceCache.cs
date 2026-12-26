@@ -37,6 +37,7 @@ public sealed class SurfaceCache
 			Kind = kind,
 			Format = kind.Host,
 			Size = size,
+			IsWritable = kind.IsImage,
 		};
 		plan.Create( created, created.CreateHost );
 		surfaces.Add( created );
@@ -219,6 +220,8 @@ public sealed class SurfaceCache
 			Count--;
 			if ( surface.Snapshot is not null )
 				plan.Retired.Add( surface.Snapshot );
+			if ( surface.Words is not null )
+				plan.Retired.Add( surface.Words );
 		}
 	}
 }

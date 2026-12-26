@@ -256,7 +256,7 @@ public sealed partial class ShaderTranslator
 		}
 
 		bool isKnown = EmitFloat() || EmitInteger() || EmitLogic() || EmitConversion() || EmitHalf() || EmitInterface()
-			|| EmitMemory() || EmitTexture() || EmitLane() || EmitVideo() || EmitGeometry();
+			|| EmitMemory() || EmitTexture() || EmitImage() || EmitLane() || EmitVideo() || EmitGeometry();
 		if ( !isKnown )
 			Miss( _instruction.Operation == ShaderOperation.None ? $"0x{_instruction.Bits:X16}" : _instruction.Operation.ToString() );
 	}

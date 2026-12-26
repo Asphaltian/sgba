@@ -60,6 +60,12 @@ PauseMenu
 		transition: opacity 0.15s ease-out;
 
 		&.dimmed { opacity: 0.3; }
+
+		&.hidden
+		{
+			opacity: 0;
+			pointer-events: none;
+		}
 	}
 
 	.pause-menu
@@ -205,5 +211,7 @@ PauseMenu
 		align-items: center;
 		gap: 40px;
 		z-index: 30;
+
+		&.on-page { filter: brightness( 0 ); }
 	}
 }

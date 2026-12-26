@@ -135,9 +135,9 @@ public sealed partial class Kernel
 			case 0x29:
 				return GetInfo( thread, x );
 			case 0x2C:
-				return CheckRange( x[0], x[1], out error ) ? Space.MapPhysical( x[0], x[1] ) : error;
+				return CheckPhysicalRange( x[0], x[1], out error ) ? Space.MapPhysical( x[0], x[1] ) : error;
 			case 0x2D:
-				return CheckRange( x[0], x[1], out error ) ? Space.UnmapPhysical( x[0], x[1] ) : error;
+				return CheckPhysicalRange( x[0], x[1], out error ) ? Space.UnmapPhysical( x[0], x[1] ) : error;
 			case 0x32:
 				return SetActivity( thread, (uint)x[0], (uint)x[1] );
 			case 0x33:
@@ -183,6 +183,13 @@ public sealed partial class Kernel
 			error = KernelResult.InvalidSize;
 		else
 			error = KernelResult.Success;
+		return error == KernelResult.Success;
+	}
+
+	private bool CheckPhysicalRange( ulong address, ulong size, out uint error )
+	{
+		if ( CheckRange( address, size, out error ) && Space.SystemResourceSize == 0 )
+			error = KernelResult.InvalidState;
 		return error == KernelResult.Success;
 	}
 
@@ -497,18 +504,21 @@ public sealed partial class Kernel
 			0 => 0xF,
 			1 => ulong.MaxValue,
 			2 => AddressSpace.AliasStart,
-			3 => AddressSpace.AliasSize,
+			3 => Space.AliasSize,
 			4 => AddressSpace.HeapStart,
 			5 => AddressSpace.HeapSize,
-			6 or 21 => Space.TotalSize,
-			7 or 22 => Space.UsedSize,
+			6 => Space.TotalSize,
+			7 => Space.UsedSize,
 			12 => AddressSpace.Start,
 			13 => AddressSpace.End - AddressSpace.Start,
 			14 => AddressSpace.Start,
 			15 => AddressSpace.CodeEnd - AddressSpace.Start,
-			16 or 17 => 0,
+			16 => Space.SystemResourceSize,
+			17 => 0,
 			18 => ProgramId,
 			20 => _processLocal,
+			21 => Space.TotalSize - Space.SystemResourceSize,
+			22 => Space.UsedSize - Space.SystemResourceSize,
 			28 => 0,
 			23 => 1,
 			24 => (ulong)Math.Max( ThreadLimit - Threads.Count, 0 ),

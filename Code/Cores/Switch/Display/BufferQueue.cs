@@ -33,8 +33,8 @@ public sealed class BufferQueue
 	private readonly Queue<BufferSlot> _queue = new();
 	private readonly byte[] _noFence = new byte[FenceSize];
 	private BufferSlot _shown;
-	private int _width = Display.Width;
-	private int _height = Display.Height;
+	private int _width = 1;
+	private int _height = 1;
 	private int _format = 1;
 	private int _connected;
 	private long _frame;

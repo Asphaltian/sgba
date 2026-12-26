@@ -2,18 +2,6 @@ using Sandbox.Rendering;
 
 namespace Emulotl;
 
-public readonly struct DisplayOptions
-{
-	public readonly bool ReproduceClassicFeel;
-	public readonly bool SmallScreen;
-
-	public DisplayOptions( bool reproduceClassicFeel, bool smallScreen )
-	{
-		ReproduceClassicFeel = reproduceClassicFeel;
-		SmallScreen = smallScreen;
-	}
-}
-
 public interface IVideoOutput
 {
 	int Width { get; }
@@ -24,6 +12,7 @@ public interface IVideoOutput
 	bool GpuReady { get; }
 	bool IsWaiting => false;
 	bool RawPreview { get; set; }
+	bool ReproduceClassicFeel { set { } }
 
 	void InitGpu( int scale );
 	void DisposeGpu();
@@ -32,5 +21,4 @@ public interface IVideoOutput
 	void PresentExternalFrame( ReadOnlySpan<byte> pixels );
 	byte[] CaptureScreenshot();
 	void CaptureScreenshotAsync( Action<byte[]> callback );
-	void ApplyDisplayOptions( in DisplayOptions options );
 }

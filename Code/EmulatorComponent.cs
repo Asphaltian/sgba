@@ -12,6 +12,7 @@ public sealed partial class EmulatorComponent : Component
 	public GameEntry Rom { get; private set; }
 	public SystemProfile Profile { get; private set; }
 	public IEmulatorCore Core => _coreThread?.Core;
+	public RewindHistory RewindHistory => _coreThread?.Rewind;
 	public IReadOnlyList<Texture> ScreenTextures { get; private set; } = [];
 	public bool IsReady { get; private set; }
 	public SystemPrompt Prompt => IsReady ? Core?.Prompt : null;
@@ -43,6 +44,7 @@ public sealed partial class EmulatorComponent : Component
 	private long _sticks;
 	private bool _isLeaving;
 	private bool _videoFramePending;
+	private RewindPoint _pictureWanted;
 	private bool _paused;
 	private bool _isRumbling;
 	private bool _coreHalted;
@@ -54,7 +56,6 @@ public sealed partial class EmulatorComponent : Component
 	private int _starts;
 	private string _stateBasePath;
 	private System.IO.Stream _romStream;
-	private bool _appliedReproduceClassicFeel;
 	private RealTimeSince _sessionTime;
 
 	protected override void OnStart()
@@ -111,6 +112,7 @@ public sealed partial class EmulatorComponent : Component
 	private void TearDownCore()
 	{
 		_starts++;
+		StopScripts();
 		EmulatorCoreThread coreThread = _coreThread;
 		_coreThread = null;
 		coreThread?.End();
@@ -167,6 +169,8 @@ public sealed partial class EmulatorComponent : Component
 
 			IEmulatorCore core = Profile.CreateCore();
 			core.SetPlayerName( Connection.Local?.DisplayName );
+			core.SetLanguage( Game.Language.SelectedCode );
+			core.SetHandheld( GamePreferences.PlayHandheld );
 			core.SetFileName( System.IO.Path.GetFileName( Rom.Path ) );
 			core.LoadRom( rom );
 
@@ -175,6 +179,9 @@ public sealed partial class EmulatorComponent : Component
 				byte[] saveData = FileSystem.Data.ReadAllBytes( _savePath ).ToArray();
 				core.SaveData.Load( saveData );
 			}
+
+			if ( NetworkManager.Current?.IsActive != true )
+				core.Cheats?.Apply( CheatList.ReadActive( Rom ) );
 
 			await GameTask.RunInThreadAsync( core.Reset );
 			if ( start != _starts )
@@ -185,8 +192,7 @@ public sealed partial class EmulatorComponent : Component
 
 			_romStream = rom;
 			rom = null;
-			InitScreens( core, ComputeAutoScale(), CurrentDisplayOptions() );
-			_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
+			InitScreens( core, ComputeAutoScale() );
 			ScreenTextures = [.. core.Screens.Select( s => s.OutputTexture )];
 
 			StartAudioStream();
@@ -204,6 +210,8 @@ public sealed partial class EmulatorComponent : Component
 			_sessionTime = 0;
 			AchievementManager.OnSessionStarted();
 			IsReady = true;
+			if ( NetworkManager.Current?.IsActive != true )
+				ScriptList.Resume( this );
 			ApplyGameplayCursor();
 		}
 		catch ( Exception ex )
@@ -220,12 +228,12 @@ public sealed partial class EmulatorComponent : Component
 		}
 	}
 
-	private void InitScreens( IEmulatorCore core, int scale, in DisplayOptions display )
+	private void InitScreens( IEmulatorCore core, int scale )
 	{
 		foreach ( IVideoOutput screen in core.Screens )
 		{
 			screen.InitGpu( scale );
-			screen.ApplyDisplayOptions( display );
+			screen.ReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
 			ShowScreen( screen );
 		}
 	}
@@ -285,7 +293,7 @@ public sealed partial class EmulatorComponent : Component
 
 		_audioStream = new SoundStream( sampleRate, channels );
 		_audioStream.WriteData( new short[samplesPerFrame * channels * AudioPrefillFrames] );
-		_soundHandle = _audioStream.Play( volume: _paused ? 0f : 1.0f );
+		_soundHandle = _audioStream.Play( volume: SoundVolume );
 		_soundHandle.SpacialBlend = 0f;
 		_soundHandle.OcclusionEnabled = false;
 		_soundHandle.DistanceAttenuation = false;
@@ -354,7 +362,7 @@ public sealed partial class EmulatorComponent : Component
 		Mouse.Visibility = _cursorGamepadMode ? MouseVisibility.Hidden : MouseVisibility.Visible;
 	}
 
-	private DisplayOptions CurrentDisplayOptions() => new( GamePreferences.ReproduceClassicFeel, GamePreferences.DisplayWithSmallScreen );
+	private float SoundVolume => _paused ? 0f : GamePreferences.GameVolume / (float)GamePreferences.MaxVolume;
 
 	protected override void OnUpdate()
 	{
@@ -372,7 +380,6 @@ public sealed partial class EmulatorComponent : Component
 				return;
 			}
 
-			ApplyClientDisplaySettings();
 			PollInput();
 			TickLinkedClient();
 			RestoreAudioStreamIfNeeded();
@@ -381,7 +388,6 @@ public sealed partial class EmulatorComponent : Component
 
 		if ( _spectating )
 		{
-			ApplyClientDisplaySettings();
 			RestoreAudioStreamIfNeeded();
 			return;
 		}
@@ -389,8 +395,6 @@ public sealed partial class EmulatorComponent : Component
 		if ( IsLinkedHost )
 		{
 			RescaleGpuIfNeeded();
-			if ( _appliedReproduceClassicFeel != GamePreferences.ReproduceClassicFeel )
-				ApplyDisplaySettings();
 			PollInput();
 			TickLinkedHost();
 			RestoreAudioStreamIfNeeded();
@@ -402,8 +406,9 @@ public sealed partial class EmulatorComponent : Component
 
 		if ( _coreThread.HasCrashed )
 		{
+			Exception failure = _coreThread.Failure.GetBaseException();
 			TearDownCore();
-			Fail( "#error.crashed" );
+			Fail( (failure as RomException)?.Text ?? "#error.crashed" );
 			return;
 		}
 
@@ -416,9 +421,6 @@ public sealed partial class EmulatorComponent : Component
 		ReconcileCorePause();
 		RescaleGpuIfNeeded();
 
-		if ( _appliedReproduceClassicFeel != GamePreferences.ReproduceClassicFeel )
-			ApplyDisplaySettings();
-
 		PollInput();
 		_coreThread.SetMotion( _motionSource.Sample() );
 		UpdateRumble( _coreThread.Core.Rumble );
@@ -427,6 +429,9 @@ public sealed partial class EmulatorComponent : Component
 
 	private void UpdateRumble( Vector2 level )
 	{
+		if ( !GamePreferences.Vibration )
+			level = default;
+
 		bool wasRumbling = _isRumbling;
 		_isRumbling = !_paused && Math.Max( level.x, level.y ) > RumbleThreshold;
 		if ( _isRumbling )
@@ -495,7 +500,7 @@ public sealed partial class EmulatorComponent : Component
 
 	private ushort ReadInputKeysActive()
 	{
-		return (ushort)Interlocked.CompareExchange( ref _inputKeys, 0, 0 );
+		return (ushort)(Interlocked.CompareExchange( ref _inputKeys, 0, 0 ) | Interlocked.CompareExchange( ref _scriptKeys, 0, 0 ));
 	}
 
 	private long ReadSticks()
@@ -567,8 +572,7 @@ public sealed partial class EmulatorComponent : Component
 
 			foreach ( IVideoOutput screen in core.Screens )
 				HideScreen( screen );
-			InitScreens( core, desiredScale, CurrentDisplayOptions() );
-			_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
+			InitScreens( core, desiredScale );
 			ScreenTextures = [.. core.Screens.Select( s => s.OutputTexture )];
 
 			_videoFramePending = true;
@@ -649,6 +653,8 @@ public sealed partial class EmulatorComponent : Component
 		if ( frame.SaveData != null )
 			FileSystem.Data.Save( _savePath, frame.SaveData );
 
+		RunScripts( coreThread.Core );
+		_pictureWanted = frame.RewindPoint ?? _pictureWanted;
 		foreach ( IVideoOutput screen in coreThread.Core.Screens )
 			screen.TakeFrame();
 		_videoFramePending = true;
@@ -672,7 +678,16 @@ public sealed partial class EmulatorComponent : Component
 		{
 			_videoFramePending = false;
 			_spectatorCapturePending = true;
+			TakeRewindPicture( core );
 		}
+	}
+
+	private void TakeRewindPicture( IEmulatorCore core )
+	{
+		RewindPoint point = _pictureWanted;
+		_pictureWanted = null;
+		if ( point != null )
+			core.Screens[0].CaptureScreenshotAsync( pixels => point.Picture = pixels );
 	}
 
 	private void PollInput()
@@ -767,7 +782,7 @@ public sealed partial class EmulatorComponent : Component
 			_inputCooldown = 2;
 
 		if ( _soundHandle is { IsValid: true } )
-			_soundHandle.Volume = paused ? 0 : 1.0f;
+			_soundHandle.Volume = SoundVolume;
 
 		ReconcileCorePause();
 	}
@@ -843,33 +858,43 @@ public sealed partial class EmulatorComponent : Component
 		} );
 	}
 
+	public void LoadSharedPoint( byte[] data ) => RunOnCoreThread( core =>
+	{
+		byte[] before = core.SaveState( null );
+		try
+		{
+			core.LoadState( data );
+		}
+		catch
+		{
+			core.LoadState( before );
+			throw;
+		}
+	} );
+
+	public void Rewind( int age )
+	{
+		RewindHistory history = RewindHistory;
+		RunOnCoreThread( core => core.LoadState( history.TakeBack( age ) ) );
+	}
+
+	public void ApplyCheats( IReadOnlyList<string> codes ) => RunOnCoreThread( core => core.Cheats?.Apply( codes ) );
+
+	public void StopEnhancements()
+	{
+		ApplyCheats( [] );
+		StopScripts();
+	}
+
+	public void KeepPicture()
+	{
+		if ( LocalCore is { Screens.Count: > 0 } core )
+			Thumbnails.KeepSnap( Rom, core.Screens[0] );
+	}
+
 	public void ResetEmulator()
 	{
 		_coreThread?.Reset();
-	}
-
-	public void ApplyDisplaySettings()
-	{
-		bool reproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
-		IEmulatorCore core = LocalCore;
-		if ( core != null && core.Screens.Count > 0 )
-		{
-			EnterLocalCore( core );
-			try
-			{
-				if ( LocalCore != core || core.Screens.Count == 0 )
-					return;
-
-				DisplayOptions display = CurrentDisplayOptions();
-				foreach ( IVideoOutput screen in core.Screens )
-					screen.ApplyDisplayOptions( display );
-			}
-			finally
-			{
-				ExitLocalCore();
-			}
-		}
-		_appliedReproduceClassicFeel = reproduceClassicFeel;
 	}
 
 	protected override void OnDestroy()

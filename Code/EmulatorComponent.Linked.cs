@@ -38,12 +38,11 @@ public sealed partial class EmulatorComponent
 		if ( core == null )
 		{
 			core = CreateLinkedCore( slot: 0, NetworkManager.Current?.LocalPlayer?.DisplayName, ReadSave() );
-			InitScreens( core, ComputeAutoScale(), CurrentDisplayOptions() );
+			InitScreens( core, ComputeAutoScale() );
 		}
 
 		session.Attach( new LinkedConsole( core, slot: 0 ) );
 		ScreenTextures = [.. core.Screens.Select( screen => screen.OutputTexture )];
-		_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
 		StartAudioStream();
 
 		ResetVideoClock();
@@ -96,9 +95,12 @@ public sealed partial class EmulatorComponent
 	{
 		_presenters = Profile.CreatePresenter();
 		_clientScreens = new ScreenDecoder( Profile.Screens );
-		ApplyPresenterDisplaySettings();
 		foreach ( IVideoOutput screen in _presenters )
+		{
+			screen.ReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
 			ShowScreen( screen );
+		}
+
 		ScreenTextures = [.. _presenters.Select( screen => screen.OutputTexture )];
 		StartAudioStream();
 	}
@@ -112,20 +114,6 @@ public sealed partial class EmulatorComponent
 		_clientState = null;
 		_clientMicrophone = null;
 		ScreenTextures = [];
-	}
-
-	private void ApplyPresenterDisplaySettings()
-	{
-		DisplayOptions display = CurrentDisplayOptions();
-		foreach ( IVideoOutput screen in _presenters )
-			screen.ApplyDisplayOptions( display );
-		_appliedReproduceClassicFeel = GamePreferences.ReproduceClassicFeel;
-	}
-
-	private void ApplyClientDisplaySettings()
-	{
-		if ( _appliedReproduceClassicFeel != GamePreferences.ReproduceClassicFeel )
-			ApplyPresenterDisplaySettings();
 	}
 
 	public void ResumeSoloAfterHostLost()
@@ -247,9 +235,12 @@ public sealed partial class EmulatorComponent
 		NetworkManager net = NetworkManager.Current;
 		string name = net.Players.FirstOrDefault( player => player.Slot == slot )?.DisplayName;
 		IEmulatorCore core = CreateLinkedCore( slot, name, packet.SaveData );
-		InitScreens( core, scale: 1, default );
+		InitScreens( core, scale: 1 );
 		foreach ( IVideoOutput screen in core.Screens )
+		{
 			screen.RawPreview = true;
+			screen.ReproduceClassicFeel = false;
+		}
 
 		_linkSession.Attach( new LinkedConsole( core, slot )
 		{

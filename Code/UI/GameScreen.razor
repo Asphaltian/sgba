@@ -7,7 +7,7 @@
 <root class="@(GamePreferences.DisplayWithSmallScreen ? "small-screen" : "")">
 	@if ( Screens.Count > 0 )
 	{
-		<div class="@(IsTouchable ? "screen-stack touchable" : "screen-stack")" @ref=ScreenStack
+		<div class="@StackClass" @ref=ScreenStack
 			onmousedown=@OnTouchDown onmousemove=@OnTouchMove onmouseup=@OnTouchUp onmouseout=@OnTouchUp>
 			@foreach ( Texture screen in Screens )
 			{
@@ -19,13 +19,15 @@
 		<ControllerHint Action=@PlayerVoice.PushToTalkAction Label="#prompt.microphone" />
 	</div>
 	<div class="menu-hint @(ShowMenuHint ? "visible" : "")">
-		<ButtonGlyph Action=@PauseMenu.MenuButton />
-		<ButtonGlyph Action="UI_Start" />
-		<div class="menu-label">#prompt.menu</div>
+		@foreach ( string button in MenuButtons )
+		{
+			<ButtonGlyph Action=@button />
+		}
+		<div class="hint-label">#prompt.menu</div>
 	</div>
 	<div class="wait-hint @(ShowWaitHint ? "visible" : "")">
 		<WaitSpinner />
-		<div class="wait-label">#prompt.wait</div>
+		<div class="hint-label">#prompt.wait</div>
 	</div>
 </root>
 
@@ -35,7 +37,21 @@
 	private static IReadOnlyList<Texture> Screens => Emulator?.ScreenTextures ?? [];
 	private static bool IsTouchable => Emulator?.HasTouchscreen == true && Screens.Count > 0;
 
+	private static string StackClass => "screen-stack"
+		+ (IsTouchable ? " touchable" : "")
+		+ (Screens.Count > 1 ? LayoutClass : "");
+
+	private static string LayoutClass => GamePreferences.ScreenLayout switch
+	{
+		ScreenLayout.SideBySide => " side-by-side",
+		ScreenLayout.LargeUpper => " side-by-side large-upper",
+		ScreenLayout.LargeTouch => " side-by-side large-touch",
+		_ => ""
+	};
+
 	private static bool IsSmooth => Emulator?.Profile?.HasSmoothScaling == true;
+
+	private static string[] MenuButtons => Emulator?.Profile?.MenuButtons ?? [];
 
 	private const float MicrophoneHintSeconds = 6f;
 	private const float MenuHintSeconds = 6f;
@@ -94,8 +110,7 @@
 			return;
 
 		Texture screen = Screens[^1];
-		Rect stack = ScreenStack.Box.Rect;
-		var slot = new Rect( stack.Left, stack.Bottom - stack.Height / Screens.Count, stack.Width, stack.Height / Screens.Count );
+		Rect slot = ScreenStack.GetChild( Screens.Count - 1 ).Box.Rect;
 		float scale = MathF.Min( slot.Width / screen.Width, slot.Height / screen.Height );
 		Vector2 size = new Vector2( screen.Width, screen.Height ) * scale;
 		Vector2 position = (Mouse.Position - (slot.Center - size * 0.5f)) / size;
@@ -107,12 +122,13 @@
 	protected override int BuildHash()
 	{
 		var hash = new HashCode();
-		hash.Add( IsTouchable );
+		hash.Add( StackClass );
 		hash.Add( IsSmooth );
 		hash.Add( GamePreferences.DisplayWithSmallScreen );
 		hash.Add( ShowMicrophoneHint );
 		hash.Add( ShowWaitHint );
 		hash.Add( ShowMenuHint );
+		hash.Add( MenuButtons );
 		for ( int i = 0; i < Screens.Count; i++ )
 			hash.Add( Screens[i] );
 		return hash.ToHashCode();

@@ -7,8 +7,11 @@ public sealed partial class NDS
 	private const int MaxNicknameLength = 10;
 	private const string DefaultNickname = "Emulotl";
 	private const uint UserDataAddr = 0x1FE00;
+	private const int English = 1;
+	private const int MaxBacklight = 3 << 4;
 
 	private string _nickname = DefaultNickname;
+	private int _language = English;
 	private int _consoleId;
 
 	public int ConsoleId
@@ -103,6 +106,16 @@ public sealed partial class NDS
 		_nickname = nickname.Length > 0 ? nickname : DefaultNickname;
 	}
 
+	public void SetLanguage( string language ) => _language = language switch
+	{
+		"ja" => 0,
+		"fr" => 2,
+		"de" => 3,
+		"it" => 4,
+		"es" or "es-419" => 5,
+		_ => English
+	};
+
 	private void BuildUserData()
 	{
 		Array.Clear( _userData );
@@ -116,7 +129,7 @@ public sealed partial class NDS
 			Write16( _userData, (uint)(0x06 + i * 2), nick[i] );
 		Write16( _userData, 0x1A, (ushort)nick.Length );
 
-		Write16( _userData, 0x64, 0x0031 );
+		Write16( _userData, 0x64, (ushort)(MaxBacklight | _language) );
 
 		Write16( _userData, 0x58, 0 );
 		Write16( _userData, 0x5A, 0 );

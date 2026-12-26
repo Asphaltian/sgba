@@ -11,8 +11,10 @@ public sealed class SwitchInput
 	private const int PadOffset = 0x9A00;
 	private const int PadSize = 0x5000;
 	private const int PadCount = 10;
-	private const int HandheldIndex = 8;
+	private const int HandheldPad = 8;
+	private const int ProStates = 40;
 	private const int HandheldStates = 888;
+	private const int PairStates = 1736;
 	private const int SystemStates = 5128;
 	private const int StateSize = 40;
 	private const int MotionStates = 5976;
@@ -22,19 +24,29 @@ public sealed class SwitchInput
 	private const int FirstTouch = 16;
 	private const int StickRange = 0x7FFF;
 	private const float StickThreshold = 0.5f;
+	private const uint ProController = 1;
 	private const uint Handheld = 2;
+	private const uint JoyConPair = 4;
+	private const uint ProDevice = 1;
+	private const uint HandheldDevices = 0xC;
+	private const uint PairDevices = 0x30;
+	private const uint ProFooter = 12;
+	private const uint PairFooter = 5;
+	private const uint HandheldFooter = 4;
 	private const uint IsConnected = 1;
 	private const uint IsWired = 2;
+	private const uint ArePairSidesConnected = 0x14;
 	private const uint TouchDiameter = 10;
 	private const float MainShare = 0.85f;
 	private const float OtherShare = 0.15f;
 
 	[SkipHotload]
-	private static int[] _padStates = [40, 1736, 2584, 3432, 4280];
+	private static int[] _stateLists = [ProStates, HandheldStates, PairStates, 2584, 3432, 4280, SystemStates];
 
 	private readonly Kernel _kernel;
 	private uint _supportedStyles = 0x1F;
 	private long _touchSample;
+	private int _pad;
 	private bool _isPadActive;
 	private bool _isTouchActive;
 	private readonly VibrationValue[] _vibrations = [VibrationValue.Still, VibrationValue.Still];
@@ -47,6 +59,7 @@ public sealed class SwitchInput
 	public StickState Left { get; set; }
 	public StickState Right { get; set; }
 	public bool IsTouched { get; set; }
+	public bool IsHandheld { get; set; }
 	public int TouchX { get; set; }
 	public int TouchY { get; set; }
 	public bool IsVibrationPermitted { get; set; } = true;
@@ -67,10 +80,8 @@ public sealed class SwitchInput
 		_kernel = kernel;
 		Shared = new SharedMemory( kernel.Space, SharedSize );
 		StyleChanged = new KernelEvent( kernel );
-		foreach ( int offset in _padStates )
+		foreach ( int offset in _stateLists )
 			PreparePads( offset );
-		PreparePads( HandheldStates );
-		PreparePads( SystemStates );
 		for ( int i = 0; i < 6; i++ )
 			PreparePads( MotionStates + i * MotionStride );
 		foreach ( int offset in (ReadOnlySpan<int>)[0, TouchOffset, 0x3400, 0x3800, 0x4C00, 0x4E00, 0x5000, 0x3BA00] )
@@ -79,7 +90,7 @@ public sealed class SwitchInput
 
 	private Span<byte> Memory => _kernel.Memory.GetPages( Shared.Offset, SharedSize );
 
-	private Span<byte> HandheldPad => Memory.Slice( PadOffset + HandheldIndex * PadSize, PadSize );
+	private Span<byte> Pad => Memory.Slice( PadOffset + _pad * PadSize, PadSize );
 
 	public VibrationValue GetVibration( uint device ) => _vibrations[GetSide( device )];
 
@@ -107,11 +118,13 @@ public sealed class SwitchInput
 
 	private void Connect()
 	{
-		Span<byte> pad = HandheldPad;
-		uint style = _isPadActive ? Handheld & _supportedStyles : 0;
-		if ( BinaryPrimitives.ReadUInt32LittleEndian( pad ) == style )
+		uint style = _isPadActive ? GetStyle() : 0;
+		if ( BinaryPrimitives.ReadUInt32LittleEndian( Pad ) == style )
 			return;
 
+		Write( Pad, 0, 0 );
+		_pad = style == Handheld ? HandheldPad : 0;
+		Span<byte> pad = Pad;
 		Write( pad, 0, style );
 		Write( pad, 4, 0 );
 		Write( pad, 8, 0 );
@@ -122,19 +135,30 @@ public sealed class SwitchInput
 		Write( pad, 28, 0xFF1E1E00 );
 		Write( pad, 32, 0xFF283CFF );
 		Write( pad, 36, 0xFF0A0A1E );
-		Write( pad, 16776, 4 | 8 );
-		WriteLong( pad, 16784, 7 << 3 | 1 << 11 | 1 << 13 | 1 << 14 | 1 << 15 );
+		Write( pad, 16776, style switch { JoyConPair => PairDevices, Handheld => HandheldDevices, _ => ProDevice } );
+		WriteLong( pad, 16784, 7 << 3 | 1 << 11 | 1 << 13 | 1 << 14 );
 		Write( pad, 16796, 4 );
 		Write( pad, 16800, 4 );
 		Write( pad, 16804, 4 );
+		Write( pad, 16812, style switch { JoyConPair => PairFooter, Handheld => HandheldFooter, _ => ProFooter } );
 		StyleChanged.Signal();
+	}
+
+	private uint GetStyle()
+	{
+		if ( (_supportedStyles & ProController) != 0 )
+			return ProController;
+
+		return (_supportedStyles & JoyConPair) == 0 && IsHandheld ? _supportedStyles & Handheld : _supportedStyles & JoyConPair;
 	}
 
 	public void Update()
 	{
-		Span<byte> pad = HandheldPad;
-		if ( BinaryPrimitives.ReadUInt32LittleEndian( pad ) != 0 )
+		Span<byte> pad = Pad;
+		uint style = BinaryPrimitives.ReadUInt32LittleEndian( pad );
+		if ( style != 0 )
 		{
+			bool isPair = style == JoyConPair;
 			Span<byte> state = stackalloc byte[StateSize];
 			state.Clear();
 			WriteLong( state, 8, Buttons | Directions( Left, 16 ) | Directions( Right, 20 ) );
@@ -142,17 +166,18 @@ public sealed class SwitchInput
 			Write( state, 20, (uint)(int)(Left.Y * StickRange) );
 			Write( state, 24, (uint)(int)(Right.X * StickRange) );
 			Write( state, 28, (uint)(int)(Right.Y * StickRange) );
-			Write( state, 32, IsConnected | IsWired );
-			Append( pad[HandheldStates..], state );
+			Write( state, 32, IsConnected | (isPair ? ArePairSidesConnected : IsWired) );
+			int states = style switch { JoyConPair => PairStates, Handheld => HandheldStates, _ => ProStates };
+			Append( pad[states..], state );
 			Append( pad[SystemStates..], state );
-			UpdateMotion( pad );
+			UpdateMotion( pad, style );
 		}
 
 		if ( _isTouchActive )
 			UpdateTouch();
 	}
 
-	private void UpdateMotion( Span<byte> pad )
+	private void UpdateMotion( Span<byte> pad, uint style )
 	{
 		Span<byte> state = stackalloc byte[MotionSize];
 		state.Clear();
@@ -164,7 +189,19 @@ public sealed class SwitchInput
 		Write( state, 64, y );
 		Write( state, 76, z );
 		Write( state, 88, IsConnected );
-		Append( pad[(MotionStates + MotionStride)..], state );
+		switch ( style )
+		{
+			case JoyConPair:
+				Append( pad[(MotionStates + 2 * MotionStride)..], state );
+				Append( pad[(MotionStates + 3 * MotionStride)..], state );
+				break;
+			case Handheld:
+				Append( pad[(MotionStates + MotionStride)..], state );
+				break;
+			default:
+				Append( pad[MotionStates..], state );
+				break;
+		}
 	}
 
 	private void UpdateTouch()

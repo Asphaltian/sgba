@@ -51,6 +51,7 @@ public sealed class PipelineState : IEquatable<PipelineState>
 	public TranslatedShader Geometry { get; private set; }
 	public TranslatedShader Pixel { get; private set; }
 	public TranslatedShader LastBeforePixel => Geometry ?? Vertex;
+	public bool IsLayered => LastBeforePixel.WritesLayer || Pixel is { ReadsLayer: true };
 
 	public PipelineState() => _words = new uint[WordCount];
 

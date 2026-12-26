@@ -9,7 +9,7 @@
 <root class="@(IsVisible ? "visible" : "")">
 	<div class="pause-shade" />
 
-	<div class="@(_dialog == Dialog.None ? "pause-content" : "pause-content dimmed")">
+	<div class="@ContentClass">
 		<div class="@(_inSlots ? "pause-menu in-slots" : "pause-menu")">
 			@for ( int i = 0; i < _items.Length; i++ )
 			{
@@ -49,12 +49,22 @@
 		}
 	</div>
 
+	<RewindView @ref=Rewind Chosen=@ActivateRewind />
+	<SharedPage @ref=Shared Topic="shared" Chosen=@LoadShared />
+	<TogglePage @ref=Cheats Topic="cheats" Load=@LoadCheats />
+	<TogglePage @ref=Scripts Topic="scripts" Load=@LoadScripts />
+
 	<div class="@(_dialog == Dialog.None ? "dialog-root" : "dialog-root visible")">
-		<div class="@(_lastDialog == Dialog.Overwrite ? "dialog" : "dialog hidden")">
-			<div class="dialog-message">#pause.confirm.message</div>
+		@if ( Page != null )
+		{
+			<div class="dialog-shade" />
+		}
+
+		<div class="@(_lastDialog == Dialog.Question ? "dialog" : "dialog hidden")">
+			<div class="dialog-message">@_question</div>
 			<div class="dialog-actions">
-				<DialogAction Label="#pause.confirm.no" Focused=@(!_overwrite) Hovered=@(() => HoverOverwrite( false )) Clicked=@(() => AnswerOverwrite( false )) />
-				<DialogAction Label="#pause.confirm.yes" Focused=@_overwrite Hovered=@(() => HoverOverwrite( true )) Clicked=@(() => AnswerOverwrite( true )) />
+				<DialogAction Label="#pause.confirm.no" Focused=@(!_agrees) Hovered=@(() => HoverAnswer( false )) Clicked=@(() => Answer( false )) />
+				<DialogAction Label="#pause.confirm.yes" Focused=@_agrees Hovered=@(() => HoverAnswer( true )) Clicked=@(() => Answer( true )) />
 			</div>
 		</div>
 
@@ -65,7 +75,11 @@
 
 	@if ( _dialog != Dialog.Saving )
 	{
-		<div class="pause-hints">
+		<div class="@(Page != null && _dialog == Dialog.None ? "pause-hints on-page" : "pause-hints")">
+			@if ( CanShare )
+			{
+				<ControllerHint Action="UI_Details" Label="#prompt.share" />
+			}
 			<ControllerHint Action="UI_Back" Label="#prompt.back" />
 			@if ( CanAccept )
 			{
@@ -80,16 +94,19 @@
 	private const string ItemContinue = "#pause.continue";
 	private const string ItemLoad = "#pause.load";
 	private const string ItemCreate = "#pause.create";
+	private const string ItemShared = "#pause.shared";
+	private const string ItemRewind = "#pause.rewind";
+	private const string ItemCheats = "#pause.cheats";
+	private const string ItemScripts = "#pause.scripts";
 	private const string ItemControls = "#pause.controls";
 	private const string ItemReset = "#pause.reset";
 	private const string ItemHome = "#pause.home";
 	private const int SavingMilliseconds = 500;
-	private const float RepeatSeconds = 0.4f;
 
 	private enum Dialog
 	{
 		None,
-		Overwrite,
+		Question,
 		Saving
 	}
 
@@ -100,28 +117,41 @@
 		public bool Occupied;
 	}
 
-	public const string MenuButton = "UI_Details";
-
 	public static PauseMenu Current { get; private set; }
 
 	public bool IsVisible { get; private set; }
+
+	private RewindView Rewind { get; set; }
+	private SharedPage Shared { get; set; }
+	private TogglePage Cheats { get; set; }
+	private TogglePage Scripts { get; set; }
 
 	private readonly FocusInput _input = new();
 	private string[] _items = [];
 	private Slot[] _slots = [];
 	private int _slotVersion;
-	private RealTimeSince _sinceStart = float.MaxValue;
 	private int _selectedIndex;
 	private int _selectedSlot;
 	private bool _inSlots;
-	private bool _overwrite;
+	private bool _agrees;
+	private string _question;
+	private Action _confirmed;
 	private Dialog _dialog;
 	private Dialog _lastDialog;
 
 	private static EmulatorComponent Emulator => EmulatorComponent.Current;
 	private string SelectedItem => _selectedIndex < _items.Length ? _items[_selectedIndex] : null;
+	private bool InRewind => Rewind is { IsOpen: true };
+	private ListPage Page => FindOpen( Shared ) ?? FindOpen( Cheats ) ?? FindOpen( Scripts );
 	private bool HasSlots => SelectedItem is ItemLoad or ItemCreate;
-	private bool CanAccept => !_inSlots || _dialog != Dialog.None || CanUseSlot( _selectedSlot );
+	private bool CanShare => _inSlots && _dialog == Dialog.None && _slots[_selectedSlot].Occupied;
+	private bool CanAccept => Page?.HasItems ?? (!_inSlots || _dialog != Dialog.None || CanUseSlot( _selectedSlot ));
+
+	private string ContentClass => "pause-content"
+		+ (_dialog == Dialog.None ? "" : " dimmed")
+		+ (InRewind ? " hidden" : "");
+
+	private static ListPage FindOpen( ListPage page ) => page is { IsOpen: true } ? page : null;
 
 	private bool CanUseSlot( int index ) => SelectedItem == ItemCreate || _slots[index].Occupied;
 
@@ -133,6 +163,7 @@
 	{
 		base.OnEnabled();
 		Current = this;
+		GamePreferences.ApplyMenuVolume();
 	}
 
 	protected override void OnDestroy()
@@ -149,10 +180,17 @@
 		if ( NetworkManager.Current?.IsActive == true )
 			return [ItemContinue, ItemControls, ItemHome];
 
-		if ( Emulator.Profile.StateSlotCount == 0 )
-			return [ItemContinue, ItemControls, ItemReset, ItemHome];
-
-		return [ItemContinue, ItemLoad, ItemCreate, ItemControls, ItemReset, ItemHome];
+		List<string> items = [ItemContinue];
+		if ( Emulator.RewindHistory is { Count: > 0 } )
+			items.Add( ItemRewind );
+		if ( Emulator.Profile.StateSlotCount > 0 )
+			items.AddRange( [ItemLoad, ItemCreate, ItemShared] );
+		if ( Emulator.Core.Cheats != null )
+			items.Add( ItemCheats );
+		if ( Emulator.Core.Memory != null && ScriptList.HasAny )
+			items.Add( ItemScripts );
+		items.AddRange( [ItemControls, ItemReset, ItemHome] );
+		return [.. items];
 	}
 
 	protected override void OnUpdate()
@@ -165,10 +203,15 @@
 			Input.EscapePressed = false;
 			if ( IsVisible )
 			{
-				if ( _dialog == Dialog.None )
+				if ( _dialog != Dialog.None )
+					return;
+
+				if ( Page != null )
+					ClosePage();
+				else
 					CloseMenu();
 			}
-			else if ( IsStartTap() )
+			else if ( Input.UsingController )
 			{
 				Emulator.TapStart();
 			}
@@ -177,6 +220,12 @@
 				Pause();
 			}
 
+			return;
+		}
+
+		if ( !IsVisible && AreMenuButtonsPressed() )
+		{
+			Pause();
 			return;
 		}
 
@@ -189,19 +238,29 @@
 		if ( accept || back )
 			FocusInput.SetGamepad();
 
-		if ( _dialog == Dialog.Overwrite )
-			UpdateOverwrite( nav, accept, back );
+		if ( _dialog == Dialog.Question )
+			UpdateQuestion( nav, accept, back );
+		else if ( InRewind )
+			UpdateRewind( nav, accept, back );
+		else if ( Page != null )
+			UpdatePage( nav, accept, back );
 		else if ( _inSlots )
 			UpdateSlots( nav, accept, back );
 		else
 			UpdateItems( nav, accept, back );
 	}
 
-	private bool IsStartTap()
+	private static bool AreMenuButtonsPressed()
 	{
-		bool isRepeated = _sinceStart < RepeatSeconds;
-		_sinceStart = 0f;
-		return Input.UsingController && !isRepeated && !Input.Down( MenuButton );
+		bool isNew = false;
+		foreach ( string button in Emulator.Profile.MenuButtons )
+		{
+			if ( !Input.Down( button ) )
+				return false;
+			isNew |= Input.Pressed( button );
+		}
+
+		return isNew;
 	}
 
 	private void UpdateItems( FocusInput.NavTriggers nav, bool accept, bool back )
@@ -224,6 +283,10 @@
 		{
 			ActivateSlot();
 		}
+		else if ( CanShare && Input.Pressed( "UI_Details" ) )
+		{
+			ShareSlot();
+		}
 		else if ( back || nav.Left )
 		{
 			Sound.Play( UiSound.Back );
@@ -231,18 +294,57 @@
 		}
 	}
 
-	private void UpdateOverwrite( FocusInput.NavTriggers nav, bool accept, bool back )
+	private void UpdateRewind( FocusInput.NavTriggers nav, bool accept, bool back )
 	{
-		if ( (nav.Right && !_overwrite) || (nav.Left && _overwrite) )
+		if ( nav.Left ) Rewind.Select( -1 );
+		if ( nav.Right ) Rewind.Select( 1 );
+
+		if ( accept )
 		{
-			_overwrite = !_overwrite;
+			ActivateRewind();
+		}
+		else if ( back )
+		{
+			Sound.Play( UiSound.Back );
+			Rewind.Close();
+		}
+	}
+
+	private void UpdatePage( FocusInput.NavTriggers nav, bool accept, bool back )
+	{
+		if ( nav.Up ) Page.Select( -1 );
+		if ( nav.Down ) Page.Select( 1 );
+		if ( nav.Left ) Page.Select( -ListPage.RowsPerPage );
+		if ( nav.Right ) Page.Select( ListPage.RowsPerPage );
+
+		if ( accept )
+			Page.Activate();
+		else if ( back )
+			ClosePage();
+	}
+
+	private void ClosePage()
+	{
+		Sound.Play( UiSound.Back );
+		Page.Close();
+	}
+
+	private static async Task<IToggleList> LoadCheats() => await CheatList.LoadAsync( Emulator.Rom, Emulator.Core.Cheats );
+
+	private static Task<IToggleList> LoadScripts() => GameTask.FromResult<IToggleList>( ScriptList.Load( Emulator.Rom ) );
+
+	private void UpdateQuestion( FocusInput.NavTriggers nav, bool accept, bool back )
+	{
+		if ( (nav.Right && !_agrees) || (nav.Left && _agrees) )
+		{
+			_agrees = !_agrees;
 			Sound.Play( UiSound.Move );
 		}
 
 		if ( accept )
-			AnswerOverwrite( _overwrite );
+			Answer( _agrees );
 		else if ( back )
-			AnswerOverwrite( false );
+			Answer( false );
 	}
 
 	private void Pause()
@@ -261,6 +363,8 @@
 	private void Resume()
 	{
 		IsVisible = false;
+		Rewind.Close();
+		Page?.Close();
 		Emulator.ApplyGameplayCursor();
 		Emulator.SetPaused( false );
 	}
@@ -327,6 +431,18 @@
 			case ItemCreate:
 				_inSlots = true;
 				break;
+			case ItemShared:
+				Shared.Open();
+				break;
+			case ItemRewind:
+				Rewind.Open( Emulator.RewindHistory, Emulator.Profile.Screens[0] );
+				break;
+			case ItemCheats:
+				Cheats.Open();
+				break;
+			case ItemScripts:
+				Scripts.Open();
+				break;
 			case ItemControls:
 				Game.Overlay.ShowBinds();
 				break;
@@ -335,10 +451,18 @@
 				Resume();
 				break;
 			case ItemHome:
+				Emulator.KeepPicture();
 				NetworkManager.Current.DismissSpectators();
 				SceneFade.Leave( () => _ = NetworkManager.Current.ReturnToMenuAsync() );
 				break;
 		}
+	}
+
+	private void ActivateRewind()
+	{
+		Sound.Play( UiSound.Press );
+		Emulator.Rewind( Rewind.Age );
+		Resume();
 	}
 
 	private void ActivateSlot()
@@ -360,9 +484,7 @@
 				return;
 			}
 
-			_overwrite = true;
-			OpenDialog( Dialog.Overwrite );
-			Sound.Play( UiSound.Open );
+			Ask( "#pause.confirm.message", true, () => _ = SaveAsync() );
 		}
 		else
 		{
@@ -372,24 +494,46 @@
 		}
 	}
 
+	private void ShareSlot()
+	{
+		Sound.Play( UiSound.Press );
+		byte[] point = FileSystem.Data.ReadAllBytes( Emulator.GetStatePath( _selectedSlot + 1 ) ).ToArray();
+		_ = SharedPoints.ShareAsync( Emulator.Rom, point, _slots[_selectedSlot].Preview );
+	}
+
+	private void LoadShared( byte[] point ) => Ask( "#shared.confirm", false, () =>
+	{
+		Emulator.LoadSharedPoint( point );
+		Resume();
+	} );
+
+	private void Ask( string question, bool agrees, Action confirmed )
+	{
+		_question = question;
+		_agrees = agrees;
+		_confirmed = confirmed;
+		OpenDialog( Dialog.Question );
+		Sound.Play( UiSound.Open );
+	}
+
 	private void OpenDialog( Dialog dialog )
 	{
 		_dialog = dialog;
 		_lastDialog = dialog;
 	}
 
-	private void HoverOverwrite( bool overwrite )
+	private void HoverAnswer( bool agrees )
 	{
 		FocusInput.SetMouse();
-		_overwrite = overwrite;
+		_agrees = agrees;
 	}
 
-	private void AnswerOverwrite( bool overwrite )
+	private void Answer( bool agrees )
 	{
-		Sound.Play( overwrite ? UiSound.Press : UiSound.Close );
+		Sound.Play( agrees ? UiSound.Press : UiSound.Close );
 		_dialog = Dialog.None;
-		if ( overwrite )
-			_ = SaveAsync();
+		if ( agrees )
+			_confirmed();
 	}
 
 	private async Task SaveAsync()
@@ -442,6 +586,6 @@
 	}
 
 	protected override int BuildHash() => HashCode.Combine(
-		HashCode.Combine( IsVisible, _items, _selectedIndex, _selectedSlot, _inSlots ),
-		HashCode.Combine( _slotVersion, _dialog, _lastDialog, _overwrite ) );
+		HashCode.Combine( IsVisible, _items, _selectedIndex, _selectedSlot, _inSlots, Game.Language.SelectedCode ),
+		HashCode.Combine( _slotVersion, _dialog, _lastDialog, _agrees, InRewind, HashCode.Combine( Page, CanAccept ) ) );
 }

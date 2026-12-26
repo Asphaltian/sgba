@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 
 namespace Emulotl.Nds;
 
@@ -7,18 +8,20 @@ public sealed partial class NDS
 	public const uint StateMagic = 0x5344534E;
 	public const int StateSlotCount = 4;
 
+	private const int StateCapacity = 12 * 1024 * 1024;
 	private const int ScreenshotSize = NdsConstants.ScreenWidth * NdsConstants.ScreenHeight * 4;
 
-	public byte[] SaveState( byte[] screenshot )
-	{
-		Savestate file = new();
-		DoSavestate( file );
+	private Savestate _state;
 
-		using MemoryStream stream = new();
-		using BinaryWriter writer = new( stream );
+	public void SaveState( Stream target, byte[] screenshot )
+	{
+		_state ??= new Savestate( StateCapacity );
+		_state.Begin();
+		DoSavestate( _state );
+
+		using BinaryWriter writer = new( target, Encoding.UTF8, leaveOpen: true );
 		SuspendPoint.WriteHeader( writer, StateMagic, screenshot, ScreenshotSize );
-		writer.Write( file.Finish() );
-		return stream.ToArray();
+		writer.Write( _state.Finish() );
 	}
 
 	public void LoadState( byte[] data )

@@ -72,9 +72,8 @@ public sealed partial class Renderer
 		uint textureIndex = handle & TextureIndexMask;
 		uint samplerIndex = hasSharedIndices ? textureIndex : samplerHandle >> SamplerIndexShift;
 
+		TextureDescriptor texture = ReadTexture( registers, memory, textureIndex );
 		Span<uint> words = stackalloc uint[TextureDescriptor.Words];
-		memory.ReadWords( GetPool( registers, TexturePool ) + textureIndex * DescriptorSize, words );
-		TextureDescriptor texture = TextureDescriptor.Read( words );
 		memory.ReadWords( GetPool( registers, SamplerPool ) + samplerIndex * DescriptorSize, words );
 		SamplerDescriptor sampler = SamplerDescriptor.Read( words );
 		if ( !texture.IsNormalized && texture.Kind != 0 )
@@ -115,6 +114,35 @@ public sealed partial class Renderer
 		_plan.Words[at + 2] = WriteBorder( sampler.GetAxes( CountAxes( binding.Shape ) ), border );
 		_plan.Images.Add( new ImagePatch( at, image, isEncoded ) );
 		_plan.Samplers.Add( new SamplerPatch( at + 1, _textures.GetSampler( sampler ) ) );
+	}
+
+	private static TextureDescriptor ReadTexture( uint[] registers, GpuMemory memory, uint index )
+	{
+		Span<uint> words = stackalloc uint[TextureDescriptor.Words];
+		memory.ReadWords( GetPool( registers, TexturePool ) + index * DescriptorSize, words );
+		return TextureDescriptor.Read( words );
+	}
+
+	private RenderSurface GetImage( Engine3D engine, in TextureBinding binding )
+	{
+		uint[] registers = engine.Registers;
+		uint handle = ReadHandle( engine.Memory, binding.Texture, GetUniforms( engine, PixelStageIndex ), (int)registers[TextureBufferIndex] );
+		TextureDescriptor texture = ReadTexture( registers, engine.Memory, handle & TextureIndexMask );
+		if ( !texture.IsWord || !texture.IsBlockLinear || texture.BaseLevel != 0 )
+		{
+			Report( $"Images of format 0x{texture.Format:X} are not supported" );
+			return null;
+		}
+
+		SurfaceFormat kind = SurfaceFormat.Image;
+		BlockLayout blocks = new( texture.Width * kind.TexelSize, texture.Height, texture.BlockHeightBits, texture.BlockDepthBits );
+		RenderSurface surface = _surfaces.Get( _plan, engine.Memory, texture.Address, texture.Width, texture.Height, SampleGrid.Single, kind, (ulong)blocks.SliceExtent );
+		if ( surface is not { Words: null } )
+			return surface;
+
+		surface.Words = new RenderSurface { Width = surface.Width, Height = surface.Height, Format = ImageFormat.R32_UINT, Kind = kind, IsWritable = true };
+		_plan.Create( surface.Words, surface.Words.CreateHost );
+		return surface;
 	}
 
 	private static float Decode( float value ) => value <= 0.04045f ? value / 12.92f : MathF.Pow( (value + 0.055f) / 1.055f, 2.4f );
@@ -160,7 +188,7 @@ public sealed partial class Renderer
 				Height = surface.Height,
 				Format = isExpanded && surface.Kind.IsDepth ? ImageFormat.R32F : surface.Format,
 				Kind = isExpanded && surface.Kind.IsDepth ? new SurfaceFormat( ImageFormat.R32F, surface.Kind.TexelSize ) : surface.Kind,
-				IsSnapshot = true,
+				IsWritable = true,
 			};
 			_plan.Create( surface.Snapshot, surface.Snapshot.CreateHost );
 		}
@@ -220,12 +248,13 @@ public sealed partial class Renderer
 		GpuMemory memory = engine.Memory;
 		Prepare();
 		uint channels = value >> 2 & AllChannels;
+		int layer = (int)(value >> 10 & 0x3FF);
 		RenderSurface color = null;
-		if ( channels != 0 && StateReader.TryGetColor( engine, (int)(value >> 6 & 7), out SurfaceBinding binding ) )
+		if ( channels != 0 && StateReader.TryGetColor( engine, (int)(value >> 6 & 7), layer, out SurfaceBinding binding ) )
 			color = _surfaces.Get( _plan, memory, binding );
 
 		RenderSurface depth = null;
-		if ( (value & (DepthBit | StencilBit)) != 0 && StateReader.TryGetDepth( engine, out SurfaceBinding depthBinding ) )
+		if ( (value & (DepthBit | StencilBit)) != 0 && StateReader.TryGetDepth( engine, layer, out SurfaceBinding depthBinding ) )
 			depth = _surfaces.Get( _plan, memory, depthBinding );
 		if ( color is null && depth is null )
 			return;
@@ -274,7 +303,7 @@ public sealed partial class Renderer
 		words[FillSource.Right] = ToBits( area.Right * 2f / main.PixelWidth - 1f );
 		words[FillSource.Top] = ToBits( 1f - area.Top * 2f / main.PixelHeight );
 		words[FillSource.Bottom] = ToBits( 1f - area.Bottom * 2f / main.PixelHeight );
-		AddRectangle( PlanStepKind.Draw, _pipelines.Get( fill ), record, color ?? GetPlaceholder( depth ), depth );
+		AddRectangle( PlanStepKind.Draw, _pipelines.Get( fill ), record, color ?? GetPlaceholder( depth.Width, depth.Height, depth.Samples ), depth );
 	}
 
 	private void AddRectangle( PlanStepKind kind, Pipeline pipeline, int record, RenderSurface color, RenderSurface depth )

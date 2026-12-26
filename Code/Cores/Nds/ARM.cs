@@ -259,6 +259,9 @@ public abstract class ARM
 		R_IRQ[2] = oldcpsr;
 		R[14] = R[15] + ((oldcpsr & 0x20) != 0 ? 2u : 0u);
 		JumpTo( ExceptionBase + 0x18 );
+
+		if ( Num == 1 )
+			NDS.AREngine.HandleIRQ();
 	}
 
 	public uint CodeMemBase = 0xFFFFFFFF;

@@ -1,0 +1,33 @@
+@using Sandbox.UI
+
+@namespace Emulotl
+
+@inherits Panel
+
+<root class="side-tabs">
+	@for ( int i = 0; i < Labels.Length; i++ )
+	{
+		int tab = i;
+		<div class="@TabClass( tab )" onclick=@(() => Clicked?.Invoke( tab ))>
+			<SelectionRing Active=@(IsFocused( tab )) />
+			<div class="side-tab-mark" />
+			@Labels[tab]
+		</div>
+	}
+</root>
+
+@code
+{
+	[Parameter] public string[] Labels { get; set; } = [];
+	[Parameter] public int Selected { get; set; }
+	[Parameter] public bool Focused { get; set; }
+	[Parameter] public Action<int> Clicked { get; set; }
+
+	private bool IsFocused( int tab ) => Focused && Selected == tab && FocusInput.UseGamepad;
+
+	private string TabClass( int tab ) => "side-tab"
+		+ (Selected == tab ? " selected" : "")
+		+ (IsFocused( tab ) ? " focused" : "");
+
+	protected override int BuildHash() => HashCode.Combine( Labels, Selected, Focused, FocusInput.UseGamepad );
+}

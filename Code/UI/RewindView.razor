@@ -1,0 +1,112 @@
+@using Sandbox.UI
+
+@namespace Emulotl
+
+@inherits Panel
+
+<root class="@(IsOpen ? "visible" : "")">
+	<div class="rewind-preview" onclick=@(() => Chosen?.Invoke())>
+		<TextureImage Texture=@PictureAt( _selected ) class="rewind-image" />
+	</div>
+
+	<div class="rewind-time">@TimeLabel</div>
+
+	<div class="rewind-window">
+		<div class="rewind-strip" style="transform: translateX( @(-_selected * (SlideWidth + SlideGap))px ); margin-left: @(-SlideWidth / 2)px;">
+			@for ( int i = 0; i < _pictures.Length; i++ )
+			{
+				int index = i;
+				<div class="@(index == _selected ? "rewind-slide selected" : "rewind-slide")" style="width: @(SlideWidth)px;" onclick=@(() => Click( index ))>
+					<TextureImage Texture=@PictureAt( index ) class="rewind-image" />
+				</div>
+			}
+		</div>
+	</div>
+</root>
+
+@code
+{
+	private const int SlideHeight = 150;
+	private const int SlideBorder = 4;
+	private const int SlideGap = 16;
+	private const int SlidesInView = 5;
+
+	[Parameter] public Action Chosen { get; set; }
+
+	public bool IsOpen { get; private set; }
+	public int Age => _pictures.Length - 1 - _selected;
+
+	private RewindHistory _history;
+	private ScreenSpec _screen;
+	private Texture[] _pictures = [];
+	private int _selected;
+	private int _version;
+
+	private int SlideWidth => SlideHeight * _screen.Width / Math.Max( _screen.Height, 1 ) + 2 * SlideBorder;
+
+	private string TimeLabel => Age == 0
+		? Game.Language.GetPhrase( "pause.rewind.second" )
+		: Game.Language.GetPhrase( "pause.rewind.seconds", new() { { "seconds", Age + 1 } } );
+
+	public void Open( RewindHistory history, ScreenSpec screen )
+	{
+		DisposePictures();
+		_history = history;
+		_screen = screen;
+		_pictures = new Texture[history.Count];
+		_selected = _pictures.Length - 1;
+		IsOpen = true;
+		LoadPictures();
+	}
+
+	public void Close() => IsOpen = false;
+
+	public void Select( int step )
+	{
+		int selected = Math.Clamp( _selected + step, 0, _pictures.Length - 1 );
+		if ( selected == _selected )
+			return;
+
+		_selected = selected;
+		LoadPictures();
+		Sound.Play( UiSound.Move );
+	}
+
+	public override void OnDeleted()
+	{
+		base.OnDeleted();
+		DisposePictures();
+	}
+
+	private void Click( int index )
+	{
+		FocusInput.SetMouse();
+		if ( index == _selected )
+			Chosen?.Invoke();
+		else
+			Select( index - _selected );
+	}
+
+	private Texture PictureAt( int index ) => index < _pictures.Length ? _pictures[index] : null;
+
+	private void LoadPictures()
+	{
+		int last = Math.Min( _selected + SlidesInView, _pictures.Length - 1 );
+		for ( int i = Math.Max( _selected - SlidesInView, 0 ); i <= last; i++ )
+			_pictures[i] ??= CreatePicture( _history[_pictures.Length - 1 - i].Picture );
+		_version++;
+	}
+
+	private Texture CreatePicture( byte[] pixels ) => pixels == null ? null : Texture.Create( _screen.Width, _screen.Height, ImageFormat.RGBA8888 )
+		.WithName( "rewind-picture" )
+		.WithData( pixels )
+		.Finish();
+
+	private void DisposePictures()
+	{
+		foreach ( Texture picture in _pictures )
+			picture?.Dispose();
+	}
+
+	protected override int BuildHash() => HashCode.Combine( IsOpen, _pictures, _selected, _version, Game.Language.SelectedCode );
+}

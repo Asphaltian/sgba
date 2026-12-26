@@ -1,9 +1,11 @@
 namespace Emulotl.Switch;
 
-public readonly record struct SurfaceFormat( ImageFormat Host, int TexelSize, bool IsLinearized = false, bool IsReversed = false, bool IsSigned = false )
+public readonly record struct SurfaceFormat( ImageFormat Host, int TexelSize, bool IsLinearized = false, bool IsReversed = false, bool IsSigned = false, bool IsImage = false )
 {
 	public bool IsDepth => Host is ImageFormat.D32 or ImageFormat.D32FS8;
 	public bool HasStencil => Host == ImageFormat.D32FS8;
+
+	public static SurfaceFormat Image => new( ImageFormat.R32F, sizeof( uint ), IsImage: true );
 
 	public OutputRange Range => IsLinearized ? OutputRange.Unsigned : IsSigned ? OutputRange.Signed : OutputRange.Full;
 

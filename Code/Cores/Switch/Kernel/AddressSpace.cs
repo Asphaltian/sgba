@@ -6,11 +6,12 @@ public sealed class AddressSpace
 	public const ulong Start = 0x8000000;
 	public const ulong End = 1UL << AddressBits;
 	public const ulong CodeEnd = 0x80000000;
-	public const ulong AliasStart = CodeEnd;
-	public const ulong AliasSize = 0x180000000;
-	public const ulong HeapStart = AliasStart + AliasSize;
+	public const ulong HeapStart = CodeEnd;
 	public const ulong HeapSize = 0x180000000;
+	public const ulong AliasStart = HeapStart + HeapSize;
 
+	private const ulong NarrowAliasSize = 0x180000000;
+	private const ulong WideAliasSize = 0x800000000;
 	private const ulong HeapAlignment = 0x200000;
 	public const long SystemSize = 0x2000000;
 	public const long ApplicationSize = 0xCD500000;
@@ -26,6 +27,8 @@ public sealed class AddressSpace
 	public Action CodeChanged { get; set; }
 	public ulong TotalSize => ApplicationSize;
 	public ulong UsedSize { get; private set; }
+	public ulong AliasSize { get; private set; } = NarrowAliasSize;
+	public ulong SystemResourceSize { get; private set; }
 
 	public AddressSpace( GuestMemory memory )
 	{
@@ -36,6 +39,13 @@ public sealed class AddressSpace
 		Pages = new PageAllocator( memory, low, high );
 		memory.Pages = Pages;
 		_blocks.Add( new MemoryBlock { Address = 0, Size = End } );
+	}
+
+	public void Configure( ProgramMeta meta )
+	{
+		AliasSize = meta.HasWideAddressSpace ? WideAliasSize : NarrowAliasSize;
+		SystemResourceSize = meta.SystemResourceSize;
+		UsedSize += SystemResourceSize;
 	}
 
 	public MemoryBlock Query( ulong address )

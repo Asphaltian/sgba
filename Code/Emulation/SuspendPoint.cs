@@ -11,7 +11,18 @@ public static class SuspendPoint
 	{
 		writer.Write( magic );
 		writer.Write( DateTime.UtcNow.Ticks );
-		writer.Write( screenshot?.Length == screenshotSize ? screenshot : new byte[screenshotSize] );
+		if ( screenshot?.Length == screenshotSize )
+			writer.Write( screenshot );
+		else
+			WriteEmpty( writer, screenshotSize );
+	}
+
+	private static void WriteEmpty( BinaryWriter writer, int size )
+	{
+		Span<byte> empty = stackalloc byte[1024];
+		empty.Clear();
+		for ( ; size > 0; size -= empty.Length )
+			writer.Write( empty[..Math.Min( size, empty.Length )] );
 	}
 
 	public static int ReadHeader( byte[] data, uint magic, int screenshotSize )

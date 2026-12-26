@@ -177,18 +177,8 @@ public sealed class PipelineCache
 
 	public void TakeNew( PlanQueue queue )
 	{
-		foreach ( ShaderProgram[] programs in Split( _newPrograms ) )
-		{
-			if ( queue.IsBacklogged && CanGrow( programs ) )
-				continue;
-
-			Close( programs );
-			_batches.Add( programs );
-			_newPrograms.RemoveAll( programs.Contains );
-			queue.NewBatches.Enqueue( new ProgramBatch( programs, [] ) );
-			_archive?.Add( Remove( _newPipelines, pipeline => programs.Contains( pipeline.Program ) ) );
-		}
-
+		if ( _newPrograms.Count > 0 )
+			TakePrograms( queue );
 		if ( _newPipelines.Count > 0 )
 			_archive?.Add( Remove( _newPipelines, pipeline => !_newPrograms.Contains( pipeline.Program ) ) );
 		if ( _newVariants.Count > 0 && Remove( _newVariants, variant => !_newPrograms.Contains( variant.Pipeline.Program ) ) is { Length: > 0 } variants )
@@ -200,7 +190,26 @@ public sealed class PipelineCache
 		_archive?.AddMerges( queue.TakeMerged() );
 	}
 
-	private static bool CanGrow( ShaderProgram[] batch ) => batch.Length < ShaderBatch.Limit && !batch[0].IsAlone && !batch[0].IsAwaited;
+	private void TakePrograms( PlanQueue queue )
+	{
+		long frame = queue.PlayedFrame;
+		List<ShaderProgram[]> batches = Split( _newPrograms.OrderByDescending( program => program.GetCost( frame ) ) );
+		foreach ( ShaderProgram[] programs in batches.OrderByDescending( batch => batch.Sum( program => program.GetCost( frame ) ) ) )
+		{
+			bool isUrgent = programs[0].IsAlone || programs[0].IsAwaited;
+			if ( !isUrgent && queue.IsBacklogged )
+				continue;
+
+			queue.IsBacklogged |= !isUrgent;
+			Close( programs );
+			_batches.Add( programs );
+			_newPrograms.RemoveAll( programs.Contains );
+			queue.NewBatches.Enqueue( new ProgramBatch( programs, [] ) );
+			_archive?.Add( Remove( _newPipelines, pipeline => programs.Contains( pipeline.Program ) ) );
+		}
+
+		queue.IsHolding = _newPrograms.Count > 0;
+	}
 
 	private static T[] Remove<T>( List<T> items, Predicate<T> isTaken )
 	{
@@ -209,7 +218,7 @@ public sealed class PipelineCache
 		return taken;
 	}
 
-	private static List<ShaderProgram[]> Split( List<ShaderProgram> programs )
+	private static List<ShaderProgram[]> Split( IEnumerable<ShaderProgram> programs )
 	{
 		ILookup<bool, ShaderProgram> byAlone = programs.ToLookup( program => program.IsAlone );
 		List<ShaderProgram[]> batches = byAlone[true].Chunk( 1 ).ToList();

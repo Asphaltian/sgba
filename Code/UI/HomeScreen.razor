@@ -10,9 +10,20 @@
 	<div class="profile-avatar" style="background-image: url( avatar:@Connection.Local.SteamId )" />
 	<HomeClock />
 
-	<HomeCarousel Items=@_carouselItems Title=@HomeGame?.DisplayTitle SelectedIndex=@_selectedIndex NavFocused=@_navFocused Launching=@(_launching && !_allSoftwareOpen) ViewMorePressed=@(_pressedButton == ButtonViewMore) Blocked=@ModalOpen OnActivate=@((int index) => ActivateCarouselItem( index )) />
+	<HomeCarousel Items=@_carouselItems
+		Title=@HomeGame?.DisplayTitle
+		SelectedIndex=@_selectedIndex
+		NavFocused=@_navFocused
+		Launching=@(_launching && !_allSoftwareOpen)
+		ViewMorePressed=@(_pressedButton == ButtonViewMore)
+		Blocked=@ModalOpen
+		OnActivate=@((int index) => ActivateCarouselItem( index )) />
 
-	<HomeNavPill Items=@NavItems SelectedIndex=@(_navFocused ? _navSelection : -1) PressedIndex=@_pressedButton Blocked=@ModalOpen OnActivate=@((int index) => ActivateNavItemWithMouse( index )) />
+	<HomeNavPill Items=@NavItems
+		SelectedIndex=@(_navFocused ? _navSelection : -1)
+		PressedIndex=@_pressedButton
+		Blocked=@ModalOpen
+		OnActivate=@((int index) => ActivateNavItemWithMouse( index )) />
 
 	@if ( _allSoftwareOpen )
 	{
@@ -82,7 +93,7 @@
 		|| NetplayModal.Current?.IsVisible == true;
 
 	public static bool PageOpen =>
-		SettingsModal.Current?.IsVisible == true
+		(SettingsModal.Current?.IsVisible == true && !SettingsModal.Current.ChoosingOption)
 		|| (NetplayModal.Current?.IsVisible == true && !NetplayModal.Current.ChoosingOption);
 
 	private readonly FocusInput _input = new();
@@ -124,6 +135,7 @@
 		base.OnEnabled();
 		Current = this;
 		_input.Begin();
+		GamePreferences.ApplyMenuVolume();
 		LoadLibrary();
 	}
 

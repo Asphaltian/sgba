@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace Emulotl.Gba;
 
 public class Gba : IEmulatorCore
@@ -13,6 +15,7 @@ public class Gba : IEmulatorCore
 	public GbaAudio Audio { get; private set; }
 	public GbaSavedata Savedata { get; private set; }
 	public GbaCartridgeHardware Hardware { get; private set; }
+	public GbaCheats Cheats { get; private set; }
 
 	public bool IsRunning { get; set; }
 	public int CyclesThisFrame { get; set; }
@@ -39,6 +42,7 @@ public class Gba : IEmulatorCore
 		Audio = new GbaAudio( this );
 		Savedata = new GbaSavedata( this );
 		Hardware = new GbaCartridgeHardware( this );
+		Cheats = new GbaCheats( this );
 
 		_screens = [Video];
 	}
@@ -48,6 +52,8 @@ public class Gba : IEmulatorCore
 	IReadOnlyList<IVideoOutput> IEmulatorCore.Screens => _screens;
 	IAudioOutput IEmulatorCore.Audio => Audio;
 	ISaveData IEmulatorCore.SaveData => Savedata;
+	ICheatDevice IEmulatorCore.Cheats => Cheats;
+	IMemoryBus IEmulatorCore.Memory => Memory;
 
 	public void SetButtons( int player, ulong pressedMask )
 	{
@@ -59,7 +65,7 @@ public class Gba : IEmulatorCore
 
 	public Vector2 Rumble => new( Hardware.Rumble );
 
-	public byte[] SaveState( byte[] screenshot ) => GbaSerialize.Save( this, screenshot );
+	public void SaveState( Stream target, byte[] screenshot ) => GbaSerialize.Save( this, target, screenshot );
 
 	public void LoadState( byte[] data ) => GbaSerialize.Load( this, data );
 
@@ -112,8 +118,6 @@ public class Gba : IEmulatorCore
 	private long _frameStartCounter;
 
 	private const int StepFrameEventBudget = 4096;
-
-	public bool FrameInProgress => _frameInProgress;
 
 	public bool StepFrame()
 	{

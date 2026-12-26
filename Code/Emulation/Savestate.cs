@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace Emulotl.Nds;
+namespace Emulotl;
 
 public sealed class Savestate
 {
@@ -11,7 +11,6 @@ public sealed class Savestate
 	private const ushort VersionMinor = 1;
 	private const int HeaderSize = 16;
 	private const int SectionHeaderSize = 16;
-	private const int InitialSize = 12 * 1024 * 1024;
 	private const int NoSection = -1;
 
 	private byte[] _buffer;
@@ -22,14 +21,13 @@ public sealed class Savestate
 
 	public bool Saving { get; }
 
-	public Savestate()
+	public Savestate( int capacity )
 	{
 		Saving = true;
-		_buffer = new byte[InitialSize];
+		_buffer = new byte[capacity];
 		BinaryPrimitives.WriteUInt32LittleEndian( _buffer, Magic );
 		BinaryPrimitives.WriteUInt16LittleEndian( _buffer.AsSpan( 4 ), VersionMajor );
 		BinaryPrimitives.WriteUInt16LittleEndian( _buffer.AsSpan( 6 ), VersionMinor );
-		_offset = HeaderSize;
 	}
 
 	public Savestate( byte[] data )
@@ -44,6 +42,12 @@ public sealed class Savestate
 
 		_minor = BinaryPrimitives.ReadUInt16LittleEndian( data.AsSpan( 6 ) );
 		_offset = HeaderSize;
+	}
+
+	public void Begin()
+	{
+		_offset = HeaderSize;
+		_section = NoSection;
 	}
 
 	public bool IsAtLeast( ushort minor ) => _minor >= minor;

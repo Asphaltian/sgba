@@ -7,8 +7,6 @@ public partial class GbaVideo : IVideoOutput
 	int IVideoOutput.Width => GbaConstants.ScreenWidth;
 	int IVideoOutput.Height => GbaConstants.ScreenHeight;
 
-	public void ApplyDisplayOptions( in DisplayOptions options ) => SetReproduceClassicFeel( options.ReproduceClassicFeel );
-
 	public int VCount;
 	public int Dot;
 
@@ -305,6 +303,7 @@ public partial class GbaVideo : IVideoOutput
 				Gba.Dma.RunVblank( -cyclesLate );
 				if ( (DispStat & 0x0008) != 0 )
 					Gba.Io.RaiseIrq( GbaIrq.VBlank, cyclesLate );
+				Gba.Cheats.EndFrame();
 				Gba.Io.WirelessAdapter.FrameUpdate();
 				Gba.FrameCounter++;
 				Gba.TotalCycles += GbaConstants.VideoTotalLength;

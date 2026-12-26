@@ -2,51 +2,6 @@
 @import "/UI/Styles/Dialog.scss";
 @import "/UI/Styles/Launch.scss";
 
-.netplay-tabs
-{
-	width: 480px;
-	flex-shrink: 0;
-	padding: 40px 40px 0 8px;
-	flex-direction: column;
-	gap: 8px;
-}
-
-.netplay-tab
-{
-	position: relative;
-	height: 88px;
-	flex-shrink: 0;
-	align-items: center;
-	padding: 0 24px 0 40px;
-	border-radius: 8px;
-	font-size: 32px;
-	color: $text;
-	cursor: pointer;
-	transition: background-color 0.12s ease-out;
-
-	&:hover { background-color: $hover; }
-	&:active { background-color: $pressed; }
-	&.focused { background-color: $focus; }
-
-	&.selected
-	{
-		color: $text-action;
-
-		.netplay-tab-mark { opacity: 1; }
-	}
-}
-
-.netplay-tab-mark
-{
-	position: absolute;
-	left: 16px;
-	top: 14px;
-	width: 5px;
-	height: 60px;
-	background-color: $text-action;
-	opacity: 0;
-}
-
 .netplay-options
 {
 	flex-shrink: 0;

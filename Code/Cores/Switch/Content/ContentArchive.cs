@@ -30,7 +30,12 @@ public sealed class ContentArchive
 	private const int MergeInfo = 0x100;
 	private const int CounterInfo = 0x120;
 	private const int Nonce = 0x140;
+	private const int FirstLevel = 0x18;
+	private const int LevelSize = 24;
 	private const int DataLevel = 5;
+	private const int PartitionBlockSize = 0x28;
+	private const int PartitionHashes = 0x30;
+	private const int PartitionData = 0x40;
 
 	private static readonly string[] AreaNames = ["application", "ocean", "system"];
 
@@ -67,8 +72,10 @@ public sealed class ContentArchive
 		if ( !HasSection( index ) || Section( index )[2] != PartitionKind )
 			return null;
 
-		ReadOnlySpan<byte> region = Section( index )[0x40..];
-		return new PartitionFile( new FileSection( Open( index ), BinaryPrimitives.ReadInt64LittleEndian( region ), BinaryPrimitives.ReadInt64LittleEndian( region[8..] ) ) );
+		IFileContent source = Open( index );
+		ReadOnlySpan<byte> section = Section( index );
+		int blockSize = BinaryPrimitives.ReadInt32LittleEndian( section[PartitionBlockSize..] );
+		return new PartitionFile( new HashedFile( OpenRegion( source, section[PartitionData..] ), OpenRegion( source, section[PartitionHashes..] ), blockSize, false ) );
 	}
 
 	public IFileContent OpenFiles( ContentArchive game = null )
@@ -77,10 +84,14 @@ public sealed class ContentArchive
 		if ( index < 0 )
 			return game?.OpenFiles();
 
-		ReadOnlySpan<byte> level = Section( index )[(0x18 + DataLevel * 24)..];
 		IFileContent source = Section( index )[4] == PatchEncryption ? Merge( index, game ) : Open( index );
-		return new FileSection( source, BinaryPrimitives.ReadInt64LittleEndian( level ), BinaryPrimitives.ReadInt64LittleEndian( level[8..] ) );
+		ReadOnlySpan<byte> data = Section( index )[(FirstLevel + DataLevel * LevelSize)..];
+		ReadOnlySpan<byte> hashes = Section( index )[(FirstLevel + (DataLevel - 1) * LevelSize)..];
+		return new HashedFile( OpenRegion( source, data ), OpenRegion( source, hashes ), 1 << BinaryPrimitives.ReadInt32LittleEndian( data[16..] ), true );
 	}
+
+	private static FileSection OpenRegion( IFileContent source, ReadOnlySpan<byte> region )
+		=> new( source, BinaryPrimitives.ReadInt64LittleEndian( region ), BinaryPrimitives.ReadInt64LittleEndian( region[8..] ) );
 
 	private int FindFiles()
 	{

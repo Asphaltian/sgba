@@ -2,6 +2,8 @@ namespace Emulotl.Switch;
 
 public sealed class GpuChannel
 {
+	private const int ReportedSpeed = 256;
+	private const long TicksPerSecond = 614_400_000 / ReportedSpeed;
 	private const int HostMethods = 0x60;
 	private const int SemaphoreAddress = 4;
 	private const int SemaphorePayload = 6;
@@ -41,7 +43,7 @@ public sealed class GpuChannel
 	public void WriteReport( ulong address, ulong value )
 	{
 		Memory.Write64( address, value );
-		Memory.Write64( address + 8, (ulong)Time * 1000 / 1020 * 384 / 625 );
+		Memory.Write64( address + 8, (ulong)(Time / (Kernel.CyclesPerSecond / TicksPerSecond)) );
 	}
 
 	public void WriteRow( ulong address, in BlockLayout layout, int x, int y, int z, ReadOnlySpan<byte> row )

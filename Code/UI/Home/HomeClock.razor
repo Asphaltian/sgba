@@ -5,13 +5,13 @@
 
 @inherits Panel
 
-<root class="home-clock">@DateTime.Now.ToString( "t", CultureInfo.CurrentCulture )</root>
+<root class="home-clock">@DateTime.Now.ToString( "t", CultureInfo.GetCultureInfo( Game.Language.SelectedCode ) )</root>
 
 @code
 {
 	protected override int BuildHash()
 	{
 		DateTime now = DateTime.Now;
-		return HashCode.Combine( now.Hour, now.Minute );
+		return HashCode.Combine( now.Hour, now.Minute, Game.Language.SelectedCode );
 	}
 }

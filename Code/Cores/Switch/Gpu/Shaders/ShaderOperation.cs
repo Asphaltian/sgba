@@ -10,7 +10,7 @@ public enum ShaderOperation : byte
 	I2f, I2i, Iadd, Iadd32, Iadd3, Icmp, Imad, Imad32, Imnmx, Imul, Imul32, Ipa, Iscadd, Iscadd32, Iset, Isetp, Isberd,
 	Kil, Ldc, Ldg, Ldl, Lds, Lea, LeaHi, Lop, Lop3, Lop32, Membar, Mov, Mov32, Mufu, Nop,
 	Out, P2r, Pbk, Pcnt, Popc, Pset, Psetp, R2p, Red, Ret, Rro, S2r, Sel, ShfLeft, ShfRight, Shfl, Shl, Shr, Ssy, Stg, Stl, Sts,
-	Suld, Sust, Sync, Tex, Texs, Tld, Tlds, Tld4, Tld4s, Tmml, Txd, Txq,
+	Suld, Sured, Sust, Sync, Tex, Texs, Tld, Tlds, Tld4, Tld4s, Tmml, Txd, Txq,
 	Vmad, Vmnmx, Vote, Votevtg, Vsetp, Xmad,
 }
 
@@ -58,6 +58,7 @@ public readonly record struct ShaderInstruction( int Address, ulong Bits, Shader
 
 	private bool WritesRegister => Operation
 		is not (ShaderOperation.Ast or ShaderOperation.Stl or ShaderOperation.Sts or ShaderOperation.Stg or ShaderOperation.Red or ShaderOperation.Bar or ShaderOperation.Membar
+		or ShaderOperation.Sured or ShaderOperation.Sust
 		or ShaderOperation.Fsetp or ShaderOperation.Isetp or ShaderOperation.Psetp or ShaderOperation.Csetp or ShaderOperation.Hsetp2
 		or ShaderOperation.Kil or ShaderOperation.Nop or ShaderOperation.Depbar);
 

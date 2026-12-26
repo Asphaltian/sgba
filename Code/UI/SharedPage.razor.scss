@@ -1,0 +1,19 @@
+@import "/UI/Styles/ListPage.scss";
+
+SharedPage
+{
+	.list-body { justify-content: space-between; }
+
+	.list-status { margin: auto; }
+
+	.list-rows { width: 1040px; }
+
+	.shared-picture
+	{
+		width: 700px;
+		height: 700px;
+		background-size: contain;
+		background-position: center;
+		background-repeat: no-repeat;
+	}
+}

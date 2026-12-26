@@ -38,6 +38,7 @@ public sealed class GameProgram : IProgram
 	{
 		Kernel kernel = console.Kernel;
 		kernel.ProgramId = ProgramId;
+		kernel.Space.Configure( _meta );
 		ulong end = Load( kernel, "rtld", AddressSpace.Start );
 		end = Load( kernel, "main", end );
 		for ( int i = 0; i < LibraryCount; i++ )

@@ -1,0 +1,67 @@
+@using System.Threading.Tasks
+@using Sandbox.UI
+
+@namespace Emulotl
+
+@inherits ListPage
+
+<root class="@RootClass">
+	<div class="page-title">@Title</div>
+	<div class="page-rule top" />
+	<div class="page-rule bottom" />
+
+	<div class="page-body list-body">
+		@if ( IsBusy || !HasItems )
+		{
+			<div class="list-status">@Status</div>
+		}
+		else
+		{
+			<VirtualList @ref=Rows Items=@_points ItemHeight=@RowHeight class="list-rows">
+				<Item Context="item">
+					@if ( item is Storage.QueryItem point )
+					{
+						int index = _points.IndexOf( point );
+						<ListRow IsLiteral=@true Label=@point.Title Value=@point.OwnerName Focused=@(index == SelectedRow) Hovered=@(() => Hover( index )) Clicked=@(() => Click( index )) />
+					}
+				</Item>
+			</VirtualList>
+			<ScrollFade />
+			<img class="shared-picture" src="@_points[SelectedRow].Preview" />
+		}
+	</div>
+</root>
+
+@code
+{
+	[Parameter] public Action<byte[]> Chosen { get; set; }
+
+	private List<Storage.QueryItem> _points;
+
+	private static EmulatorComponent Emulator => EmulatorComponent.Current;
+
+	protected override int Count => _points?.Count ?? 0;
+	protected override bool HasLoaded => _points != null;
+
+	protected override async Task LoadAsync() => _points = await SharedPoints.FindAsync( Emulator.Rom );
+
+	public override void Activate()
+	{
+		if ( IsBusy || !HasItems )
+			return;
+
+		Sound.Play( UiSound.Press );
+		_ = RunAsync( DownloadAsync );
+	}
+
+	private async Task DownloadAsync()
+	{
+		byte[] point = await SharedPoints.DownloadAsync( _points[SelectedRow] );
+		if ( point is null )
+			Sound.Play( UiSound.Denied );
+		else if ( IsOpen )
+			Chosen?.Invoke( point );
+	}
+
+	protected override int BuildHash() => HashCode.Combine( base.BuildHash(), _points );
+}

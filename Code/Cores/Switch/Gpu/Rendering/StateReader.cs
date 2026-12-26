@@ -58,6 +58,7 @@ public static class StateReader
 	private const int VertexBufferEnds = 0x7C0;
 	private const int LayerSizeShift = 2;
 	private const uint LinearLayout = 1 << 12;
+	private const uint VolumeLayout = 1 << 16;
 	private const uint ClampDisabled = 1 << 11;
 	private const uint NegateVertical = 1;
 	private const uint PointOriginTop = 4;
@@ -80,7 +81,7 @@ public static class StateReader
 
 	private static SampleGrid GetSamples( Engine3D engine ) => SampleGrid.FromMode( engine.Registers[MultisampleMode] );
 
-	public static bool TryGetColor( Engine3D engine, int index, out SurfaceBinding binding )
+	public static bool TryGetColor( Engine3D engine, int index, int layer, out SurfaceBinding binding )
 	{
 		uint[] registers = engine.Registers;
 		int at = ColorTarget + index * ColorTargetStep;
@@ -100,13 +101,14 @@ public static class StateReader
 			? new BlockLayout( (int)registers[at + 2], height )
 			: new BlockLayout( width * kind.TexelSize, height, (int)(layout >> 4 & 7), (int)(layout >> 8 & 7) );
 		ulong address = (ulong)registers[at] << 32 | registers[at + 1];
-		address += (ulong)registers[at + 8] * registers[at + 7] << LayerSizeShift;
+		layer += (int)registers[at + 8];
+		address += (layout & VolumeLayout) != 0 ? (ulong)blocks.GetOffset( 0, 0, layer ) : (ulong)layer * registers[at + 7] << LayerSizeShift;
 		binding = new SurfaceBinding( address, width, height, GetSamples( engine ), kind, (ulong)blocks.SliceExtent,
 			format is 0xC3 or 0xC6 or 0xC7 or 0xCE or 0xD7 or 0xE6 or 0xE7 or 0xF8 or 0xF9 or 0xFA );
 		return true;
 	}
 
-	public static bool TryGetDepth( Engine3D engine, out SurfaceBinding binding )
+	public static bool TryGetDepth( Engine3D engine, int layer, out SurfaceBinding binding )
 	{
 		uint[] registers = engine.Registers;
 		binding = default;
@@ -117,8 +119,18 @@ public static class StateReader
 		int width = (int)registers[DepthTargetSize];
 		int height = (int)registers[DepthTargetSize + 1];
 		BlockLayout blocks = new( width * kind.TexelSize, height, (int)(layout >> 4 & 7), (int)(layout >> 8 & 7) );
-		binding = new SurfaceBinding( (ulong)registers[DepthTarget] << 32 | registers[DepthTarget + 1], width, height, GetSamples( engine ), kind, (ulong)blocks.SliceExtent, false );
+		ulong address = (ulong)registers[DepthTarget] << 32 | registers[DepthTarget + 1];
+		address += (ulong)layer * registers[DepthTarget + 4] << LayerSizeShift;
+		binding = new SurfaceBinding( address, width, height, GetSamples( engine ), kind, (ulong)blocks.SliceExtent, false );
 		return width > 0 && height > 0;
+	}
+
+	public static int CountLayers( Engine3D engine )
+	{
+		uint[] registers = engine.Registers;
+		int at = ColorTarget + MapTarget( engine, 0 ) * ColorTargetStep;
+		bool hasColor = CountTargets( engine ) > 0 && registers[at + 4] != 0;
+		return Math.Max( (int)((hasColor ? registers[at + 6] : registers[DepthTargetSize + 2]) & 0xFFFF), 1 );
 	}
 
 	public static PixelRectangle GetScreen( Engine3D engine )

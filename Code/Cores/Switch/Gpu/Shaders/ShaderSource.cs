@@ -6,10 +6,12 @@ namespace Emulotl.Switch;
 public static class ShaderSource
 {
 	public const string SharedWords = "groupWords";
+	public const string Image = "Image";
 
 	private const int ClipCount = 8;
 	private const string Components = "xyzw";
 	private const string DefaultPosition = "float4( 0.0, 0.0, 0.0, 1.0 )";
+	private const string HiddenPosition = "float4( 2.0, 2.0, 2.0, 1.0 )";
 	private const string DefaultOutput = "uint4( 0u, 0u, 0u, 0x3F800000u )";
 	private const string DefaultClip = "{ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }";
 
@@ -105,6 +107,8 @@ public static class ShaderSource
 		text.Append( $"float3 scale = float3( {ReadFloat( RecordLayout.ScaleX )}, {ReadFloat( RecordLayout.ScaleY )}, {ReadFloat( RecordLayout.ScaleZ )} );\n" );
 		text.Append( $"float3 translate = float3( {ReadFloat( RecordLayout.TranslateX )}, {ReadFloat( RecordLayout.TranslateY )}, {ReadFloat( RecordLayout.TranslateZ )} );\n" );
 		text.Append( "float3 place = ExactMultiplyAdd( position.xyz, scale, ExactMultiply( float3( position.w ), translate ) );\nresult.position = float4( place, position.w );\n" );
+		if ( state.LastBeforePixel.WritesLayer )
+			text.Append( $"if ( layer != Heap[record + {layout.Layer}] ) result.position = {HiddenPosition};\n" );
 		if ( state.IsPoint )
 			AppendPoint( text, state, layout );
 		AppendClips( text, state.ClipDistances );
@@ -137,6 +141,8 @@ public static class ShaderSource
 			text.Append( $"float clip[{ClipCount}] = {DefaultClip};\n" );
 		if ( shader.WritesPointSize )
 			text.Append( "float pointSize = 1.0;\n" );
+		if ( shader.WritesLayer )
+			text.Append( "uint layer = 0u;\n" );
 		text.Append( shader.Declarations ).Append( shader.Body );
 	}
 
@@ -147,6 +153,8 @@ public static class ShaderSource
 		text.Append( " if ( place == (isSwapped && corner < 2u ? 1u - corner : corner) ) { keptPosition = position;" );
 		if ( state.Geometry.ClipDistances != 0 )
 			text.Append( " keptClip = clip;" );
+		if ( state.Geometry.WritesLayer )
+			text.Append( " keptLayer = layer;" );
 		for ( int i = 0; i < TranslatedShader.UserAttributes; i++ )
 		{
 			if ( IsPassed( state, i ) )
@@ -181,12 +189,16 @@ public static class ShaderSource
 		text.Append( $"}}\nfloat4 keptPosition = {DefaultPosition};\n" );
 		if ( shader.ClipDistances != 0 )
 			text.Append( $"float keptClip[{ClipCount}] = {DefaultClip};\n" );
+		if ( shader.WritesLayer )
+			text.Append( "uint keptLayer = 0u;\n" );
 		text.Append( "uint emitted = 0u;\nuint strip = 0u;\nbool isSwapped = false;\nbool isWhole = false;\n{\n" );
 		AppendResources( text, shader, layout.Geometry );
 		AppendProgram( text, shader, state.Pixel );
 		text.Append( $"}}\nfloat4 position = isWhole ? keptPosition : {DefaultPosition};\n" );
 		if ( shader.ClipDistances != 0 )
 			text.Append( $"float clip[{ClipCount}] = keptClip;\n" );
+		if ( shader.WritesLayer )
+			text.Append( "uint layer = keptLayer;\n" );
 		for ( int i = 0; i < TranslatedShader.UserAttributes; i++ )
 		{
 			if ( IsPassed( state, i ) )
@@ -285,6 +297,8 @@ public static class ShaderSource
 	{
 		TranslatedShader shader = state.Pixel;
 		bool writesDepth = shader is not null && shader.WritesDepth;
+		if ( shader is { Image: not null } )
+			text.Append( $"RWTexture2D<uint> {Image} < Attribute( \"{Image}\" ); >;\n" );
 		text.Append( "struct Output\n{\n\tfloat4 color : SV_Target0;\n" );
 		if ( writesDepth )
 			text.Append( "\tfloat depth : SV_Depth;\n" );
@@ -318,6 +332,8 @@ public static class ShaderSource
 					text.Append( shader.Interpolations[i] == Interpolation.Constant ? $"uint4 i{i} = input.v{i};\n" : $"float4 i{i} = input.v{i};\n" );
 			}
 
+			if ( shader.ReadsLayer )
+				text.Append( $"uint layer = Heap[record + {layout.Layer}];\n" );
 			if ( shader.ReadsPointCoordinate )
 				text.Append( state.IsPoint ? "float2 pointCoordinate = input.pointCoordinate;\n" : "float2 pointCoordinate = 0.0;\n" );
 			text.Append( shader.Declarations ).Append( shader.Body );

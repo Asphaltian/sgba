@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 
 namespace Emulotl.Gba;
 
@@ -8,10 +9,9 @@ public static class GbaSerialize
 	public const int SlotCount = 4;
 	private const int ScreenshotSize = GbaConstants.ScreenWidth * GbaConstants.ScreenHeight * 4;
 
-	public static byte[] Save( Gba gba, byte[] screenshot )
+	public static void Save( Gba gba, Stream target, byte[] screenshot )
 	{
-		using var ms = new MemoryStream();
-		using var w = new BinaryWriter( ms );
+		using var w = new BinaryWriter( target, Encoding.UTF8, leaveOpen: true );
 
 		SuspendPoint.WriteHeader( w, Magic, screenshot, ScreenshotSize );
 
@@ -32,8 +32,6 @@ public static class GbaSerialize
 		w.Write( gba.Memory.ExWaitCntHigh );
 		gba.Audio.SerializeSamples( w );
 		gba.Hardware.SerializeSensors( w );
-
-		return ms.ToArray();
 	}
 
 	public static void Load( Gba gba, byte[] data )

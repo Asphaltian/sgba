@@ -6,23 +6,23 @@ using System.Threading.Tasks;
 
 namespace Emulotl;
 
-internal sealed class ThumbnailIndex
+internal readonly record struct IndexSource( string Repository, string Tree, string Extension, string CachePath );
+
+internal sealed class LibretroIndex
 {
-	private const string TreeUrl = "https://api.github.com/repos/libretro-thumbnails/";
-	private const string CacheRoot = "thumbnails/index";
-	private const string ImageExtension = ".png";
+	private const string RepositoriesUrl = "https://api.github.com/repos/";
 	private const int CacheDays = 14;
 	private const int RetrySeconds = 300;
 
-	private static Dictionary<string, Task<ThumbnailIndex>> _tasks = [];
-	private static Dictionary<string, RealTimeUntil> _retryAt = [];
+	private static Dictionary<IndexSource, Task<LibretroIndex>> _tasks = [];
+	private static Dictionary<IndexSource, RealTimeUntil> _retryAt = [];
 
 	private readonly Dictionary<string, string> _byName = [];
 	private readonly Dictionary<string, List<string>> _byTitle = [];
 
 	public bool FromCache { get; }
 
-	private ThumbnailIndex( IEnumerable<string> names, bool fromCache )
+	private LibretroIndex( IEnumerable<string> names, bool fromCache )
 	{
 		FromCache = fromCache;
 
@@ -37,7 +37,7 @@ internal sealed class ThumbnailIndex
 		}
 	}
 
-	public string Find( GameEntry game )
+	public string Find( GameEntry game, bool sameRegion = false )
 	{
 		if ( _byName.TryGetValue( Normalize( game.NoIntroName ), out string exact ) )
 			return exact;
@@ -45,72 +45,71 @@ internal sealed class ThumbnailIndex
 		if ( !_byTitle.TryGetValue( Normalize( game.DisplayTitle ), out var releases ) )
 			return null;
 
-		return releases.MinBy( name => Score( name, game.Region ) );
+		return releases
+			.Where( name => !sameRegion || SharesRegion( name, game.Region ) )
+			.MinBy( name => Score( name, game ) );
 	}
 
-	public static Task<ThumbnailIndex> GetAsync( string platform, string directory )
+	public static Task<LibretroIndex> GetAsync( IndexSource source )
 	{
-		string key = $"{platform}/{directory}";
-		if ( _tasks.TryGetValue( key, out var task ) )
+		if ( _tasks.TryGetValue( source, out var task ) )
 			return task;
 
-		if ( _retryAt.TryGetValue( key, out RealTimeUntil retry ) && !retry )
-			return Task.FromResult<ThumbnailIndex>( null );
+		if ( _retryAt.TryGetValue( source, out RealTimeUntil retry ) && !retry )
+			return Task.FromResult<LibretroIndex>( null );
 
-		return Load( key, platform, directory, refresh: false );
+		return Load( source, refresh: false );
 	}
 
-	public static Task<ThumbnailIndex> RefreshAsync( string platform, string directory, ThumbnailIndex outdated )
+	public static Task<LibretroIndex> RefreshAsync( IndexSource source, LibretroIndex outdated )
 	{
-		string key = $"{platform}/{directory}";
-		if ( _tasks.TryGetValue( key, out var task ) && (!task.IsCompletedSuccessfully || task.Result != outdated) )
+		if ( _tasks.TryGetValue( source, out var task ) && (!task.IsCompletedSuccessfully || task.Result != outdated) )
 			return task;
 
-		if ( _retryAt.TryGetValue( key, out RealTimeUntil retry ) && !retry )
+		if ( _retryAt.TryGetValue( source, out RealTimeUntil retry ) && !retry )
 			return Task.FromResult( outdated );
 
-		return Load( key, platform, directory, refresh: true );
+		return Load( source, refresh: true );
 	}
 
-	private static Task<ThumbnailIndex> Load( string key, string platform, string directory, bool refresh )
+	private static Task<LibretroIndex> Load( IndexSource source, bool refresh )
 	{
-		var task = LoadAsync( key, platform, directory, refresh );
+		var task = LoadAsync( source, refresh );
 		if ( !task.IsCompleted )
-			_tasks[key] = task;
+			_tasks[source] = task;
 		return task;
 	}
 
-	private static async Task<ThumbnailIndex> LoadAsync( string key, string platform, string directory, bool refresh )
+	private static async Task<LibretroIndex> LoadAsync( IndexSource source, bool refresh )
 	{
-		string cachePath = $"{CacheRoot}/{platform}/{directory}.txt";
-		string[] cached = ReadCache( cachePath, out bool stale );
+		string[] cached = ReadCache( source.CachePath, out bool stale );
 		bool fromCache = true;
 
 		if ( cached == null || stale || refresh )
 		{
 			try
 			{
-				string[] names = await RequestNamesAsync( platform, directory );
-				FileSystem.Data.CreateDirectory( $"{CacheRoot}/{platform}" );
-				FileSystem.Data.WriteAllText( cachePath, $"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}\n{string.Join( '\n', names )}" );
+				string[] names = await RequestNamesAsync( source );
+				FileSystem.Data.CreateDirectory( System.IO.Path.GetDirectoryName( source.CachePath ) );
+				FileSystem.Data.WriteAllText( source.CachePath, $"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}\n{string.Join( '\n', names )}" );
 				cached = names;
 				fromCache = false;
 			}
 			catch ( Exception ex )
 			{
-				Log.Warning( $"[Emulotl] {directory} listing for {platform} failed: {ex.Message}" );
-				_retryAt[key] = RetrySeconds;
+				Log.Warning( $"[Emulotl] Listing {source.Tree} failed: {ex.Message}" );
+				_retryAt[source] = RetrySeconds;
 			}
 		}
 
 		if ( cached == null )
 		{
-			_tasks.Remove( key );
+			_tasks.Remove( source );
 			return null;
 		}
 
-		var index = new ThumbnailIndex( cached, fromCache );
-		_tasks[key] = Task.FromResult( index );
+		var index = new LibretroIndex( cached, fromCache );
+		_tasks[source] = Task.FromResult( index );
 		return index;
 	}
 
@@ -128,26 +127,26 @@ internal sealed class ThumbnailIndex
 		return lines[1..];
 	}
 
-	private static async Task<string[]> RequestNamesAsync( string platform, string directory )
+	private static async Task<string[]> RequestNamesAsync( IndexSource source )
 	{
-		using var response = await Http.RequestAsync( $"{TreeUrl}{Thumbnails.RepositoryOf( platform )}/git/trees/master:{directory}" );
+		using var response = await Http.RequestAsync( $"{RepositoriesUrl}{source.Repository}/git/trees/master:{source.Tree}" );
 		if ( response.StatusCode == HttpStatusCode.NotFound )
 			return [];
 
 		response.EnsureSuccessStatusCode();
 		byte[] body = await response.Content.ReadAsByteArrayAsync();
-		return await GameTask.RunInThreadAsync( () => ParseTree( body ) );
+		return await GameTask.RunInThreadAsync( () => ParseTree( body, source.Extension ) );
 	}
 
-	private static string[] ParseTree( byte[] body )
+	private static string[] ParseTree( byte[] body, string extension )
 	{
 		using var document = JsonDocument.Parse( body );
 		var names = new List<string>();
 		foreach ( JsonElement entry in document.RootElement.GetProperty( "tree" ).EnumerateArray() )
 		{
 			string path = entry.GetProperty( "path" ).GetString();
-			if ( path.EndsWith( ImageExtension, StringComparison.OrdinalIgnoreCase ) )
-				names.Add( path[..^ImageExtension.Length] );
+			if ( path.EndsWith( extension, StringComparison.OrdinalIgnoreCase ) )
+				names.Add( path[..^extension.Length] );
 		}
 		return [.. names];
 	}
@@ -182,11 +181,26 @@ internal sealed class ThumbnailIndex
 		return Regex.Replace( name, "\\s*\\([^)]*\\)", string.Empty ).Trim();
 	}
 
-	private static int Score( string name, string region )
+	private static HashSet<string> TagsOf( string name )
 	{
-		int score = 0;
+		return [.. Regex.Matches( name, "\\([^)]*\\)" ).Select( match => match.Value )];
+	}
 
-		if ( !string.IsNullOrWhiteSpace( region ) && name.Contains( $"({region})", StringComparison.OrdinalIgnoreCase ) ) score -= 30;
+	private static bool SharesRegion( string name, string region )
+	{
+		return string.IsNullOrWhiteSpace( region )
+			|| region == "World"
+			|| name.Contains( "(World", StringComparison.OrdinalIgnoreCase )
+			|| TagsOf( name ).Any( tag => region.Split( ", " ).Any( tag.Contains ) );
+	}
+
+	private static int Score( string name, GameEntry game )
+	{
+		HashSet<string> different = TagsOf( name );
+		different.SymmetricExceptWith( TagsOf( game.NoIntroName ) );
+		int score = different.Count;
+
+		if ( SharesRegion( name, game.Region ) ) score -= 30;
 		if ( name.Contains( "(USA", StringComparison.OrdinalIgnoreCase ) ) score -= 20;
 		if ( name.Contains( "(World", StringComparison.OrdinalIgnoreCase ) ) score -= 15;
 		if ( name.Contains( "(Europe", StringComparison.OrdinalIgnoreCase ) ) score -= 10;

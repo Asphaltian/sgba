@@ -6,11 +6,12 @@ namespace Emulotl;
 
 public sealed partial class EmulatorComponent
 {
-	private readonly struct FramePacket( short[] audio, int audioSamples, byte[] saveData )
+	private readonly struct FramePacket( short[] audio, int audioSamples, byte[] saveData, RewindPoint rewindPoint )
 	{
 		public readonly short[] Audio = audio;
 		public readonly int AudioSamples = audioSamples;
 		public readonly byte[] SaveData = saveData;
+		public readonly RewindPoint RewindPoint = rewindPoint;
 	}
 
 	private enum EmulatorCoreThreadState
@@ -34,8 +35,7 @@ public sealed partial class EmulatorComponent
 		Wait = 2,
 		Reset = 4,
 		RunOn = 8,
-		Crashed = 16,
-		RewindEmpty = 32
+		Crashed = 16
 	}
 
 	private sealed class EmulatorCoreThread
@@ -43,6 +43,7 @@ public sealed partial class EmulatorComponent
 		public IEmulatorCore Core { get; }
 		public EmulatorCoreSync Sync { get; } = new();
 		public ConcurrentQueue<FramePacket> PostedFrames { get; } = new();
+		public RewindHistory Rewind { get; }
 
 		private readonly ConcurrentQueue<Action<IEmulatorCore>> _runQueue = new();
 		private readonly SemaphoreSlim _stateOnThreadSignal = new( 0, 1 );
@@ -60,6 +61,7 @@ public sealed partial class EmulatorComponent
 		private EmulatorCoreThreadRequest _requested;
 		private MotionState _motion;
 		private int _audioBufferIndex;
+		private int _framesToRewindPoint;
 		private bool _waitPrologueActive;
 		private bool _waitPrologueVideoFrameWait;
 		private bool _waitPrologueAudioWait;
@@ -74,6 +76,8 @@ public sealed partial class EmulatorComponent
 			Action resetCallback )
 		{
 			Core = core;
+			if ( core.Profile.StateSlotCount > 0 )
+				Rewind = new RewindHistory();
 			_coreGate = coreGate;
 			_readInputKeysActive = readInputKeysActive;
 			_readSticks = readSticks;
@@ -90,6 +94,7 @@ public sealed partial class EmulatorComponent
 				core.MainThread.Queued = Sync.ForceFrame;
 		}
 
+		public Exception Failure { get; private set; }
 		public bool HasCrashed => IsRequested( EmulatorCoreThreadRequest.Crashed );
 
 		public void SetMotion( MotionState motion )
@@ -176,7 +181,7 @@ public sealed partial class EmulatorComponent
 					EmulatorCoreThreadRequest pendingRequests = TakePendingRequests();
 					RunPendingRequests( pendingRequests );
 
-					if ( IsRequested( EmulatorCoreThreadRequest.Pause | EmulatorCoreThreadRequest.Wait | EmulatorCoreThreadRequest.Crashed | EmulatorCoreThreadRequest.RewindEmpty ) )
+					if ( IsRequested( EmulatorCoreThreadRequest.Pause | EmulatorCoreThreadRequest.Wait | EmulatorCoreThreadRequest.Crashed ) )
 					{
 						ChangeState( EmulatorCoreThreadState.Paused );
 						await _stateOnThreadSignal.WaitAsync( SyncWaitMilliseconds, token );
@@ -199,6 +204,7 @@ public sealed partial class EmulatorComponent
 			}
 			catch ( Exception ex )
 			{
+				Failure = ex;
 				SendRequest( EmulatorCoreThreadRequest.Crashed );
 				ChangeState( EmulatorCoreThreadState.Crashed );
 				_logError?.Invoke( $"Emulation worker error: {ex.Message}\n{ex.StackTrace}" );
@@ -210,6 +216,7 @@ public sealed partial class EmulatorComponent
 			short[] audio;
 			int audioSamples;
 			byte[] saveData = null;
+			RewindPoint rewindPoint;
 
 			_coreGate.Wait();
 			try
@@ -227,7 +234,7 @@ public sealed partial class EmulatorComponent
 				Core.RunFrame();
 
 				if ( token.IsCancellationRequested )
-					return new FramePacket( null, 0, null );
+					return default;
 
 				int bufferIndex = _audioBufferIndex;
 				_audioBufferIndex = (bufferIndex + 1) & 3;
@@ -239,13 +246,24 @@ public sealed partial class EmulatorComponent
 
 				if ( Core.SaveData is { } save && save.ConsumeDirty() && save.Data.Length > 0 )
 					saveData = [.. save.Data];
+
+				rewindPoint = CaptureRewindPoint();
 			}
 			finally
 			{
 				_coreGate.Release();
 			}
 
-			return new FramePacket( audio, audioSamples, saveData );
+			return new FramePacket( audio, audioSamples, saveData, rewindPoint );
+		}
+
+		private RewindPoint CaptureRewindPoint()
+		{
+			if ( Rewind == null || --_framesToRewindPoint > 0 )
+				return null;
+
+			_framesToRewindPoint = (int)Math.Round( Core.Profile.NativeFps );
+			return Rewind.Capture( Core );
 		}
 
 		private EmulatorCoreThreadRequest TakePendingRequests()
@@ -253,7 +271,7 @@ public sealed partial class EmulatorComponent
 			lock ( _stateLock )
 			{
 				EmulatorCoreThreadRequest pendingRequests = _requested;
-				_requested &= EmulatorCoreThreadRequest.Pause | EmulatorCoreThreadRequest.Wait | EmulatorCoreThreadRequest.Crashed | EmulatorCoreThreadRequest.RewindEmpty;
+				_requested &= EmulatorCoreThreadRequest.Pause | EmulatorCoreThreadRequest.Wait | EmulatorCoreThreadRequest.Crashed;
 				return pendingRequests;
 			}
 		}
@@ -263,7 +281,11 @@ public sealed partial class EmulatorComponent
 			if ( (pendingRequests & EmulatorCoreThreadRequest.Reset) != 0 )
 			{
 				_coreGate.Wait();
-				try { Core.Reset(); }
+				try
+				{
+					Core.Reset();
+					Rewind?.Clear();
+				}
 				finally { _coreGate.Release(); }
 				_resetCallback?.Invoke();
 			}

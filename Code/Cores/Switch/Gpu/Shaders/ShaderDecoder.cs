@@ -135,6 +135,8 @@ public static class ShaderDecoder
 		One( ShaderOperation.Sts, "1110111101011" );
 		One( ShaderOperation.Suld, "11101011000x1" );
 		One( ShaderOperation.Suld, "11101011000x0", OperandForm.Bindless );
+		One( ShaderOperation.Sured, "1110101101011" );
+		One( ShaderOperation.Sured, "1110101101010", OperandForm.Bindless );
 		One( ShaderOperation.Sust, "11101011001x1" );
 		One( ShaderOperation.Sust, "11101011001x0", OperandForm.Bindless );
 		One( ShaderOperation.Sync, "1111000011111" );

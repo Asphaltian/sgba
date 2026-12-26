@@ -38,6 +38,4 @@ public sealed class NdsStreamScreen : IVideoOutput
 	public byte[] CaptureScreenshot() => null;
 
 	public void CaptureScreenshotAsync( Action<byte[]> callback ) => callback?.Invoke( null );
-
-	public void ApplyDisplayOptions( in DisplayOptions options ) { }
 }

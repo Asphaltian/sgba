@@ -41,6 +41,7 @@ public static class SwitchSystem
 			new InputButton( "Right", "Switch_Right" ),
 			new InputButton( "Down", "Switch_Down" ),
 		],
+		MenuButtons = ["UI_L", "UI_R", "UI_ZL", "UI_ZR"],
 		Sticks =
 		[
 			new InputStick( InputAnalog.LeftStickX, InputAnalog.LeftStickY, "Switch_LeftStickUp", "Switch_LeftStickDown", "Switch_LeftStickLeft", "Switch_LeftStickRight" ),

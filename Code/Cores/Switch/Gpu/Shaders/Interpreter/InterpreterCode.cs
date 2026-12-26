@@ -42,6 +42,8 @@ public sealed class InterpreterCode
 	public const int FirstRegister = UnusedRegister + InterpreterOperation.WideResult;
 	public const int RegisterCount = 240;
 
+	private const int AllOutputs = -1;
+	private const int AlphaTestedOutput = 0;
 	private const int ReadsPerCopy = 3;
 	private const int FirstConstant = UsedInputs + 1;
 
@@ -59,6 +61,7 @@ public sealed class InterpreterCode
 	private readonly List<Instruction> _instructions = new();
 	private readonly List<int> _sizes = new();
 	private readonly List<(int Start, int End)> _loops = new();
+	private int _output = AllOutputs;
 
 	public int Position => _instructions.Count;
 
@@ -89,8 +92,23 @@ public sealed class InterpreterCode
 		return true;
 	}
 
+	public bool WritesColor( int output )
+		=> _instructions.Exists( instruction => instruction.Operation.Name == InterpreterOperation.Color && instruction.Inputs[0].Word == output );
+
+	public InterpreterCode CopyForOutput( int output )
+	{
+		InterpreterCode copy = new() { _output = output };
+		copy._sizes.AddRange( _sizes );
+		copy._loops.AddRange( _loops );
+		foreach ( Instruction instruction in _instructions )
+			copy.Add( instruction.Operation, instruction.Target, [.. instruction.Inputs], instruction.Label );
+		return copy;
+	}
+
 	public uint[] Assemble()
 	{
+		if ( _output != AllOutputs )
+			KeepTestedAlpha();
 		PropagateCopies();
 		RemoveUnused();
 		MergeCopies();
@@ -115,17 +133,15 @@ public sealed class InterpreterCode
 	{
 		int[] counts = new int[_sizes.Count];
 		foreach ( Instruction instruction in _instructions.Where( instruction => !instruction.IsRemoved ) )
-			Count( counts, instruction, 1 );
-		return counts;
-	}
-
-	private static void Count( int[] counts, Instruction instruction, int change )
-	{
-		foreach ( InterpreterOperand input in instruction.Inputs )
 		{
-			if ( input.Place != OperandPlace.Constant )
-				counts[input.Register] += change;
+			foreach ( InterpreterOperand input in instruction.Inputs )
+			{
+				if ( input.Place != OperandPlace.Constant )
+					counts[input.Register]++;
+			}
 		}
+
+		return counts;
 	}
 
 	private void PropagateCopies()
@@ -157,18 +173,75 @@ public sealed class InterpreterCode
 		return source.IsPlainRegister ? operand with { Register = source.Register } : operand;
 	}
 
+	private void KeepTestedAlpha()
+	{
+		foreach ( Instruction instruction in _instructions )
+		{
+			if ( instruction.Operation.Name == InterpreterOperation.Color && instruction.Inputs[0].Word != _output )
+				instruction.Inputs.AsSpan( 1, InterpreterOperation.WideResult - 1 ).Fill( new InterpreterOperand( OperandPlace.Constant, 0, 0 ) );
+		}
+	}
+
 	private void RemoveUnused()
 	{
-		int[] reads = CountReads();
+		Dictionary<int, HashSet<int>> labels = new();
+		foreach ( Instruction instruction in _instructions )
+		{
+			if ( instruction.Label is not null )
+				labels[instruction.Label.Position] = new HashSet<int>();
+		}
+
+		while ( MarkUnused( labels ) && _loops.Count > 0 ) { }
+	}
+
+	private bool MarkUnused( Dictionary<int, HashSet<int>> labels )
+	{
+		bool isChanged = false;
+		int next = Position;
+		HashSet<int> live = new();
 		for ( int i = Position - 1; i >= 0; i-- )
 		{
 			Instruction instruction = _instructions[i];
-			if ( !instruction.Operation.IsPure || reads.AsSpan( instruction.Target, GetSize( instruction ) ).ContainsAnyExcept( 0 ) )
-				continue;
+			instruction.IsRemoved = !IsNeeded( instruction, i, next, live );
+			if ( !instruction.IsRemoved )
+			{
+				next = i;
+				if ( instruction.Operation.Name is InterpreterOperation.End or InterpreterOperation.Jump )
+					live.Clear();
+				if ( instruction.Label is not null )
+					live.UnionWith( labels[instruction.Label.Position] );
+				for ( int j = 0; j < GetSize( instruction ); j++ )
+					live.Remove( instruction.Target + j );
+				foreach ( InterpreterOperand input in instruction.Inputs )
+				{
+					if ( input.Place != OperandPlace.Constant )
+						live.Add( input.Register );
+				}
+			}
 
-			instruction.IsRemoved = true;
-			Count( reads, instruction, -1 );
+			if ( labels.TryGetValue( i, out HashSet<int> known ) && !known.SetEquals( live ) )
+			{
+				labels[i] = [.. live];
+				isChanged = true;
+			}
 		}
+
+		return isChanged;
+	}
+
+	private bool IsNeeded( Instruction instruction, int position, int next, HashSet<int> live )
+	{
+		if ( instruction.Label is { } label )
+			return label.Position <= position || label.Position > next;
+		if ( instruction.Operation.Name == InterpreterOperation.Color )
+			return _output == AllOutputs || instruction.Inputs[0].Word == AlphaTestedOutput || instruction.Inputs[0].Word == _output;
+		if ( !instruction.Operation.IsPure )
+			return true;
+
+		bool isRead = false;
+		for ( int i = 0; i < GetSize( instruction ); i++ )
+			isRead |= live.Contains( instruction.Target + i );
+		return isRead;
 	}
 
 	private void MergeCopies()
@@ -196,7 +269,10 @@ public sealed class InterpreterCode
 				if ( isMerged )
 				{
 					producer.Target = instruction.Target;
+					producers[instruction.Target] = producers[source];
+					touches[instruction.Target] = i + 1;
 					instruction.IsRemoved = true;
+					continue;
 				}
 			}
 

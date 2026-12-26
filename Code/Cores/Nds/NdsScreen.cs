@@ -56,6 +56,4 @@ public sealed class NdsScreen : IVideoOutput
 
 		_renderer.RenderScreenshot( _screen ).GetPixelsAsync<byte>( pixels => callback?.Invoke( pixels.ToArray() ), ImageFormat.RGBA8888, (0, 0, Width, Height) );
 	}
-
-	public void ApplyDisplayOptions( in DisplayOptions options ) { }
 }

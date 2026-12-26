@@ -58,7 +58,18 @@ public partial class GbaVideo
 	public Texture OutputTexture { get; private set; }
 	public CommandList RenderCommandList { get; private set; }
 	public bool GpuReady { get; private set; }
-	public bool ReproduceClassicFeel { get; private set; } = true;
+	public bool ReproduceClassicFeel
+	{
+		get => _reproduceClassicFeel;
+		set
+		{
+			if ( _reproduceClassicFeel == value )
+				return;
+
+			_reproduceClassicFeel = value;
+			ResetOriginalHistory();
+		}
+	}
 	public bool RawPreview { get; set; }
 
 	private int _scaledWidth;
@@ -103,12 +114,7 @@ public partial class GbaVideo
 	private int _historyHead = -1;
 	private int _historyValidCount;
 	private int _frameCount;
-
-	public void SetReproduceClassicFeel( bool reproduceClassicFeel )
-	{
-		ReproduceClassicFeel = reproduceClassicFeel;
-		ResetOriginalHistory();
-	}
+	private bool _reproduceClassicFeel = true;
 
 	private void ResetOriginalHistory()
 	{
@@ -329,11 +335,14 @@ public partial class GbaVideo
 		return builder.Create();
 	}
 
-	private Texture CreateNativeColorRT( ImageFormat format = ImageFormat.RGBA8888, bool gpuOnly = false ) => CreateRenderTarget( GbaConstants.ScreenWidth, GbaConstants.ScreenHeight, format, gpuOnly );
+	private Texture CreateNativeColorRT( ImageFormat format = ImageFormat.RGBA8888, bool gpuOnly = false )
+		=> CreateRenderTarget( GbaConstants.ScreenWidth, GbaConstants.ScreenHeight, format, gpuOnly );
 
-	private Texture CreateScaledColorRT( ImageFormat format = ImageFormat.RGBA8888, bool gpuOnly = false ) => CreateRenderTarget( _scaledWidth, _scaledHeight, format, gpuOnly );
+	private Texture CreateScaledColorRT( ImageFormat format = ImageFormat.RGBA8888, bool gpuOnly = false )
+		=> CreateRenderTarget( _scaledWidth, _scaledHeight, format, gpuOnly );
 
-	private Texture CreateScaledUintRT( bool gpuOnly = false ) => CreateRenderTarget( _scaledWidth, _scaledHeight, ImageFormat.R32_UINT, gpuOnly );
+	private Texture CreateScaledUintRT( bool gpuOnly = false )
+		=> CreateRenderTarget( _scaledWidth, _scaledHeight, ImageFormat.R32_UINT, gpuOnly );
 
 	private void CaptureScanline( int y )
 	{

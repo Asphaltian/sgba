@@ -213,6 +213,13 @@ public sealed partial class NDS
 	private void WriteCode16( JitMemory code, byte[] mem, uint offset, ushort val ) { JIT.Written( code, offset ); Write16( mem, offset, val ); }
 	private void WriteCode32( JitMemory code, byte[] mem, uint offset, uint val ) { JIT.Written( code, offset ); Write32( mem, offset, val ); }
 
+	byte IMemoryBus.Read8( uint address ) => ARM9Read8( address );
+	ushort IMemoryBus.Read16( uint address ) => ARM9Read16( address );
+	uint IMemoryBus.Read32( uint address ) => ARM9Read32( address );
+	void IMemoryBus.Write8( uint address, byte value ) => ARM9Write8( address, value );
+	void IMemoryBus.Write16( uint address, ushort value ) => ARM9Write16( address, value );
+	void IMemoryBus.Write32( uint address, uint value ) => ARM9Write32( address, value );
+
 	public byte ARM9Read8( uint addr )
 	{
 		if ( (addr & 0xFFFFF000) == 0xFFFF0000 )
@@ -387,7 +394,10 @@ public sealed partial class NDS
 		{
 			case 0x02000000:
 			case 0x02800000: return Read16( MainRAM, addr & MainRAMMask );
-			case 0x03000000: return SWRAM_ARM7.Mem != null ? Read16( SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask) ) : Read16( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1) );
+			case 0x03000000:
+				return SWRAM_ARM7.Mem != null
+					? Read16( SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask) )
+					: Read16( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1) );
 			case 0x03800000: return Read16( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1) );
 			case 0x04000000: return ARM7IORead16( addr );
 			case 0x04800000: return addr < 0x04810000 && WifiPowered ? Wifi.Read( addr ) : (ushort)0;
@@ -417,7 +427,10 @@ public sealed partial class NDS
 		{
 			case 0x02000000:
 			case 0x02800000: return Read32( MainRAM, addr & MainRAMMask );
-			case 0x03000000: return SWRAM_ARM7.Mem != null ? Read32( SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask) ) : Read32( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1) );
+			case 0x03000000:
+				return SWRAM_ARM7.Mem != null
+					? Read32( SWRAM_ARM7.Mem, SWRAM_ARM7.Offset + (addr & SWRAM_ARM7.Mask) )
+					: Read32( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1) );
 			case 0x03800000: return Read32( ARM7WRAM, addr & (NdsConstants.Arm7WramSize - 1) );
 			case 0x04000000: return ARM7IORead32( addr );
 			case 0x04800000: return addr < 0x04810000 && WifiPowered ? (uint)(Wifi.Read( addr ) | (Wifi.Read( addr + 2 ) << 16)) : 0u;

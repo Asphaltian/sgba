@@ -6,19 +6,25 @@ public sealed partial class InterpreterAssembler
 	private const string Heap = "Heap";
 	private const uint LargestOffset = ushort.MaxValue;
 
-	private static readonly string[][] _levels =
-	[
-		["||"],
-		["&&"],
-		["|"],
-		["^"],
-		["&"],
-		["==", "!="],
-		["<", "<=", ">", ">="],
-		["<<", ">>"],
-		["+", "-"],
-		["*"],
-	];
+	private static readonly Dictionary<string, int> _precedence = new()
+	{
+		["||"] = 0,
+		["&&"] = 1,
+		["|"] = 2,
+		["^"] = 3,
+		["&"] = 4,
+		["=="] = 5,
+		["!="] = 5,
+		["<"] = 6,
+		["<="] = 6,
+		[">"] = 6,
+		[">="] = 6,
+		["<<"] = 7,
+		[">>"] = 7,
+		["+"] = 8,
+		["-"] = 8,
+		["*"] = 9,
+	};
 
 	private Value ReadExpression()
 	{
@@ -34,16 +40,13 @@ public sealed partial class InterpreterAssembler
 		return Reinterpret( selected, kind );
 	}
 
-	private Value ReadBinary( int level )
+	private Value ReadBinary( int lowest )
 	{
-		if ( level == _levels.Length )
-			return ReadUnary();
-
-		Value first = ReadBinary( level + 1 );
-		while ( _levels[level].Contains( _tokens.Current ) )
+		Value first = ReadUnary();
+		while ( _precedence.TryGetValue( _tokens.Current, out int precedence ) && precedence >= lowest )
 		{
 			string operation = _tokens.Take();
-			first = Combine( operation, first, ReadBinary( level + 1 ) );
+			first = Combine( operation, first, ReadBinary( precedence + 1 ) );
 		}
 
 		return first;

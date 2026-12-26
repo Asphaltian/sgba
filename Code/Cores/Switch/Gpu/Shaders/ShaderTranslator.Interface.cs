@@ -2,6 +2,7 @@ namespace Emulotl.Switch;
 
 public sealed partial class ShaderTranslator
 {
+	private const int Layer = 0x64;
 	private const int PointSize = 0x6C;
 	private const int PositionStart = 0x70;
 	private const int UserStart = 0x80;
@@ -118,6 +119,10 @@ public sealed partial class ShaderTranslator
 				case >= UserStart and < UserEnd:
 					Line( $"{Output( offset )} = {value};" );
 					break;
+				case Layer:
+					_shader.WritesLayer = true;
+					Line( $"layer = {value};" );
+					break;
 				case PointSize:
 					_shader.WritesPointSize = true;
 					Line( $"pointSize = {AsFloat( value )};" );
@@ -184,6 +189,10 @@ public sealed partial class ShaderTranslator
 				_shader.ReadsPointCoordinate = true;
 				value = $"pointCoordinate.{GetComponent( offset )}";
 				break;
+			case Layer:
+				_shader.ReadsLayer = true;
+				Write( op.Rd, "layer" );
+				return;
 			case FrontFacing:
 				_shader.ReadsFacing = true;
 				Write( op.Rd, AsMask( "isFront" ) );

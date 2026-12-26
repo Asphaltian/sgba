@@ -81,7 +81,8 @@ public sealed class RenderSurface : HostImage
 	public ulong GuestAddress { get; init; }
 	public ulong Size { get; init; }
 	public SampleGrid Samples { get; init; } = SampleGrid.Single;
-	public bool IsSnapshot { get; init; }
+	public bool IsWritable { get; init; }
+	public RenderSurface Words { get; set; }
 	public RenderSurface Snapshot { get; set; }
 	public long SnapshotDraw { get; set; }
 	public int Version { get; set; }
@@ -100,6 +101,6 @@ public sealed class RenderSurface : HostImage
 			.WithSize( PixelWidth, PixelHeight )
 			.WithFormat( Format )
 			.WithMSAA( SampleGrid.GetAmount( Samples.HostCount ) )
-			.WithUAVBinding( IsSnapshot && !Kind.IsDepth )
+			.WithUAVBinding( IsWritable && !Kind.IsDepth )
 			.Create() );
 }

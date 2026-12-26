@@ -9,6 +9,7 @@ public enum PlanStepKind : byte
 	Sample,
 	Copy,
 	CopySlice,
+	BindImage,
 	CopyWords,
 	PatchWords,
 	Dispatch,
@@ -98,6 +99,18 @@ public sealed class FramePlan( int start )
 		step = default;
 		step.Kind = kind;
 		return ref step;
+	}
+
+	public void WithdrawInterpreter( ulong program )
+	{
+		foreach ( ref PlanStep step in _steps.AsSpan( 0, _stepCount ) )
+		{
+			if ( step.Pipeline?.Program.Hash != program )
+				continue;
+
+			step.Interpreter = null;
+			step.Pipeline.Program.IsAwaited = true;
+		}
 	}
 
 	public void AddSteps( List<PlanStep> steps )

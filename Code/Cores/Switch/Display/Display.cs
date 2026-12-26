@@ -2,8 +2,10 @@ namespace Emulotl.Switch;
 
 public sealed class Display
 {
-	public const int Width = 1280;
-	public const int Height = 720;
+	public const int Width = 1920;
+	public const int Height = 1080;
+	public const int PanelWidth = 1280;
+	public const int PanelHeight = 720;
 
 	private readonly Kernel _kernel;
 	private readonly MemoryMaps _maps;

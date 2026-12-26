@@ -24,13 +24,17 @@ public sealed class PlanQueue
 	private long _posted;
 	private long _taken;
 	private int _merged;
+	private long _playedFrame;
 	private volatile bool _isBacklogged;
+	private volatile bool _isHolding;
 	private bool _isClosed;
 
 	public Action Blocked { get; set; }
 	public List<ProgramBatch> StoredBatches { get; } = new();
 	public Queue<ProgramBatch> Merges { get; } = new();
 	public bool IsBacklogged { get => _isBacklogged; set => _isBacklogged = value; }
+	public bool IsHolding { get => _isHolding; set => _isHolding = value; }
+	public long PlayedFrame { get => Interlocked.Read( ref _playedFrame ); set => Interlocked.Exchange( ref _playedFrame, value ); }
 	public ConcurrentQueue<ProgramBatch> NewBatches { get; } = new();
 
 	public PlanQueue()

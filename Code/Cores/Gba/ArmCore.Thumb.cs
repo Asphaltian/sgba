@@ -59,7 +59,7 @@ public partial class ArmCore
 				else if ( (opcode & 0x0600) == 0x0400 )
 					ThumbPushPop( opcode );
 				else if ( (opcode & 0xFF00) == 0xBE00 )
-					Cycles = InstructionStartCycles;
+					RunBreakpoint( opcode );
 				else
 					RaiseUndefined( opcode );
 				break;
@@ -87,6 +87,20 @@ public partial class ArmCore
 
 		if ( !_prefetchFlushed )
 			Gprs[15] += 2;
+	}
+
+	private void RunBreakpoint( uint opcode )
+	{
+		Cycles = InstructionStartCycles;
+		if ( !Gba.Cheats.TryRunHook( Gprs[15] - 4, out ushort hidden ) )
+		{
+			RaiseUndefined( opcode );
+			return;
+		}
+
+		_prefetch1 = _prefetch0;
+		_prefetch0 = hidden;
+		Gprs[15] -= 2;
 	}
 
 	private void ThumbShiftImm( uint opcode )

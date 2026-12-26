@@ -167,18 +167,13 @@ KeyboardScreen
 		font-size: 38px;
 		color: $text;
 		cursor: pointer;
-		transition: background-color 0.12s ease-out;
 
 		&:hover { background-color: #ffffff; }
 		&.focused { background-color: $focus; }
 
 		&.active { background-color: #b9dcf4; }
 
-		&.pressed, &:active
-		{
-			background-color: #a9d4f2;
-			transition: background-color 0s linear;
-		}
+		&.pressed, &:active { background-color: #a9d4f2; }
 
 		&.disabled
 		{

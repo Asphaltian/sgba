@@ -1,6 +1,6 @@
 namespace Emulotl.Nds;
 
-public sealed partial class NDS : IEmulatorCore
+public sealed partial class NDS : IEmulatorCore, IMemoryBus
 {
 	public readonly ARMJIT JIT;
 	public ARMv5 ARM9 { get; }
@@ -10,6 +10,7 @@ public sealed partial class NDS : IEmulatorCore
 	public SPU SPU { get; }
 	public Wifi Wifi { get; }
 	public Mic Mic { get; } = new();
+	public AREngine AREngine { get; }
 	public ComputeRenderer Renderer { get; }
 
 	public byte[] MainRAM = new byte[NdsConstants.MainRamSize];
@@ -37,6 +38,7 @@ public sealed partial class NDS : IEmulatorCore
 		GPU3D = new GPU3D( this );
 		SPU = new SPU( this, _audio );
 		Wifi = new Wifi( this );
+		AREngine = new AREngine( this );
 		CartSlot = new NDSCartSlot( this );
 		Renderer = new ComputeRenderer( this );
 		_screens = [new NdsScreen( Renderer, 0 ), new NdsScreen( Renderer, 1 )];
@@ -50,7 +52,9 @@ public sealed partial class NDS : IEmulatorCore
 	IReadOnlyList<IVideoOutput> IEmulatorCore.Screens => _screens;
 	MicrophoneInput IEmulatorCore.Microphone => Mic.Input;
 	IAudioOutput IEmulatorCore.Audio => _audio;
+	ICheatDevice IEmulatorCore.Cheats => AREngine;
 	ISaveData IEmulatorCore.SaveData => _save;
+	IMemoryBus IEmulatorCore.Memory => this;
 
 	public void LoadRom( byte[] romData )
 	{

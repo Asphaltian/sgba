@@ -1,6 +1,6 @@
 namespace Emulotl.Gba;
 
-public partial class GbaMemory
+public partial class GbaMemory : IMemoryBus
 {
 	public byte[] Bios { get; set; }
 	public byte[] Wram { get; set; }
@@ -201,6 +201,13 @@ public partial class GbaMemory
 		Array.Clear( Bios, 0, GbaConstants.BiosSize );
 		GbaBios.HleBiosBlob.AsSpan().CopyTo( Bios.AsSpan() );
 	}
+
+	byte IMemoryBus.Read8( uint address ) => Load8( address );
+	ushort IMemoryBus.Read16( uint address ) => Load16( address );
+	uint IMemoryBus.Read32( uint address ) => Load32( address );
+	void IMemoryBus.Write8( uint address, byte value ) => Store8( address, value );
+	void IMemoryBus.Write16( uint address, ushort value ) => Store16( address, value );
+	void IMemoryBus.Write32( uint address, uint value ) => Store32( address, value );
 
 	public byte Load8( uint address )
 	{

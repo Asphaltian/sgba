@@ -28,10 +28,7 @@
 					int index = i;
 					KeyboardKey key = _layout.Keys[index];
 					<div @key=@index class="@KeyClass( index )" style="@PlaceOf( key )" onmouseenter=@(() => Hover( index )) onmousedown=@(() => Press( index ))>
-						@if ( index == _selected && ShowFocus )
-						{
-							<SelectionRing />
-						}
+						<SelectionRing Active=@IsFocused( index ) />
 						@if ( IconOf( key.Function ) is { } icon )
 						{
 							<SvgPanel Src=@icon class="key-icon" />
@@ -367,6 +364,8 @@
 
 	private static bool IsEmpty( KeyboardKey key ) => key.Function == KeyFunction.Type && key.Letter == '\0';
 
+	private bool IsFocused( int index ) => index == _selected && ShowFocus;
+
 	private bool IsUsable( KeyboardKey key ) => key.Function switch
 	{
 		KeyFunction.Type or KeyFunction.Space or KeyFunction.LineBreak => _prompt.Allows( key.Letter ),
@@ -383,7 +382,7 @@
 		return (key.Function == KeyFunction.Type ? "key" : key.Function == KeyFunction.Submit ? "key action submit" : "key action")
 			+ (IsUsable( key ) ? "" : " disabled")
 			+ (key.Function == KeyFunction.Shift && _shift != Shift.Off || key.Function == KeyFunction.Symbols && _hasSymbols ? " active" : "")
-			+ (index == _selected && ShowFocus ? " focused" : "")
+			+ (IsFocused( index ) ? " focused" : "")
 			+ (index == _flashed ? " pressed" : "");
 	}
 
@@ -417,7 +416,8 @@
 		=> column + columns == _layout.Columns ? ActionKeyWidth : columns * (ColumnWidth + KeyGap) - KeyGap;
 
 	private string PlaceOf( KeyboardKey key )
-		=> $"left: {key.Column * (ColumnWidth + KeyGap)}px; top: {key.Row * (KeyHeight + KeyGap)}px; width: {WidthOf( key.Column, key.Columns )}px; height: {key.Rows * (KeyHeight + KeyGap) - KeyGap}px;";
+		=> $"left: {key.Column * (ColumnWidth + KeyGap)}px; top: {key.Row * (KeyHeight + KeyGap)}px; "
+			+ $"width: {WidthOf( key.Column, key.Columns )}px; height: {key.Rows * (KeyHeight + KeyGap) - KeyGap}px;";
 
 	private string SizeOf( int rows, int columns )
 		=> $"width: {(columns - 1) * (ColumnWidth + KeyGap) + ActionKeyWidth}px; height: {rows * (KeyHeight + KeyGap) - KeyGap}px;";

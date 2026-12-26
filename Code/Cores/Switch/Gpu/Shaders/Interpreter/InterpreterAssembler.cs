@@ -28,24 +28,42 @@ public sealed partial class InterpreterAssembler
 	public static uint[] AssembleVertex( string text, PipelineState state )
 	{
 		InterpreterInterface ports = new( state );
-		return new InterpreterAssembler( text, "MainVs(", ports ).Assemble( ports.VertexInputs );
+		return new InterpreterAssembler( text, "MainVs(", ports ).Read( ports.VertexInputs ).Assemble();
 	}
 
 	public static uint[] AssemblePixel( string text, PipelineState state )
 	{
 		InterpreterInterface ports = new( state );
-		return new InterpreterAssembler( text, "MainPs(", ports ).Assemble( ports.PixelInputs );
+		InterpreterCode code = new InterpreterAssembler( text, "MainPs(", ports ).Read( ports.PixelInputs );
+		List<uint> words = [.. new uint[RecordLayout.OutputCount]];
+		uint unwritten = 0;
+		for ( int i = 0; i < RecordLayout.OutputCount; i++ )
+		{
+			bool isWritten = code.WritesColor( i );
+			if ( !isWritten && unwritten != 0 )
+			{
+				words[i] = unwritten;
+				continue;
+			}
+
+			words[i] = (uint)words.Count;
+			words.AddRange( code.CopyForOutput( i ).Assemble() );
+			if ( !isWritten )
+				unwritten = words[i];
+		}
+
+		return [.. words];
 	}
 
-	public static uint[] AssembleCompute( string text ) => new InterpreterAssembler( text, "MainCs(" ).Assemble( InterpreterInterface.ComputeInputs );
+	public static uint[] AssembleCompute( string text ) => new InterpreterAssembler( text, "MainCs(" ).Read( InterpreterInterface.ComputeInputs ).Assemble();
 
-	private uint[] Assemble( IEnumerable<InterpreterPort> inputs )
+	private InterpreterCode Read( IEnumerable<InterpreterPort> inputs )
 	{
 		foreach ( InterpreterPort port in inputs )
 			Import( port );
 		ReadStatement();
 		AddEnd();
-		return _code.Assemble();
+		return _code;
 	}
 
 	private void AddEnd() => _code.Add( InterpreterOperation.Find( InterpreterOperation.End, default ), -1, [] );

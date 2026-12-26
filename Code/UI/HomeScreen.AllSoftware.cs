@@ -38,7 +38,9 @@ public partial class HomeScreen
 	private int AllSoftwareAddRow => AllSoftwareGameRows;
 	private float AllSoftwareRowStride => AllSoftwareCardHeight + AllSoftwareRowGap;
 	private float AllSoftwareGridWidth => AllSoftwareColumns * AllSoftwareCardWidth + Math.Max( 0, AllSoftwareColumns - 1 ) * AllSoftwareColumnGap;
-	private float AllSoftwareGameContentHeight => AllSoftwareGameRows == 0 ? 0f : AllSoftwareGameRows * AllSoftwareCardHeight + Math.Max( 0, AllSoftwareGameRows - 1 ) * AllSoftwareRowGap;
+	private float AllSoftwareGameContentHeight => AllSoftwareGameRows == 0
+		? 0f
+		: AllSoftwareGameRows * AllSoftwareCardHeight + Math.Max( 0, AllSoftwareGameRows - 1 ) * AllSoftwareRowGap;
 	private float AllSoftwareAddButtonTop => AllSoftwareGridVerticalPadding + AllSoftwareGameContentHeight + AllSoftwareAddButtonTopGap;
 	private float AllSoftwareContentHeight => AllSoftwareAddButtonTop + AllSoftwareAddButtonHeight + AllSoftwareAddButtonBottomGap;
 	private float AllSoftwareMaxScrollY => MathF.Max( 0f, AllSoftwareContentHeight - AllSoftwareScrollViewportHeight );
@@ -51,7 +53,9 @@ public partial class HomeScreen
 		? AllSoftwareScrollbarHeight
 		: MathF.Max( 72f, AllSoftwareScrollbarHeight * (AllSoftwareScrollViewportHeight / AllSoftwareContentHeight) );
 	private float AllSoftwareScrollbarThumbTravel => MathF.Max( 0f, AllSoftwareScrollbarHeight - AllSoftwareScrollbarThumbHeight );
-	private float AllSoftwareScrollbarThumbTop => AllSoftwareScrollbarThumbTravel <= 0f ? 0f : AllSoftwareScrollbarThumbTravel * (AllSoftwareScrollY / MathF.Max( 1f, AllSoftwareMaxScrollY ));
+	private float AllSoftwareScrollbarThumbTop => AllSoftwareScrollbarThumbTravel <= 0f
+		? 0f
+		: AllSoftwareScrollbarThumbTravel * (AllSoftwareScrollY / MathF.Max( 1f, AllSoftwareMaxScrollY ));
 
 	private string AllSoftwareScrollbarThumbStyle
 	{

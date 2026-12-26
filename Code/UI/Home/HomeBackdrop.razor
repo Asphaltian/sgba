@@ -26,14 +26,10 @@
 			return;
 
 		Texture art = Thumbnails.Get( Game, ThumbType.Snap, out bool loading );
-		bool isCover = art == null && !loading;
-		if ( isCover )
-			art = Thumbnails.Get( Game, ThumbType.BoxArt, out loading );
-
 		Texture shown = _layers.Count > 0 ? _layers[^1].Texture : null;
 		if ( art != shown && (art != null || !loading) )
 		{
-			var layer = new BackdropLayer( art, isCover, _started );
+			var layer = new BackdropLayer( art, _started );
 			LayerContainer.AddChild( layer );
 			_layers.Add( layer );
 		}

@@ -162,46 +162,216 @@ public static partial class ARMInterpreter
 
 	private static uint Rn( ARM cpu ) => cpu.R[(cpu.CurInstr >> 16) & 0xF];
 
-	private static void Op_AND( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) & b; Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_AND_S( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) & b; cpu.SetNZ( (res & 0x80000000) != 0, res == 0 ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+	private static void Op_AND( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) & b;
+		Cycles( cpu, c );
+		WriteAlu( cpu, res );
+	}
 
-	private static void Op_EOR( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) ^ b; Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_EOR_S( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) ^ b; cpu.SetNZ( (res & 0x80000000) != 0, res == 0 ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+	private static void Op_AND_S( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) & b;
+		cpu.SetNZ( (res & 0x80000000) != 0, res == 0 );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
 
-	private static void Op_SUB( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) - b; Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_SUB_S( ARM cpu, uint b, int c ) { uint a = Rn( cpu ); uint res = a - b; cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarrySub( a, b ), OverflowSub( a, b ) ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+	private static void Op_EOR( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) ^ b;
+		Cycles( cpu, c );
+		WriteAlu( cpu, res );
+	}
 
-	private static void Op_RSB( ARM cpu, uint b, int c ) { uint res = b - Rn( cpu ); Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_RSB_S( ARM cpu, uint b, int c ) { uint a = Rn( cpu ); uint res = b - a; cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarrySub( b, a ), OverflowSub( b, a ) ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+	private static void Op_EOR_S( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) ^ b;
+		cpu.SetNZ( (res & 0x80000000) != 0, res == 0 );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
 
-	private static void Op_ADD( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) + b; Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_ADD_S( ARM cpu, uint b, int c ) { uint a = Rn( cpu ); uint res = a + b; cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarryAdd( a, b ), OverflowAdd( a, b ) ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+	private static void Op_SUB( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) - b;
+		Cycles( cpu, c );
+		WriteAlu( cpu, res );
+	}
 
-	private static void Op_ADC( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) + b + ((cpu.CPSR & 0x20000000) != 0 ? 1u : 0u); Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_ADC_S( ARM cpu, uint b, int c ) { uint a = Rn( cpu ); uint resTmp = a + b; uint carry = (cpu.CPSR & 0x20000000) != 0 ? 1u : 0u; uint res = resTmp + carry; cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarryAdd( a, b ) | CarryAdd( resTmp, carry ), OverflowAdc( a, b, carry ) ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+	private static void Op_SUB_S( ARM cpu, uint b, int c )
+	{
+		uint a = Rn( cpu );
+		uint res = a - b;
+		cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarrySub( a, b ), OverflowSub( a, b ) );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
 
-	private static void Op_SBC( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) - b - ((cpu.CPSR & 0x20000000) != 0 ? 0u : 1u); Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_SBC_S( ARM cpu, uint b, int c ) { uint a = Rn( cpu ); uint resTmp = a - b; uint carry = (cpu.CPSR & 0x20000000) != 0 ? 0u : 1u; uint res = resTmp - carry; cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarrySub( a, b ) && CarrySub( resTmp, carry ), OverflowSbc( a, b, carry ) ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+	private static void Op_RSB( ARM cpu, uint b, int c )
+	{
+		uint res = b - Rn( cpu );
+		Cycles( cpu, c );
+		WriteAlu( cpu, res );
+	}
 
-	private static void Op_RSC( ARM cpu, uint b, int c ) { uint res = b - Rn( cpu ) - ((cpu.CPSR & 0x20000000) != 0 ? 0u : 1u); Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_RSC_S( ARM cpu, uint b, int c ) { uint a = Rn( cpu ); uint resTmp = b - a; uint carry = (cpu.CPSR & 0x20000000) != 0 ? 0u : 1u; uint res = resTmp - carry; cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarrySub( b, a ) && CarrySub( resTmp, carry ), OverflowSbc( b, a, carry ) ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+	private static void Op_RSB_S( ARM cpu, uint b, int c )
+	{
+		uint a = Rn( cpu );
+		uint res = b - a;
+		cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarrySub( b, a ), OverflowSub( b, a ) );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
 
-	private static void Op_TST( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) & b; cpu.SetNZ( (res & 0x80000000) != 0, res == 0 ); Cycles( cpu, c ); }
-	private static void Op_TEQ( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) ^ b; cpu.SetNZ( (res & 0x80000000) != 0, res == 0 ); Cycles( cpu, c ); }
-	private static void Op_CMP( ARM cpu, uint b, int c ) { uint a = Rn( cpu ); uint res = a - b; cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarrySub( a, b ), OverflowSub( a, b ) ); Cycles( cpu, c ); }
-	private static void Op_CMN( ARM cpu, uint b, int c ) { uint a = Rn( cpu ); uint res = a + b; cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarryAdd( a, b ), OverflowAdd( a, b ) ); Cycles( cpu, c ); }
+	private static void Op_ADD( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) + b;
+		Cycles( cpu, c );
+		WriteAlu( cpu, res );
+	}
 
-	private static void Op_ORR( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) | b; Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_ORR_S( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) | b; cpu.SetNZ( (res & 0x80000000) != 0, res == 0 ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+	private static void Op_ADD_S( ARM cpu, uint b, int c )
+	{
+		uint a = Rn( cpu );
+		uint res = a + b;
+		cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarryAdd( a, b ), OverflowAdd( a, b ) );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
+
+	private static void Op_ADC( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) + b + ((cpu.CPSR & 0x20000000) != 0 ? 1u : 0u);
+		Cycles( cpu, c );
+		WriteAlu( cpu, res );
+	}
+
+	private static void Op_ADC_S( ARM cpu, uint b, int c )
+	{
+		uint a = Rn( cpu );
+		uint resTmp = a + b;
+		uint carry = (cpu.CPSR & 0x20000000) != 0 ? 1u : 0u;
+		uint res = resTmp + carry;
+		cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarryAdd( a, b ) | CarryAdd( resTmp, carry ), OverflowAdc( a, b, carry ) );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
+
+	private static void Op_SBC( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) - b - ((cpu.CPSR & 0x20000000) != 0 ? 0u : 1u);
+		Cycles( cpu, c );
+		WriteAlu( cpu, res );
+	}
+
+	private static void Op_SBC_S( ARM cpu, uint b, int c )
+	{
+		uint a = Rn( cpu );
+		uint resTmp = a - b;
+		uint carry = (cpu.CPSR & 0x20000000) != 0 ? 0u : 1u;
+		uint res = resTmp - carry;
+		cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarrySub( a, b ) && CarrySub( resTmp, carry ), OverflowSbc( a, b, carry ) );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
+
+	private static void Op_RSC( ARM cpu, uint b, int c )
+	{
+		uint res = b - Rn( cpu ) - ((cpu.CPSR & 0x20000000) != 0 ? 0u : 1u);
+		Cycles( cpu, c );
+		WriteAlu( cpu, res );
+	}
+
+	private static void Op_RSC_S( ARM cpu, uint b, int c )
+	{
+		uint a = Rn( cpu );
+		uint resTmp = b - a;
+		uint carry = (cpu.CPSR & 0x20000000) != 0 ? 0u : 1u;
+		uint res = resTmp - carry;
+		cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarrySub( b, a ) && CarrySub( resTmp, carry ), OverflowSbc( b, a, carry ) );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
+
+	private static void Op_TST( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) & b;
+		cpu.SetNZ( (res & 0x80000000) != 0, res == 0 );
+		Cycles( cpu, c );
+	}
+
+	private static void Op_TEQ( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) ^ b;
+		cpu.SetNZ( (res & 0x80000000) != 0, res == 0 );
+		Cycles( cpu, c );
+	}
+
+	private static void Op_CMP( ARM cpu, uint b, int c )
+	{
+		uint a = Rn( cpu );
+		uint res = a - b;
+		cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarrySub( a, b ), OverflowSub( a, b ) );
+		Cycles( cpu, c );
+	}
+
+	private static void Op_CMN( ARM cpu, uint b, int c )
+	{
+		uint a = Rn( cpu );
+		uint res = a + b;
+		cpu.SetNZCV( (res & 0x80000000) != 0, res == 0, CarryAdd( a, b ), OverflowAdd( a, b ) );
+		Cycles( cpu, c );
+	}
+
+	private static void Op_ORR( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) | b;
+		Cycles( cpu, c );
+		WriteAlu( cpu, res );
+	}
+
+	private static void Op_ORR_S( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) | b;
+		cpu.SetNZ( (res & 0x80000000) != 0, res == 0 );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
 
 	private static void Op_MOV( ARM cpu, uint b, int c ) { Cycles( cpu, c ); WriteAlu( cpu, b ); }
-	private static void Op_MOV_S( ARM cpu, uint b, int c ) { cpu.SetNZ( (b & 0x80000000) != 0, b == 0 ); Cycles( cpu, c ); WriteAluS( cpu, b ); }
 
-	private static void Op_BIC( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) & ~b; Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_BIC_S( ARM cpu, uint b, int c ) { uint res = Rn( cpu ) & ~b; cpu.SetNZ( (res & 0x80000000) != 0, res == 0 ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+	private static void Op_MOV_S( ARM cpu, uint b, int c )
+	{
+		cpu.SetNZ( (b & 0x80000000) != 0, b == 0 );
+		Cycles( cpu, c );
+		WriteAluS( cpu, b );
+	}
+
+	private static void Op_BIC( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) & ~b;
+		Cycles( cpu, c );
+		WriteAlu( cpu, res );
+	}
+
+	private static void Op_BIC_S( ARM cpu, uint b, int c )
+	{
+		uint res = Rn( cpu ) & ~b;
+		cpu.SetNZ( (res & 0x80000000) != 0, res == 0 );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
 
 	private static void Op_MVN( ARM cpu, uint b, int c ) { uint res = ~b; Cycles( cpu, c ); WriteAlu( cpu, res ); }
-	private static void Op_MVN_S( ARM cpu, uint b, int c ) { uint res = ~b; cpu.SetNZ( (res & 0x80000000) != 0, res == 0 ); Cycles( cpu, c ); WriteAluS( cpu, res ); }
+
+	private static void Op_MVN_S( ARM cpu, uint b, int c )
+	{
+		uint res = ~b;
+		cpu.SetNZ( (res & 0x80000000) != 0, res == 0 );
+		Cycles( cpu, c );
+		WriteAluS( cpu, res );
+	}
 
 	private static bool IsLogical( int op ) => op is 0 or 1 or 8 or 9 or 12 or 13 or 14 or 15;
 

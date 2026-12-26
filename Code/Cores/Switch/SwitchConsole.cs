@@ -5,6 +5,8 @@ public sealed class SwitchConsole
 	private const int AddressBits = 36;
 	private const string CardRoot = "switch/sdmc";
 	private const string CodeRoot = "switch/code";
+	private const uint NormalMode = 0;
+	private const uint BoostMode = 1;
 
 	private readonly BaseFileSystem _files;
 	private readonly byte[] _font;
@@ -24,8 +26,19 @@ public sealed class SwitchConsole
 	public FileStore Card { get; }
 	public SaveDataStorage SaveData { get; }
 	public string PlayerName { get; set; } = "Player";
-	public uint[] PerformanceConfigurations { get; } = [0x00020003, 0x00020001];
+	public SystemLanguage Language { get; init; } = SystemLanguage.English;
+	public uint[] PerformanceConfigurations { get; } = [0x00020003, 0x00020004];
 	public byte[] PlayerIcon { get; set; } = [];
+
+	public bool IsHandheld
+	{
+		get => Input.IsHandheld;
+		init => Input.IsHandheld = value;
+	}
+
+	public uint PerformanceMode => IsHandheld ? NormalMode : BoostMode;
+	public int OutputWidth => IsHandheld ? Display.PanelWidth : Display.Width;
+	public int OutputHeight => IsHandheld ? Display.PanelHeight : Display.Height;
 
 	public SwitchConsole( BaseFileSystem files, byte[] font, IProgram program, IGpuRenderer renderer )
 	{
@@ -81,6 +94,8 @@ public sealed class SwitchConsole
 		"audren:u" => new AudioRendererManager( this ),
 		"bcat:u" or "bcat:a" or "bcat:m" or "bcat:s" => new DeliveryCacheFactory( Kernel ),
 		"bsd:u" or "bsd:s" => new SocketService(),
+		"bt" => new BluetoothService( Kernel ),
+		"btm:u" => new BluetoothManagerFactory( Kernel ),
 		"caps:su" => new ScreenshotService(),
 		"csrng" => new RandomService(),
 		"ectx:aw" => new ErrorContextService(),
@@ -88,6 +103,7 @@ public sealed class SwitchConsole
 		"friend:u" or "friend:a" or "friend:v" or "friend:m" or "friend:s" => new FriendServiceFactory( Kernel ),
 		"fsp-srv" => new FileSystemProxy( this ),
 		"hid" => new InputService( this ),
+		"hwopus" => new OpusDecoderManager(),
 		"lm" => new LogService(),
 		"mm:u" => new ClockRequestService(),
 		"nfp:user" or "nfc:user" or "nfc:mf:u" => new NearFieldFactory( Kernel ),
@@ -101,7 +117,7 @@ public sealed class SwitchConsole
 		"pl:u" => new FontService( this ),
 		"prepo:u" => new PlayReportService( this ),
 		"psm" => new BatteryService( this ),
-		"set" => new SettingsService(),
+		"set" => new SettingsService( this ),
 		"set:sys" => new SystemSettingsService(),
 		"sfdnsres" => new NameResolverService(),
 		"ssl" => new SecureSocketService(),

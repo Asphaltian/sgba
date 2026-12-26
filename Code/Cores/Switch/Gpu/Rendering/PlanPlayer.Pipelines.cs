@@ -22,6 +22,7 @@ public sealed partial class PlanPlayer
 	private const float ProofInterval = 0.1f;
 	private const int WarmingLimit = 128;
 	private const float MergeSeconds = 30f;
+	private const long HeldCost = 1L << 48;
 
 	private readonly HashSet<PipelineVariant> _ready = new();
 	private readonly HashSet<ShaderParts> _readyParts = new();
@@ -33,7 +34,7 @@ public sealed partial class PlanPlayer
 	private readonly Dictionary<(ImageFormat, ImageFormat, int), RenderTarget> _warmingTargets = new();
 	private readonly List<ProgramBatch> _waiting;
 	private readonly HashSet<ShaderProgram> _needed = new();
-	private readonly HashSet<ShaderProgram> _interpreted = new();
+	private readonly Dictionary<RenderSurface, int> _drawCounts = new();
 	private readonly List<ShaderBatch> _batches = new();
 	private readonly List<ShaderBatch> _retries = new();
 	private ShaderBatch _merge;
@@ -99,7 +100,7 @@ public sealed partial class PlanPlayer
 		if ( _batches.Count > 0 || _waiting.Count == 0 )
 			return;
 
-		ProgramBatch next = _waiting.MaxBy( batch => (batch.Programs.Count( _needed.Contains ), batch.Programs.Count( _interpreted.Contains )) );
+		ProgramBatch next = _waiting.MaxBy( batch => batch.Programs.Sum( program => program.GetCost( Queue.PlayedFrame ) ) );
 		_batches.Add( new ShaderBatch( next, _files ) );
 		_waiting.Remove( next );
 	}
@@ -122,9 +123,16 @@ public sealed partial class PlanPlayer
 	private void FindNeeded( FramePlan plan )
 	{
 		_needed.Clear();
-		_interpreted.Clear();
-		if ( _waiting.Count == 0 && _batches.Count == 0 && Queue.NewBatches.IsEmpty )
+		_drawCounts.Clear();
+		if ( _waiting.Count == 0 && _batches.Count == 0 && Queue.NewBatches.IsEmpty && !Queue.IsHolding )
 			return;
+
+		Queue.PlayedFrame = plan.Frame;
+		foreach ( ref readonly PlanStep step in plan.Steps )
+		{
+			if ( step.Kind == PlanStepKind.Draw )
+				_drawCounts[step.Color] = _drawCounts.GetValueOrDefault( step.Color ) + step.Count;
+		}
 
 		foreach ( ref readonly PlanStep step in plan.Steps )
 		{
@@ -133,10 +141,18 @@ public sealed partial class PlanPlayer
 
 			Pipeline chosen = Choose( step );
 			if ( chosen != step.Pipeline )
-				_interpreted.Add( program );
-			if ( !chosen.Program.IsReady )
-				_needed.Add( chosen.Program );
+				program.AddCost( plan.Frame, EstimateCost( step ) );
+			if ( !chosen.Program.IsReady && _needed.Add( chosen.Program ) )
+				chosen.Program.AddCost( plan.Frame, HeldCost );
 		}
+	}
+
+	private long EstimateCost( in PlanStep step )
+	{
+		ShaderProgram program = step.Pipeline.Program;
+		return program.IsCompute
+			? (long)program.Compute.Length * step.Threads.x * step.Threads.y * step.Threads.z
+			: (long)program.Pixel.Length * step.Color.Width * step.Color.Height * step.Count / _drawCounts[step.Color];
 	}
 
 	private void Prove( in PipelineVariant variant )

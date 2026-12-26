@@ -32,8 +32,6 @@ public sealed class Vp9Frame
 	public int SuperColumns { get; private set; }
 	public int SuperRows { get; private set; }
 
-	public int VectorsSize => Columns * Rows * VectorSize;
-
 	public void Begin( Vp9Parameters parameters, Vp9Picture target )
 	{
 		Parameters = parameters;

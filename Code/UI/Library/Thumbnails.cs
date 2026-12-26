@@ -14,6 +14,7 @@ public enum ThumbType
 public static class Thumbnails
 {
 	private const string CacheRoot = "thumbnails";
+	private const int SnapQuality = 90;
 	private const string BaseUrl = "https://raw.githubusercontent.com/libretro-thumbnails/";
 	private const int MaxLinkDepth = 4;
 	private const int MaxLinkLength = 512;
@@ -61,7 +62,8 @@ public static class Thumbnails
 			string platform = SystemRegistry.ById( game.SystemId ).LibretroPlatform;
 			if ( platform == null )
 			{
-				entry.Texture = type == ThumbType.BoxArt && game.Assets?.Icon is { } icon ? Bitmap.CreateFromBytes( icon )?.ToTexture() : null;
+				byte[] image = ReadOwnImage( game, type );
+				entry.Texture = image == null ? null : (await GameTask.RunInThreadAsync( () => Bitmap.CreateFromBytes( image ) ))?.ToTexture();
 				entry.Missing = entry.Texture is null;
 				Trim();
 				return;
@@ -89,6 +91,50 @@ public static class Thumbnails
 		}
 	}
 
+	private static byte[] ReadOwnImage( GameEntry game, ThumbType type ) => type switch
+	{
+		ThumbType.BoxArt => game.Assets?.Icon,
+		ThumbType.Snap when FileSystem.Data.FileExists( SnapPathOf( game ) ) => FileSystem.Data.ReadAllBytes( SnapPathOf( game ) ).ToArray(),
+		_ => null
+	};
+
+	private static string SnapPathOf( GameEntry game ) => $"{CacheRoot}/{game.SystemId}/{DirectoryOf( ThumbType.Snap )}/{game.NoIntroName}.jpg";
+
+	public static void KeepSnap( GameEntry game, IVideoOutput screen )
+	{
+		if ( SystemRegistry.ById( game.SystemId ).LibretroPlatform != null )
+			return;
+
+		int width = screen.Width;
+		int height = screen.Height;
+		screen.CaptureScreenshotAsync( pixels => _ = StoreSnapAsync( game, pixels, width, height ) );
+	}
+
+	private static async Task StoreSnapAsync( GameEntry game, byte[] pixels, int width, int height )
+	{
+		if ( pixels == null )
+			return;
+
+		await GameTask.RunInThreadAsync( () =>
+		{
+			FileSystem.Data.CreateDirectory( $"{CacheRoot}/{game.SystemId}/{DirectoryOf( ThumbType.Snap )}" );
+			FileSystem.Data.WriteAllBytes( SnapPathOf( game ), EncodeSnap( pixels, width, height ) );
+		} );
+		await GameTask.MainThread();
+		_entries.Remove( (game.Path, ThumbType.Snap) );
+	}
+
+	private static byte[] EncodeSnap( byte[] pixels, int width, int height )
+	{
+		Color[] colors = new Color[width * height];
+		for ( int i = 0; i < colors.Length; i++ )
+			colors[i] = new Color32( pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2] );
+
+		using Bitmap picture = new( width, height );
+		picture.SetPixels( colors );
+		return picture.ToJpg( SnapQuality );
+	}
+
 	private static void Trim()
 	{
 		while ( true )
@@ -114,11 +160,12 @@ public static class Thumbnails
 		}
 	}
 
-	internal static string RepositoryOf( string platform ) => platform.Replace( ' ', '_' );
+	private static string RepositoryOf( string platform ) => platform.Replace( ' ', '_' );
 
 	private static async Task<bool> DownloadAsync( Entry entry, GameEntry game, string platform, string directory, string path )
 	{
-		var index = await ThumbnailIndex.GetAsync( platform, directory );
+		IndexSource source = new( $"libretro-thumbnails/{RepositoryOf( platform )}", directory, ".png", $"{CacheRoot}/index/{platform}/{directory}.txt" );
+		var index = await LibretroIndex.GetAsync( source );
 		if ( index == null )
 			return false;
 
@@ -126,7 +173,7 @@ public static class Thumbnails
 		byte[] image = name == null ? null : await RequestImageAsync( platform, directory, name );
 		if ( name != null && image == null && index.FromCache )
 		{
-			index = await ThumbnailIndex.RefreshAsync( platform, directory, index );
+			index = await LibretroIndex.RefreshAsync( source, index );
 			if ( index == null || index.FromCache )
 				return false;
 

@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-
 namespace Emulotl.Switch;
 
 public sealed class ControllerSupport( AppletSession session ) : LibraryApplet( session )
@@ -10,7 +8,6 @@ public sealed class ControllerSupport( AppletSession session ) : LibraryApplet( 
 	private const int ArgumentSize = 7;
 	private const int OtherResultSize = 8;
 	private const int ResultSize = 12;
-	private const uint HandheldId = 0x20;
 
 	public override void Start()
 	{
@@ -32,7 +29,6 @@ public sealed class ControllerSupport( AppletSession session ) : LibraryApplet( 
 	{
 		byte[] result = new byte[ResultSize];
 		result[0] = 1;
-		BinaryPrimitives.WriteUInt32LittleEndian( result.AsSpan( 4 ), HandheldId );
 		Finish( result );
 	}
 }

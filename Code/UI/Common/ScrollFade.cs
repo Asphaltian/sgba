@@ -19,6 +19,20 @@ public sealed class ScrollFade : Panel
 		Style.ZIndex = 2;
 	}
 
+	public static void ShowRow( Panel list, int row, int count )
+	{
+		if ( !list.IsValid() )
+			return;
+
+		float view = list.Box.Rect.Height;
+		float rowHeight = (list.ScrollSize.y + view) / count;
+		float top = row * rowHeight;
+		float scroll = list.ScrollOffset.y;
+		float margin = FadeLength * list.ScaleToScreen;
+		if ( rowHeight + margin * 2f < view )
+			list.ScrollTo( new Vector2( 0f, scroll.Clamp( top + rowHeight + margin - view, top - margin ) ) );
+	}
+
 	public override void OnDraw( Painter painter )
 	{
 		int index = SiblingIndex;

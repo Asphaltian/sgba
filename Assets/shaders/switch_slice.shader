@@ -4,6 +4,7 @@ import sbox.compute.v1;
 
 Texture2D<float4> Source;
 Texture2DMS<float4> Samples;
+Texture2D<uint> Image;
 RWTexture2D<float4> Plane;
 RWTexture2DArray<float4> Planes;
 RWTexture3D<float4> Volume;
@@ -13,9 +14,12 @@ int uWidth;
 int uHeight;
 int uSamples;
 int uHostSamples;
+int uIsImage;
 
 float4 Load( int2 texel )
 {
+	if ( uIsImage != 0 )
+		return asfloat( Image.Load( int3( texel, 0 ) ) );
 	if ( uSamples == 0 )
 		return Source.Load( int3( texel, 0 ) );
 

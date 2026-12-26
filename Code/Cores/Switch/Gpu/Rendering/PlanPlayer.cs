@@ -260,6 +260,10 @@ public sealed partial class PlanPlayer
 					bound = null;
 					CopySlice( step );
 					break;
+				case PlanStepKind.BindImage:
+					bound = null;
+					BindImage( step.Target.Host );
+					break;
 				case PlanStepKind.CopyWords or PlanStepKind.PatchWords:
 					bound = null;
 					CopyWords( step );
@@ -294,6 +298,14 @@ public sealed partial class PlanPlayer
 		Graphics.CopyTexture( step.Source.Host, step.Target.Host, 0, 0, step.Level, step.Layer );
 	}
 
+	private void BindImage( Texture image )
+	{
+		_list.ClearRenderTarget();
+		_list.ResourceBarrierTransition( image, ResourceState.UnorderedAccess );
+		_list.Attributes.Set( ShaderSource.Image, image );
+		_hasCommands = true;
+	}
+
 	private void CopySlice( in PlanStep step )
 	{
 		const int Plane = 0;
@@ -312,7 +324,9 @@ public sealed partial class PlanPlayer
 		_list.ClearRenderTarget();
 		_list.ResourceBarrierTransition( source.Host, Readable );
 		_list.ResourceBarrierTransition( step.Target.Host, ResourceState.UnorderedAccess );
-		_list.Attributes.Set( source.Samples.Count > 1 ? "Samples" : "Source", source.Host );
+		bool isImage = source.Format == ImageFormat.R32_UINT;
+		_list.Attributes.Set( isImage ? ShaderSource.Image : source.Samples.Count > 1 ? "Samples" : "Source", source.Host );
+		_list.Attributes.Set( "uIsImage", isImage ? 1 : 0 );
 		_list.Attributes.Set( "uSamples", source.Samples.CountBits );
 		_list.Attributes.Set( "uHostSamples", source.Samples.HostCount );
 		_list.Attributes.Set( shape == Volume ? "Volume" : shape == Planes ? "Planes" : "Plane", step.Target.Host, shape == Volume ? -1 : step.Level );

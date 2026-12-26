@@ -19,6 +19,7 @@ public sealed class TranslatedShader
 	public Interpolation[] Interpolations { get; } = new Interpolation[UserAttributes];
 	public List<TextureBinding> Textures { get; } = new();
 	public HashSet<int> FixedLevels { get; } = new();
+	public TextureBinding? Image { get; set; }
 	public List<int> Storages { get; } = new();
 	public HashSet<int> WrittenStorages { get; } = new();
 	public bool UsesSharedMemory { get; set; }
@@ -26,6 +27,8 @@ public sealed class TranslatedShader
 	public byte ClipDistances { get; set; }
 	public bool WritesPointSize { get; set; }
 	public bool WritesPosition { get; set; }
+	public bool WritesLayer { get; set; }
+	public bool ReadsLayer { get; set; }
 	public bool ReadsPosition { get; set; }
 	public bool ReadsPointCoordinate { get; set; }
 	public bool ReadsFacing { get; set; }

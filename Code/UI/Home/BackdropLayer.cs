@@ -13,13 +13,12 @@ public sealed class BackdropLayer : Panel
 	public Texture Texture { get; }
 	public bool IsOpaque => _progress >= 1f;
 
-	public BackdropLayer( Texture texture, bool isCover, bool fade )
+	public BackdropLayer( Texture texture, bool fade )
 	{
 		Texture = texture;
 		_progress = fade ? 0f : 1f;
 
 		AddClass( texture is null ? "home-backdrop-layer" : "home-backdrop-layer art" );
-		SetClass( "cover", isCover );
 		Style.SetBackgroundImage( texture );
 		Style.Opacity = _progress;
 	}

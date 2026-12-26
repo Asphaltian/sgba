@@ -86,11 +86,19 @@ public sealed class SwitchScreen : IVideoOutput
 
 	public byte[] CaptureScreenshot()
 	{
-		lock ( _lock )
-			return [.. _pixels];
+		if ( !GpuReady )
+			return null;
+
+		byte[] pixels = new byte[Width * Height * FrameImage.PixelSize];
+		OutputTexture.GetPixels( (0, 0, Width, Height), 0, 0, pixels.AsSpan(), ImageFormat.RGBA8888 );
+		return pixels;
 	}
 
-	public void CaptureScreenshotAsync( Action<byte[]> callback ) => callback?.Invoke( CaptureScreenshot() );
-
-	public void ApplyDisplayOptions( in DisplayOptions options ) { }
+	public void CaptureScreenshotAsync( Action<byte[]> callback )
+	{
+		if ( GpuReady )
+			OutputTexture.GetPixelsAsync<byte>( pixels => callback?.Invoke( pixels.ToArray() ), ImageFormat.RGBA8888, (0, 0, Width, Height) );
+		else
+			callback?.Invoke( null );
+	}
 }

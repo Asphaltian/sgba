@@ -1,42 +1,122 @@
 @namespace Emulotl
 
-@inherits ModalPanel
+@inherits TabbedPage
 
 <root class="@RootClass">
 	<div class="page-title">#settings.title</div>
 	<div class="page-rule top" />
 	<div class="page-rule bottom" />
+	<div class="page-divider" />
 
-	<div class="page-body settings-body">
-		<div class="settings-section">
-			<div class="settings-heading">#settings.screen</div>
-			<ListRow IsToggle=@true Label="#settings.classicfeel" Detail="#settings.classicfeel.detail" Focused=@(_selected == ClassicFeelRow) On=@GamePreferences.ReproduceClassicFeel Hovered=@(() => Hover( ClassicFeelRow )) Clicked=@(() => Activate( ClassicFeelRow )) />
-			<ListRow IsToggle=@true Label="#settings.smallscreen" Detail="#settings.smallscreen.detail" Focused=@(_selected == SmallScreenRow) On=@GamePreferences.DisplayWithSmallScreen Hovered=@(() => Hover( SmallScreenRow )) Clicked=@(() => Activate( SmallScreenRow )) />
-		</div>
+	<div class="@(ChoosingOption ? "page-body selection-blocked" : "page-body")">
+		<SideTabs Labels=@TabLabels Selected=@Tab Focused=@OnTabs Clicked=@ClickTab />
 
-		<div class="settings-section">
-			<div class="settings-heading">#settings.support</div>
-			<ListRow Label="Discord" Value=@DiscordAddress Focused=@(_selected == DiscordRow) Hovered=@(() => Hover( DiscordRow )) Clicked=@(() => Activate( DiscordRow )) />
-			<ListRow Label="GitHub" Value=@GitHubAddress Focused=@(_selected == GitHubRow) Hovered=@(() => Hover( GitHubRow )) Clicked=@(() => Activate( GitHubRow )) />
+		<div class="settings-content">
+			@switch ( Tab )
+			{
+				case ScreenTab:
+					<ListRow IsToggle=@true
+						Label="#settings.classicfeel"
+						Detail="#settings.classicfeel.detail"
+						On=@GamePreferences.ReproduceClassicFeel
+						Focused=@IsFocused( ClassicFeelRow )
+						Hovered=@(() => Hover( ClassicFeelRow ))
+						Clicked=@(() => ActivateRow( ClassicFeelRow )) />
+					<ListRow IsToggle=@true
+						Label="#settings.smallscreen"
+						Detail="#settings.smallscreen.detail"
+						On=@GamePreferences.DisplayWithSmallScreen
+						Focused=@IsFocused( SmallScreenRow )
+						Hovered=@(() => Hover( SmallScreenRow ))
+						Clicked=@(() => ActivateRow( SmallScreenRow )) />
+					<ListRow Label="#settings.layout"
+						Value=@LayoutLabels[(int)GamePreferences.ScreenLayout]
+						Focused=@IsFocused( LayoutRow )
+						Hovered=@(() => Hover( LayoutRow ))
+						Clicked=@(() => ActivateRow( LayoutRow )) />
+					<ListRow Label="#settings.mode"
+						Value=@ModeLabels[ModeIndex]
+						Focused=@IsFocused( ModeRow )
+						Hovered=@(() => Hover( ModeRow ))
+						Clicked=@(() => ActivateRow( ModeRow )) />
+					break;
+				case SoundTab:
+					<ListRow Label="#settings.gamevolume"
+						Level=@GamePreferences.GameVolume
+						LevelCount=@GamePreferences.MaxVolume
+						LevelChanged=@SetGameVolume
+						Focused=@IsFocused( GameVolumeRow )
+						Hovered=@(() => Hover( GameVolumeRow )) />
+					<ListRow Label="#settings.menuvolume"
+						Level=@GamePreferences.MenuVolume
+						LevelCount=@GamePreferences.MaxVolume
+						LevelChanged=@SetMenuVolume
+						Focused=@IsFocused( MenuVolumeRow )
+						Hovered=@(() => Hover( MenuVolumeRow )) />
+					break;
+				case ControllersTab:
+					<ListRow IsToggle=@true
+						Label="#settings.vibration"
+						On=@GamePreferences.Vibration
+						Focused=@IsFocused( VibrationRow )
+						Hovered=@(() => Hover( VibrationRow ))
+						Clicked=@(() => ActivateRow( VibrationRow )) />
+					break;
+				case SupportTab:
+					<ListRow Label="Discord"
+						Value=@DiscordAddress
+						Focused=@IsFocused( DiscordRow )
+						Hovered=@(() => Hover( DiscordRow ))
+						Clicked=@(() => ActivateRow( DiscordRow )) />
+					<ListRow Label="GitHub"
+						Value=@GitHubAddress
+						Focused=@IsFocused( GitHubRow )
+						Hovered=@(() => Hover( GitHubRow ))
+						Clicked=@(() => ActivateRow( GitHubRow )) />
+					break;
+			}
 		</div>
 	</div>
+
+	<OptionDialog @ref=Options />
 </root>
 
 @code
 {
+	private const int ScreenTab = 0;
+	private const int SoundTab = 1;
+	private const int ControllersTab = 2;
+	private const int SupportTab = 3;
+
 	private const int ClassicFeelRow = 0;
 	private const int SmallScreenRow = 1;
-	private const int DiscordRow = 2;
-	private const int GitHubRow = 3;
+	private const int LayoutRow = 2;
+	private const int ModeRow = 3;
+	private const int GameVolumeRow = 0;
+	private const int MenuVolumeRow = 1;
+	private const int VibrationRow = 0;
+	private const int DiscordRow = 0;
+	private const int GitHubRow = 1;
 
 	private const string DiscordAddress = "discord.gg/rbCJdZjewf";
 	private const string GitHubAddress = "github.com/Asphaltian/sgba";
 
+	private static readonly string[] TabLabels = ["#settings.screen", "#settings.sound", "#settings.controllers", "#settings.support"];
+	private static readonly string[] LayoutLabels = ["#settings.layout.vertical", "#settings.layout.sidebyside", "#settings.layout.largeupper", "#settings.layout.largetouch"];
+	private static readonly string[] ModeLabels = ["#settings.mode.tv", "#settings.mode.handheld"];
+
 	public static SettingsModal Current { get; private set; }
 
-	protected override bool IsPage => true;
+	protected override int TabCount => TabLabels.Length;
 
-	private int _selected;
+	protected override int RowCount => Tab switch
+	{
+		ScreenTab => 4,
+		ControllersTab => 1,
+		_ => 2
+	};
+
+	private static int ModeIndex => GamePreferences.PlayHandheld ? 1 : 0;
 
 	protected override void OnEnabled()
 	{
@@ -50,37 +130,66 @@
 			Current = null;
 	}
 
-	public void Show()
-	{
-		_selected = ClassicFeelRow;
-		Reveal();
-	}
+	public void Show() => RevealFirstTab();
 
-	private void Hover( int row )
+	protected override void ActivateRow( int row )
 	{
-		FocusInput.SetMouse();
-		_selected = row;
-	}
-
-	private void Activate( int row )
-	{
-		switch ( row )
+		switch ( Tab, row )
 		{
-			case ClassicFeelRow:
-				GamePreferences.SetReproduceClassicFeel( !GamePreferences.ReproduceClassicFeel );
+			case (ScreenTab, ClassicFeelRow):
+				GamePreferences.ReproduceClassicFeel = !GamePreferences.ReproduceClassicFeel;
 				PlayToggle( GamePreferences.ReproduceClassicFeel );
 				break;
-			case SmallScreenRow:
+			case (ScreenTab, SmallScreenRow):
 				GamePreferences.DisplayWithSmallScreen = !GamePreferences.DisplayWithSmallScreen;
 				PlayToggle( GamePreferences.DisplayWithSmallScreen );
 				break;
-			case DiscordRow:
+			case (ScreenTab, LayoutRow):
+				Options.Open( "#settings.layout", LayoutLabels, (int)GamePreferences.ScreenLayout, index => GamePreferences.ScreenLayout = (ScreenLayout)index );
+				break;
+			case (ScreenTab, ModeRow):
+				Options.Open( "#settings.mode", ModeLabels, ModeIndex, index => GamePreferences.PlayHandheld = index == 1 );
+				break;
+			case (ControllersTab, VibrationRow):
+				GamePreferences.Vibration = !GamePreferences.Vibration;
+				PlayToggle( GamePreferences.Vibration );
+				break;
+			case (SupportTab, DiscordRow):
 				OpenLink( DiscordAddress );
 				break;
-			case GitHubRow:
+			case (SupportTab, GitHubRow):
 				OpenLink( GitHubAddress );
 				break;
 		}
+	}
+
+	protected override void AdjustRow( int row, int step )
+	{
+		if ( Tab != SoundTab )
+			base.AdjustRow( row, step );
+		else if ( row == GameVolumeRow )
+			SetGameVolume( GamePreferences.GameVolume + step );
+		else
+			SetMenuVolume( GamePreferences.MenuVolume + step );
+	}
+
+	private static void SetGameVolume( int volume )
+	{
+		if ( volume is < 0 or > GamePreferences.MaxVolume )
+			return;
+
+		GamePreferences.GameVolume = volume;
+		Sound.Play( UiSound.Move ).Volume *= volume / (float)GamePreferences.MaxVolume;
+	}
+
+	private static void SetMenuVolume( int volume )
+	{
+		if ( volume is < 0 or > GamePreferences.MaxVolume )
+			return;
+
+		GamePreferences.MenuVolume = volume;
+		GamePreferences.ApplyMenuVolume();
+		Sound.Play( UiSound.Move );
 	}
 
 	private static void PlayToggle( bool on ) => Sound.Play( on ? UiSound.ToggleOn : UiSound.ToggleOff );
@@ -91,17 +200,8 @@
 		Game.Overlay.OpenUrl( $"https://{address}" );
 	}
 
-	protected override void OnNavigate( FocusInput.NavTriggers nav )
-	{
-		int next = (_selected + (nav.Down ? 1 : 0) - (nav.Up ? 1 : 0)).Clamp( ClassicFeelRow, GitHubRow );
-		if ( next == _selected )
-			return;
-
-		_selected = next;
-		Sound.Play( UiSound.Move );
-	}
-
-	protected override void OnAccept() => Activate( _selected );
-
-	protected override int BuildHash() => HashCode.Combine( IsVisible, _selected, GamePreferences.ReproduceClassicFeel, GamePreferences.DisplayWithSmallScreen );
+	protected override int BuildHash() => HashCode.Combine(
+		base.BuildHash(),
+		HashCode.Combine( GamePreferences.ReproduceClassicFeel, GamePreferences.DisplayWithSmallScreen, GamePreferences.ScreenLayout, GamePreferences.PlayHandheld ),
+		HashCode.Combine( GamePreferences.GameVolume, GamePreferences.MenuVolume, GamePreferences.Vibration ) );
 }

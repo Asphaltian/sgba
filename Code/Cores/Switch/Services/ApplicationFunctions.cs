@@ -7,6 +7,7 @@ public sealed class ApplicationFunctions( SwitchConsole console ) : Service
 	private const uint NotAvailable = 128 | 2 << 9;
 	private const uint PreselectedUser = 2;
 	private const uint StoredInConsole = 1;
+	private const int LanguagesOffset = 0x302C;
 	private const int VersionOffset = 0x3060;
 	private const int VersionSize = 16;
 	private const int SaveSizeOffset = 0x3080;
@@ -31,7 +32,7 @@ public sealed class ApplicationFunctions( SwitchConsole console ) : Service
 			case 20:
 				return Reply( call, 0ul );
 			case 21:
-				return Reply( call, SettingsService.Language );
+				return Reply( call, console.Language.ChooseFrom( BinaryPrimitives.ReadUInt32LittleEndian( _control.AsSpan( LanguagesOffset ) ) ).Code );
 			case 22:
 			case 30:
 			case 31:

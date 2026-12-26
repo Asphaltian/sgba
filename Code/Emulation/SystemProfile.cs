@@ -54,6 +54,7 @@ public sealed class SystemProfile
 	public int FramesAhead { get; init; } = 1;
 	public required InputButton[] Buttons { get; init; }
 	public InputStick[] Sticks { get; init; } = [];
+	public string[] MenuButtons { get; init; } = ["UI_ZL", "UI_ZR"];
 	public bool HasTouchscreen { get; init; }
 	public Func<IConsoleLink> CreateLink { get; init; }
 	public bool HasLink => CreateLink != null;

@@ -37,8 +37,8 @@ public sealed class DisplayService( SwitchConsole console ) : Service
 			case 2101:
 				return 0;
 			case 1102:
-				call.Write( (long)Display.Width );
-				call.Write( (long)Display.Height );
+				call.Write( (long)Display.PanelWidth );
+				call.Write( (long)Display.PanelHeight );
 				return 0;
 			case 2020:
 				call.ReadData( DisplayNameSize, 1 );
@@ -103,8 +103,8 @@ public sealed class SystemDisplayService( SwitchConsole console ) : Service
 			case 2204:
 				return Reply( call, 0ul );
 			case 1203:
-				call.Write( Display.Width );
-				call.Write( Display.Height );
+				call.Write( console.OutputWidth );
+				call.Write( console.OutputHeight );
 				return 0;
 			case 1204:
 			case 2201:
@@ -116,8 +116,8 @@ public sealed class SystemDisplayService( SwitchConsole console ) : Service
 			case 2312:
 				return DisplayService.CreateLayer( call, console.Display );
 			case 3200:
-				call.Write( Display.Width );
-				call.Write( Display.Height );
+				call.Write( console.OutputWidth );
+				call.Write( console.OutputHeight );
 				call.Write( RefreshRate );
 				call.Write( 0u );
 				return 0;

@@ -9,7 +9,7 @@ public sealed class PerformanceService( SwitchConsole console ) : Service
 			case 0:
 				return Open( call, new PerformanceSession( console.PerformanceConfigurations ) );
 			case 1:
-				return Reply( call, 0u );
+				return Reply( call, console.PerformanceMode );
 			case 6:
 				return Reply( call, false );
 			default:

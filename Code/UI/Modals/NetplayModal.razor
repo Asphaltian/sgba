@@ -4,7 +4,7 @@
 
 @namespace Emulotl
 
-@inherits ModalPanel
+@inherits TabbedPage
 
 <root class="@RootClass">
 	<div class="page-title">#netplay.title</div>
@@ -13,24 +13,22 @@
 	<div class="page-divider" />
 
 	<div class="@(ChoosingOption ? "page-body selection-blocked" : "page-body")">
-		<div class="netplay-tabs">
-			@for ( int i = 0; i < TabLabels.Length; i++ )
-			{
-				int tab = i;
-				<div class="@TabClass( tab )" onclick=@(() => ClickTab( tab ))>
-					<SelectionRing Active=@(_onTabs && _tab == tab && FocusInput.UseGamepad) />
-					<div class="netplay-tab-mark" />
-					@TabLabels[tab]
-				</div>
-			}
-		</div>
+		<SideTabs Labels=@TabLabels Selected=@Tab Focused=@OnTabs Clicked=@ClickTab />
 
 		<div class="netplay-content">
-			@if ( _tab == TabHost )
+			@if ( Tab == TabHost )
 			{
 				<div class="netplay-options">
-					<ListRow Label="#netplay.game" Value=@HostGameLabel Focused=@IsFocused( HostGameRow ) Hovered=@(() => Hover( HostGameRow )) Clicked=@(() => OpenOptions( HostGameRow )) />
-					<ListRow Label="#netplay.visibility" Value=@VisibilityLabels[_visibility] Focused=@IsFocused( HostVisibilityRow ) Hovered=@(() => Hover( HostVisibilityRow )) Clicked=@(() => OpenOptions( HostVisibilityRow )) />
+					<ListRow Label="#netplay.game"
+						Value=@HostGameLabel
+						Focused=@IsFocused( HostGameRow )
+						Hovered=@(() => Hover( HostGameRow ))
+						Clicked=@(() => ActivateRow( HostGameRow )) />
+					<ListRow Label="#netplay.visibility"
+						Value=@VisibilityLabels[_visibility]
+						Focused=@IsFocused( HostVisibilityRow )
+						Hovered=@(() => Hover( HostVisibilityRow ))
+						Clicked=@(() => ActivateRow( HostVisibilityRow )) />
 				</div>
 				<div class="netplay-preview">
 					@if ( HostGame != null )
@@ -56,44 +54,30 @@
 					{
 						int index = i;
 						LobbyInformation lobby = _lobbies[index];
-						<ListRow Label=@lobby.GetGameTitle() Detail=@lobby.GetHostName() Value=@lobby.GetPlayerCount() Pressed=@IsLaunching( index ) Focused=@IsFocused( index ) Hovered=@(() => Hover( index )) Clicked=@(() => JoinLobby( index )) />
+						<ListRow Label=@lobby.GetGameTitle()
+							Detail=@lobby.GetHostName()
+							Value=@lobby.GetPlayerCount()
+							Pressed=@IsLaunching( index )
+							Focused=@IsFocused( index )
+							Hovered=@(() => Hover( index ))
+							Clicked=@(() => ActivateRow( index )) />
 					}
 				</div>
 				<ScrollFade />
 			}
 
 			<div class="netplay-action">
-				<PageButton Label=@(_tab == TabBrowse ? "#netplay.refresh" : "#netplay.hostbtn") Pressed=@IsLaunching( ActionRow ) Focused=@IsFocused( ActionRow ) Disabled=@IsActionDisabled Hovered=@(() => Hover( ActionRow )) Clicked=@ActivateAction />
+				<PageButton Label=@(Tab == TabBrowse ? "#netplay.refresh" : "#netplay.hostbtn")
+					Pressed=@IsLaunching( ActionRow )
+					Focused=@IsFocused( ActionRow )
+					Disabled=@IsActionDisabled
+					Hovered=@(() => Hover( ActionRow ))
+					Clicked=@(() => ActivateRow( ActionRow )) />
 			</div>
 		</div>
 	</div>
 
-	<div class="@(ChoosingOption ? "dialog-root visible" : "dialog-root")">
-		<div class="dialog-shade" onclick=@CloseOptionsWithMouse />
-
-		<div class="@(_optionRow == HostGameRow ? "dialog" : "dialog hidden")">
-			<div class="dialog-title">#netplay.game</div>
-			<div class="dialog-list" @ref=GameList>
-				@for ( int i = 0; i < _games.Count; i++ )
-				{
-					int index = i;
-					<ListRow Label=@_games[index].DisplayTitle On=@(index == _hostGame) Focused=@IsOptionFocused( HostGameRow, index ) Hovered=@(() => HoverOption( index )) Clicked=@(() => ChooseOption( index )) />
-				}
-			</div>
-			<ScrollFade />
-		</div>
-
-		<div class="@(_optionRow == HostVisibilityRow ? "dialog" : "dialog hidden")">
-			<div class="dialog-title">#netplay.visibility</div>
-			<div class="dialog-list">
-				@for ( int i = 0; i < VisibilityLabels.Length; i++ )
-				{
-					int index = i;
-					<ListRow Label=@VisibilityLabels[index] On=@(index == _visibility) Focused=@IsOptionFocused( HostVisibilityRow, index ) Hovered=@(() => HoverOption( index )) Clicked=@(() => ChooseOption( index )) />
-				}
-			</div>
-		</div>
-	</div>
+	<OptionDialog @ref=Options />
 </root>
 
 @code
@@ -109,46 +93,25 @@
 
 	public static NetplayModal Current { get; private set; }
 
-	public bool ChoosingOption { get; private set; }
-
-	protected override bool IsPage => true;
+	protected override int TabCount => TabLabels.Length;
+	protected override int RowCount => ActionRow + 1;
 
 	private Panel LobbyList { get; set; }
-	private Panel GameList { get; set; }
 
-	private int _tab;
-	private int _row;
-	private bool _onTabs;
 	private bool _loading;
 	private bool _searchFailed;
 	private List<LobbyInformation> _lobbies = [];
 	private List<GameEntry> _games = [];
 	private int _hostGame;
 	private int _visibility;
-	private int _optionRow;
-	private int _optionIndex;
-	private bool _gameScrollPending;
 	private int _launchRow;
 
-	private int OptionCount => _optionRow == HostGameRow ? _games.Count : VisibilityLabels.Length;
-	private int ActionRow => _tab == TabBrowse ? _lobbies.Count : HostRowCount;
-	private bool IsActionDisabled => _tab == TabBrowse ? _loading : _games.Count == 0;
+	private int ActionRow => Tab == TabBrowse ? _lobbies.Count : HostRowCount;
+	private bool IsActionDisabled => Tab == TabBrowse ? _loading : _games.Count == 0;
 	private GameEntry HostGame => _hostGame < _games.Count ? _games[_hostGame] : null;
 	private string HostGameLabel => HostGame?.DisplayTitle ?? "#netplay.nogames";
 
-	private bool IsFocused( int row ) => !_onTabs && _row == row;
-
 	private bool IsLaunching( int row ) => SceneFade.IsLeaving && _launchRow == row;
-
-	private string TabClass( int tab )
-	{
-		if ( _tab != tab )
-			return "netplay-tab";
-
-		return _onTabs && FocusInput.UseGamepad ? "netplay-tab selected focused" : "netplay-tab selected";
-	}
-
-	private bool IsOptionFocused( int row, int index ) => _optionRow == row && _optionIndex == index;
 
 	protected override void OnEnabled()
 	{
@@ -168,11 +131,7 @@
 			.Where( game => SystemRegistry.ById( game.SystemId ).HasLink )
 			.OrderByDescending( game => GamePlayHistory.LastPlayedAt( game.Path ) )];
 		_hostGame = 0;
-		_tab = TabBrowse;
-		_onTabs = true;
-		_row = 0;
-		ChoosingOption = false;
-		Reveal();
+		RevealFirstTab();
 		_ = RefreshLobbiesAsync();
 	}
 
@@ -184,7 +143,7 @@
 		_loading = true;
 		_searchFailed = false;
 		_lobbies = [];
-		_row = 0;
+		SelectFirstRow();
 		try
 		{
 			_lobbies = await Networking.QueryLobbies() ?? [];
@@ -200,78 +159,28 @@
 		}
 	}
 
-	private void ClickTab( int tab )
+	protected override void ActivateRow( int row )
 	{
-		FocusInput.SetMouse();
-		SelectTab( tab );
-	}
-
-	private void SelectTab( int tab )
-	{
-		if ( _tab == tab )
-			return;
-
-		_tab = tab;
-		_row = 0;
-		Sound.Play( UiSound.Move );
-	}
-
-	private void Hover( int row )
-	{
-		FocusInput.SetMouse();
-		_onTabs = false;
-		_row = row;
-	}
-
-	private void OpenOptions( int row )
-	{
-		if ( row == HostGameRow && _games.Count == 0 )
-		{
+		if ( row == ActionRow )
+			ActivateAction();
+		else if ( Tab == TabBrowse )
+			JoinLobby( row );
+		else if ( row == HostVisibilityRow )
+			Options.Open( "#netplay.visibility", VisibilityLabels, _visibility, index => _visibility = index );
+		else if ( _games.Count == 0 )
 			Sound.Play( UiSound.Denied );
-			return;
-		}
-
-		_optionRow = row;
-		_optionIndex = row == HostGameRow ? _hostGame : _visibility;
-		_gameScrollPending = row == HostGameRow;
-		ChoosingOption = true;
-		Sound.Play( UiSound.Open );
-	}
-
-	private void HoverOption( int index )
-	{
-		FocusInput.SetMouse();
-		_optionIndex = index;
-	}
-
-	private void ChooseOption( int index )
-	{
-		if ( _optionRow == HostGameRow )
-			_hostGame = index;
 		else
-			_visibility = index;
-
-		Sound.Play( UiSound.Press );
-		ChoosingOption = false;
+			Options.Open( "#netplay.game", [.. _games.Select( game => game.DisplayTitle )], _hostGame, index => _hostGame = index );
 	}
 
-	private void CloseOptions()
+	protected override void OnRowSelected()
 	{
-		ChoosingOption = false;
-		Sound.Play( UiSound.Close );
-	}
-
-	private void CloseOptionsWithMouse()
-	{
-		FocusInput.SetMouse();
-		CloseOptions();
+		if ( Tab == TabBrowse && Row < _lobbies.Count )
+			ScrollFade.ShowRow( LobbyList, Row, _lobbies.Count );
 	}
 
 	private void JoinLobby( int index )
 	{
-		if ( index >= _lobbies.Count )
-			return;
-
 		_launchRow = index;
 		Sound.Play( UiSound.Start );
 		ulong lobbyId = _lobbies[index].LobbyId;
@@ -286,7 +195,7 @@
 			return;
 		}
 
-		if ( _tab == TabHost )
+		if ( Tab == TabHost )
 		{
 			_launchRow = ActionRow;
 			Sound.Play( UiSound.Start );
@@ -298,120 +207,5 @@
 		_ = RefreshLobbiesAsync();
 	}
 
-	protected override void OnUpdate()
-	{
-		base.OnUpdate();
-
-		if ( _gameScrollPending && GameList.IsValid() && GameList.ChildrenCount == _games.Count && GameList.GetChild( _games.Count - 1 ).Box.Rect.Height > 0f )
-		{
-			_gameScrollPending = false;
-			ScrollToRow( GameList, _optionIndex, _games.Count );
-		}
-	}
-
-	protected override void OnNavigate( FocusInput.NavTriggers nav )
-	{
-		if ( ChoosingOption )
-		{
-			if ( nav.Up || nav.Down )
-				MoveOption( nav.Down ? 1 : -1 );
-		}
-		else if ( _onTabs )
-		{
-			if ( nav.Up || nav.Down )
-				SelectTab( nav.Down ? TabHost : TabBrowse );
-			else if ( nav.Right )
-				EnterContent();
-		}
-		else if ( nav.Up || nav.Down )
-		{
-			MoveRow( nav.Down ? 1 : -1 );
-		}
-		else if ( nav.Left )
-		{
-			LeaveContent();
-		}
-	}
-
-	private void EnterContent()
-	{
-		_onTabs = false;
-		_row = 0;
-		Sound.Play( UiSound.Move );
-	}
-
-	private void LeaveContent()
-	{
-		_onTabs = true;
-		Sound.Play( UiSound.Move );
-	}
-
-	private void MoveOption( int direction )
-	{
-		int next = (_optionIndex + direction).Clamp( 0, OptionCount - 1 );
-		if ( next == _optionIndex )
-			return;
-
-		_optionIndex = next;
-		Sound.Play( UiSound.Move );
-
-		if ( _optionRow == HostGameRow )
-			ScrollToRow( GameList, _optionIndex, _games.Count );
-	}
-
-	private void MoveRow( int direction )
-	{
-		int next = (_row + direction).Clamp( 0, ActionRow );
-		if ( next == _row )
-			return;
-
-		_row = next;
-		Sound.Play( UiSound.Move );
-
-		if ( _tab == TabBrowse && _row < _lobbies.Count )
-			ScrollToRow( LobbyList, _row, _lobbies.Count );
-	}
-
-	private static void ScrollToRow( Panel list, int row, int count )
-	{
-		if ( !list.IsValid() )
-			return;
-
-		float view = list.Box.Rect.Height;
-		float rowHeight = (list.ScrollSize.y + view) / count;
-		float top = row * rowHeight;
-		float scroll = list.ScrollOffset.y;
-		float margin = ScrollFade.FadeLength * list.ScaleToScreen;
-		if ( rowHeight + margin * 2f < view )
-			list.ScrollTo( new Vector2( 0f, scroll.Clamp( top + rowHeight + margin - view, top - margin ) ) );
-	}
-
-	protected override void OnAccept()
-	{
-		if ( ChoosingOption )
-			ChooseOption( _optionIndex );
-		else if ( _onTabs )
-			EnterContent();
-		else if ( _row == ActionRow )
-			ActivateAction();
-		else if ( _tab == TabBrowse )
-			JoinLobby( _row );
-		else
-			OpenOptions( _row );
-	}
-
-	protected override void OnBack()
-	{
-		if ( ChoosingOption )
-			CloseOptions();
-		else if ( _onTabs )
-			Hide();
-		else
-			LeaveContent();
-	}
-
-	protected override int BuildHash() => HashCode.Combine(
-		HashCode.Combine( RootClass, FocusInput.UseGamepad ),
-		HashCode.Combine( _tab, _row, _onTabs, _loading, _searchFailed, _lobbies ),
-		HashCode.Combine( _games, _hostGame, _visibility, ChoosingOption, _optionRow, _optionIndex ) );
+	protected override int BuildHash() => HashCode.Combine( base.BuildHash(), _loading, _searchFailed, _lobbies, _games, _hostGame, _visibility );
 }
